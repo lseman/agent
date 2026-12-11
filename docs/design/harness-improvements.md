@@ -4940,3 +4940,52 @@ the current configuration when each child starts.
 
 Every schema key has at least one source reader. That is a name-level check and
 does not establish each key's behavior.
+
+## run_code composition bridge; evaluation provenance and scope hygiene
+
+The runtime gained a second code-composition surface alongside `eval`. The
+`run_code` tool (`packages/log-runtime/src/tools/run-code.ts`, commit 4a591b7c)
+runs model-written JavaScript in a QuickJS/WASM sandbox — one worker thread per
+execution, vendored as `@logician/log-codemode` — where the only capability is
+calling registered tools. Nested calls go through the same context path as
+top-level calls, carrying the same permissions, hooks, and budgets; intermediate
+results stay inside the script and never enter model context. Scripts have no
+filesystem, network, or Node access of their own. A 120-second deadline bounds
+each run with 30 seconds of teardown room, and returned output falls back to a
+40,000-character cap when the pipeline passes no budget. `store(key, value)` and
+`load(key)` persist small values across runs of the tool; everything else is
+stateless. The description lists callable tools and is rebuilt lazily from the
+current list. Scripts may never call `run_code`, `eval`, `workpool`,
+`completion`, or `wait`, keeping kernel-owned surfaces and the persistent-kernel
+composition path mutually exclusive. The router supplies the live tool list, and
+the tool registers only when that wiring exists, so contexts without nested-call
+support never see it.
+
+The division with `eval` is deliberate. `eval` keeps a persistent host-execution
+kernel whose state survives across calls, for iterative workflows and Python
+computation; `run_code` is an isolated one-shot fan-out surface — read many
+files, filter before results reach context, aggregate, return the conclusion in
+one round trip. Both route nested calls through the same authorization path.
+
+The evaluation harness now records per-trial provenance: execution profile,
+model, fixture and grader digests, and workspace before/after hashes, making
+paired Auto-vs-Minimal comparisons auditable (commit e8f3f4e6). Scope
+measurement also excludes tool-infrastructure artifacts. A live Minimal run had
+failed a `diff_scope` grader on `graphician.db`, the code-graph database written
+by the built-in graphician tool when the agent invoked it — harness output, not
+agent task work. It joins `.git`, `.logician`, and `node_modules` in the excluded
+set, with an integrity regression test.
+
+Live evidence (2026-12-11, local endpoint `127.0.0.1:8080`, model
+`default-model`, three tasks with three trials each per arm, reports under
+`outputs/agent-eval-live-baseline*.json`): Auto passed 9/9 (median 59 s, mean
+8.2 tool calls, mean 41.3k context tokens); Minimal passed 8/9 (median 47 s,
+mean 8.0 tool calls, mean 35.2k context tokens). The single Minimal failure was
+the `graphician.db` scope leak described above — environmental, not an agent
+error. A one-trial live smoke passed (25.3 s median).
+
+Limits: three tasks on one model is a paired sanity comparison, not a
+state-of-the-art task-performance claim. Continuation was disabled in both arms,
+so this says nothing about Auto continuation calibration; goal-evaluator
+calibration remains unrun against the live endpoint. The reports are local
+artifacts outside Git and may not exist on another machine.
