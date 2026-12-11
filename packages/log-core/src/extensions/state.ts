@@ -25,14 +25,14 @@ function openStateDB(extId: string): StateDB {
 	}
 
 	const read = (): Record<string, string> => {
-		if (!existsSync(dbPath)) return {};
+		if (!existsSync(dbPath)) return Object.create(null);
 		try {
 			const parsed = JSON.parse(readFileSync(dbPath, "utf8")) as unknown;
 			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? (parsed as Record<string, string>)
-				: {};
+				? Object.assign(Object.create(null), parsed)
+				: Object.create(null);
 		} catch (_e: unknown) {
-			return {};
+			return Object.create(null);
 		}
 	};
 	const write = (data: Record<string, string>): void => {

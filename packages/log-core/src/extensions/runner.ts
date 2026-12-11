@@ -49,8 +49,10 @@ function createStateWrapper(extId: string): ExtensionState {
 			}
 		},
 		set: async (key: string, value: unknown): Promise<void> => {
-			const serialized =
-				typeof value === "string" ? value : JSON.stringify(value);
+			const serialized = JSON.stringify(value);
+			if (serialized === undefined) {
+				throw new TypeError("Extension state values must be JSON serializable");
+			}
 			db.set(key, serialized);
 		},
 		delete: async (key: string): Promise<void> => {
