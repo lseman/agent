@@ -18,7 +18,6 @@ export {
 	elideDataUrls,
 	NEWLINE_GLYPH,
 	normalizeText,
-	PRESERVE_KEY,
 	SNAPCOMPACT_PRESERVE_KEY,
 	serializeMessages,
 	stripDimMarkers,

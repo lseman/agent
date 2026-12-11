@@ -1,8 +1,5 @@
-/** Key under `CompactionSummaryMessage.snapcompact` holding the frame archive. */
+/** Key under `CompactionSummaryMessage.snapcompact` / `CompactionEntry.preserveData` holding the frame archive. */
 export const SNAPCOMPACT_PRESERVE_KEY = "snapcompact";
-
-/** Key under `CompactionEntry.preserveData` holding the frame archive. */
-export const PRESERVE_KEY = SNAPCOMPACT_PRESERVE_KEY;
 
 /** Printed in place of newline runs: a block character that fills the cell. */
 export const NEWLINE_GLYPH = "\u2588";

@@ -86,14 +86,10 @@ interface CellDimensions {
 	heightPx: number;
 }
 
-let cellDimensions: CellDimensions = { widthPx: 8, heightPx: 16 };
+const cellDimensions: CellDimensions = { widthPx: 8, heightPx: 16 };
 
-export function getCellDimensions(): CellDimensions {
+function getCellDimensions(): CellDimensions {
 	return cellDimensions;
-}
-
-export function setCellDimensions(dims: CellDimensions): void {
-	cellDimensions = dims;
 }
 
 // ── Image fitting ─────────────────────────────────────────────────────────────

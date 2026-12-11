@@ -1,4 +1,4 @@
-import { NEWLINE_GLYPH, PRESERVE_KEY } from "../constants.ts";
+import { NEWLINE_GLYPH, SNAPCOMPACT_PRESERVE_KEY } from "../constants.ts";
 import { FRAME_FONT, renderFramePng } from "../rendering/png.ts";
 import { buildSummary, extractDigestLines } from "../text/digest.ts";
 import {
@@ -164,7 +164,7 @@ export async function compact(
 	const preserve =
 		frames.length > 0 || layout.keptText.length > 0
 			? {
-					[PRESERVE_KEY]: {
+					[SNAPCOMPACT_PRESERVE_KEY]: {
 						frames,
 						totalChars,
 						truncatedChars:

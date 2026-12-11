@@ -19,13 +19,10 @@ export {
 	Container,
 	CURSOR_MARKER,
 	clampLineToWidth,
-	compositeTuiLine,
 	DIM,
 	type Focusable,
-	isFocusable,
 	RESET,
 	type Scrollable,
-	Spacer,
 	visibleWidth,
 } from "./primitives.ts";
 

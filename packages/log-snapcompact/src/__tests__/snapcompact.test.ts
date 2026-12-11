@@ -7,7 +7,7 @@ import {
 	elideDataUrls,
 	NEWLINE_GLYPH,
 	normalizeText,
-	PRESERVE_KEY,
+	SNAPCOMPACT_PRESERVE_KEY,
 	serializeMessages,
 	stripDimMarkers,
 	toBlockShape,
@@ -21,7 +21,7 @@ it("enforces the frame limit and records only genuinely omitted source", async (
 		maxFrames: 1,
 		shape: { cols: 10, rows: 10 },
 	});
-	const archive = result.preserveData?.[PRESERVE_KEY] as Archive;
+	const archive = result.preserveData?.[SNAPCOMPACT_PRESERVE_KEY] as Archive;
 	expect(archive.frames).toHaveLength(1);
 	expect(archive.textHead).toContain("HEAD");
 	expect(archive.textTail).toContain("TAIL");
@@ -33,7 +33,7 @@ it("enforces the frame limit and records only genuinely omitted source", async (
 		shape: { cols: 10, rows: 10 },
 		previousArchive: archive,
 	});
-	const next = folded.preserveData?.[PRESERVE_KEY] as Archive;
+	const next = folded.preserveData?.[SNAPCOMPACT_PRESERVE_KEY] as Archive;
 	expect(next.frames.length).toBeLessThanOrEqual(1);
 	expect(next.truncatedChars).toBe(archive.truncatedChars);
 });
@@ -305,7 +305,7 @@ describe("snapcompact", () => {
 			];
 			const result = await compact(messages);
 			if (result.preserveData) {
-				expect(result.preserveData).toHaveProperty(PRESERVE_KEY);
+				expect(result.preserveData).toHaveProperty(SNAPCOMPACT_PRESERVE_KEY);
 			}
 		});
 
@@ -371,7 +371,7 @@ describe("snapcompact", () => {
 			];
 			const result = await compact(messages, { shape: { cols: 40, rows: 10 } });
 			if (result.preserveData) {
-				const archive = result.preserveData[PRESERVE_KEY] as
+				const archive = result.preserveData[SNAPCOMPACT_PRESERVE_KEY] as
 					| Archive
 					| undefined;
 				expect(archive).toBeDefined();
@@ -445,7 +445,7 @@ describe("OpenAI-shaped messages (the shape Logician's loop keeps)", () => {
 
 	it("archives assistant text, tool calls and results", async () => {
 		const result = await compact(openai, { render: false });
-		const archive = result.preserveData?.[PRESERVE_KEY] as Archive;
+		const archive = result.preserveData?.[SNAPCOMPACT_PRESERVE_KEY] as Archive;
 		const text = `${archive.textHead ?? ""}${archive.text ?? ""}`;
 		expect(text).toContain("Reading the file.");
 		expect(text).toContain("read(");
@@ -467,14 +467,18 @@ describe("repeated compaction", () => {
 			] as CompactableMessage[],
 			{ render: false },
 		);
-		const previousArchive = first.preserveData?.[PRESERVE_KEY] as Archive;
+		const previousArchive = first.preserveData?.[
+			SNAPCOMPACT_PRESERVE_KEY
+		] as Archive;
 		expect(previousArchive.text).toContain("ORIGINAL TASK alpha");
 
 		const second = await compact(
 			[{ role: "user", content: "follow-up gamma" }] as CompactableMessage[],
 			{ render: false, previousArchive },
 		);
-		const archive = second.preserveData?.[PRESERVE_KEY] as Archive | undefined;
+		const archive = second.preserveData?.[SNAPCOMPACT_PRESERVE_KEY] as
+			| Archive
+			| undefined;
 		const text = archive?.text ?? "";
 		expect(text).toContain("ORIGINAL TASK alpha");
 		expect(text).toContain("follow-up gamma");

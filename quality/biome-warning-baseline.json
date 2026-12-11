@@ -1,5 +1,5 @@
 {
- "production|lint/complexity/useOptionalChain": 2,
+ "production|lint/complexity/useOptionalChain": 0,
  "production|lint/correctness/noUnusedPrivateClassMembers": 1,
  "production|lint/style/noNonNullAssertion": 1,
  "production|lint/suspicious/noAssignInExpressions": 1,

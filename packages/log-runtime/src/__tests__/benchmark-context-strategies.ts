@@ -34,7 +34,7 @@ import {
 	SeededEmbedder,
 } from "@logician/log-rag";
 import type { CompactableMessage } from "@logician/log-snapcompact";
-import { compact, PRESERVE_KEY } from "@logician/log-snapcompact";
+import { compact, SNAPCOMPACT_PRESERVE_KEY } from "@logician/log-snapcompact";
 
 // ── CLI flags ────────────────────────────────────────────────────────────────
 
@@ -223,7 +223,7 @@ async function armSnapcompact(
 		});
 		const elapsedMs = performance.now() - start;
 
-		const archive = result.preserveData?.[PRESERVE_KEY] as
+		const archive = result.preserveData?.[SNAPCOMPACT_PRESERVE_KEY] as
 			| {
 					text?: string;
 					textHead?: string;

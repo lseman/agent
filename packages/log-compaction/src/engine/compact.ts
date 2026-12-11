@@ -1,7 +1,7 @@
 import type { CompactableMessage, Message } from "../contracts.ts";
 import {
 	type Archive,
-	PRESERVE_KEY,
+	SNAPCOMPACT_PRESERVE_KEY,
 	compact as snapcompact,
 } from "../snapcompact.ts";
 import { findCutPoint } from "./cuts.ts";
@@ -231,7 +231,7 @@ export async function compactToFitFull(
 		if (priorSummary) {
 			const priorArchive = (
 				priorSummary.snapcompact as Record<string, unknown> | undefined
-			)?.[PRESERVE_KEY] as Archive | undefined;
+			)?.[SNAPCOMPACT_PRESERVE_KEY] as Archive | undefined;
 			if (priorArchive) {
 				compactOpts.previousArchive = priorArchive;
 			} else if (

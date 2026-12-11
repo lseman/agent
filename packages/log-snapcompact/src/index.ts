@@ -1,11 +1,7 @@
 // Public interface; implementations are grouped by responsibility.
 
 export { compact, computeFrameTokenOverhead } from "./archive/compact.ts";
-export {
-	NEWLINE_GLYPH,
-	PRESERVE_KEY,
-	SNAPCOMPACT_PRESERVE_KEY,
-} from "./constants.ts";
+export { NEWLINE_GLYPH, SNAPCOMPACT_PRESERVE_KEY } from "./constants.ts";
 export {
 	dimStopwords,
 	elideDataUrls,

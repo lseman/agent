@@ -578,7 +578,7 @@ function assertNever(value: never): never {
 	);
 }
 /** Check if TTSR rule content looks like XML (triggers system-notice rendering). */
-export function isXmlLikeTtsrContent(content: string): boolean {
+function isXmlLikeTtsrContent(content: string): boolean {
 	if (!content.startsWith("<")) return false;
 	return />[\s\S]*<\/[a-z]/i.test(content) || /^<[^>]+\/>$/i.test(content);
 }

@@ -2,7 +2,7 @@ import type { AgentMessage, CompactableMessage } from "../contracts.ts";
 import {
 	type Archive,
 	computeFrameTokenOverhead,
-	PRESERVE_KEY,
+	SNAPCOMPACT_PRESERVE_KEY,
 } from "../snapcompact.ts";
 
 import type { ContextUsageEstimate } from "./types.ts";
@@ -66,7 +66,7 @@ export function estimateCompressableTokens(
 		chars += textContent.length;
 		// Add token overhead for PNG frames stored in snapcompact archive.
 		const branchMsg = msg as { snapcompact?: Record<string, unknown> };
-		const archive = branchMsg.snapcompact?.[PRESERVE_KEY] as
+		const archive = branchMsg.snapcompact?.[SNAPCOMPACT_PRESERVE_KEY] as
 			| Archive
 			| undefined;
 		const frames = archive?.frames ?? [];

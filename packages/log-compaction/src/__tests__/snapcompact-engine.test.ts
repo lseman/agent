@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { CompactableMessage, LLMBackend, Message } from "../contracts.ts";
 import { compactToFit, estimateCompactionTokens } from "../engine/index.ts";
 import { runCompaction } from "../orchestration/session-compaction.ts";
-import { type Archive, PRESERVE_KEY } from "../snapcompact.ts";
+import { type Archive, SNAPCOMPACT_PRESERVE_KEY } from "../snapcompact.ts";
 
 function history(): Message[] {
 	return Array.from({ length: 24 }, (_, index) => ({
@@ -21,7 +21,9 @@ test("Snapcompact honors render=false and accounts for replayed archive text", a
 		},
 	});
 	expect(result.changed).toBe(true);
-	const archive = result.messages[0]?.snapcompact?.[PRESERVE_KEY] as Archive;
+	const archive = result.messages[0]?.snapcompact?.[
+		SNAPCOMPACT_PRESERVE_KEY
+	] as Archive;
 	expect(archive.frames.length).toBeGreaterThan(0);
 	expect(archive.frames.every(frame => frame.data === "")).toBe(true);
 	expect(archive.text).toContain("turn-0");
@@ -51,7 +53,9 @@ test("Snapcompact archives tool output before lossy shake and micro passes", asy
 		keepRecentTokens: 200,
 		frameOptions: { render: false },
 	});
-	const archive = result.messages[0]?.snapcompact?.[PRESERVE_KEY] as Archive;
+	const archive = result.messages[0]?.snapcompact?.[
+		SNAPCOMPACT_PRESERVE_KEY
+	] as Archive;
 	expect(result.changed).toBe(true);
 	expect(archive.text).toContain("MIDDLE_EVIDENCE");
 	expect(messages[3]?.content).toContain("MIDDLE_EVIDENCE");
@@ -66,7 +70,9 @@ test("rendered frame cost is included exactly once in compaction results", async
 			frameOptions: { render: true },
 		},
 	});
-	const archive = result.messages[0]?.snapcompact?.[PRESERVE_KEY] as Archive;
+	const archive = result.messages[0]?.snapcompact?.[
+		SNAPCOMPACT_PRESERVE_KEY
+	] as Archive;
 	expect(archive.frames.some(frame => frame.data.length > 0)).toBe(true);
 	expect(result.tokensAfter).toBe(estimateCompactionTokens(result.messages));
 });

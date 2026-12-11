@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AgentMessage } from "../../contracts/messages.ts";
-import { SNAPCOMPACT_PRESERVE_KEY as PRESERVE_KEY } from "../../contracts/messages.ts";
+import { SNAPCOMPACT_PRESERVE_KEY } from "../../contracts/messages.ts";
 import { convertToChatFormat, convertToLlm } from "../../providers/messages.ts";
 
 test("text-only Snapcompact replay includes the archived middle when rendering is unavailable", () => {
@@ -11,7 +11,7 @@ test("text-only Snapcompact replay includes the archived middle when rendering i
 			tokensBefore: 100,
 			timestamp: 0,
 			snapcompact: {
-				[PRESERVE_KEY]: {
+				[SNAPCOMPACT_PRESERVE_KEY]: {
 					frames: [{ data: "", cols: 10, rows: 10, chars: 100 }],
 					textHead: "HEAD",
 					textTail: "TAIL",
@@ -33,7 +33,7 @@ test("a partial render falls back to the complete retained archive", () => {
 			tokensBefore: 100,
 			timestamp: 0,
 			snapcompact: {
-				[PRESERVE_KEY]: {
+				[SNAPCOMPACT_PRESERVE_KEY]: {
 					frames: [
 						{ data: "png", cols: 10, rows: 10, chars: 100 },
 						{ data: "", cols: 10, rows: 10, chars: 100 },
@@ -58,7 +58,7 @@ test("convertToLlm attaches snapcompact frames as images on the compaction summa
 			tokensBefore: 100,
 			timestamp: 0,
 			snapcompact: {
-				[PRESERVE_KEY]: {
+				[SNAPCOMPACT_PRESERVE_KEY]: {
 					frames: [
 						{ data: "aGVsbG8=", cols: 140, rows: 50, chars: 10 },
 						{ data: "d29ybGQ=", cols: 140, rows: 50, chars: 10 },

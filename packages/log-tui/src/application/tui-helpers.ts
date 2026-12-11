@@ -22,24 +22,3 @@ export function parseLoopInterval(args: string): ParsedLoopInterval | null {
 	const ms = parseInt(value, 10) * (LOOP_INTERVAL_UNIT_MS[unit] ?? 60000);
 	return { value, unit, prompt, ms };
 }
-
-const SANDBOX_PROFILES: Record<string, string> = {
-	none: "No isolation — command runs on the host",
-	code: "Read-only host fs, writable /tmp, no network, minimal /dev",
-	full: "CODE + user namespace + mount namespace + no new privs",
-};
-
-/** Describe a single sandbox profile, or list all profile names if unknown/omitted. */
-export function describeSandboxProfile(name: string): string {
-	if (!name) {
-		return (
-			"Available profiles:\n" +
-			Object.entries(SANDBOX_PROFILES)
-				.map(([k, v]) => `  ${k}: ${v}`)
-				.join("\n")
-		);
-	}
-	const description = SANDBOX_PROFILES[name];
-	if (description) return `${name}: ${description}`;
-	return `Unknown profile: ${name}. Use one of: ${Object.keys(SANDBOX_PROFILES).join(", ")}`;
-}
