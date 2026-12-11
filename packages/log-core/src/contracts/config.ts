@@ -314,7 +314,7 @@ export interface AgentConfig {
 		| ((
 				content: string,
 				toolName: string,
-		  ) => Promise<import("@logician/wire").ToolResource | undefined>)
+		  ) => Promise<import("./messages.ts").ToolResource | undefined>)
 		| undefined;
 	baseUrl: string;
 	model: string;

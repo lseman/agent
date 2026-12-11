@@ -94,7 +94,7 @@ export interface ToolRegistryOptions {
 		| ((
 				content: string,
 				toolName: string,
-		  ) => Promise<import("@logician/wire").ToolResource | undefined>)
+		  ) => Promise<import("../contracts/messages.ts").ToolResource | undefined>)
 		| undefined;
 	cwd?: string | undefined;
 	allowedPaths?: string[] | undefined;

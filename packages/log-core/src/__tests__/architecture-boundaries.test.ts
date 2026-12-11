@@ -72,7 +72,6 @@ describe("core architecture boundaries", () => {
 		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const offenders: string[] = [];
 		const foundations = new Set([
-			"@logician/wire",
 			"@logician/log-natives",
 			"@logician/log-compaction",
 		]);

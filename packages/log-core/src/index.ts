@@ -10,7 +10,6 @@ export {
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
 } from "@logician/log-compaction";
-export type { ToolResource } from "@logician/wire";
 export type { AbortResult } from "./agent/types.ts";
 export { resolveAgentSettings } from "./configuration/agent-settings.ts";
 export {
@@ -56,6 +55,7 @@ export type {
 	ToolCall,
 	ToolChoiceDirective,
 	ToolContext,
+	ToolResource,
 	ToolResult,
 } from "./contracts/messages.ts";
 // TTSR (Time-Traveling Stream Rules) types

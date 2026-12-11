@@ -1,15 +1,50 @@
 /**
  * Messages, tools, hooks, and execution events shared by the core runtime.
- *
- * Re-exports core types from @logician/wire for backwards compatibility.
  */
 
-// Import core types from wire package
-import type { StopReason, ToolCall, ToolResult } from "@logician/wire";
 import type { RunOutcomeStatus } from "./execution-policy.ts";
 
-// Re-export for backwards compatibility (same names as wire)
-export type { StopReason, ToolCall, ToolResult } from "@logician/wire";
+// ── Tool contracts ─────────────────────────────────────────────────────────
+
+/** Why the model ended its turn. */
+export type StopReason =
+	| "stop"
+	| "length"
+	| "toolUse"
+	| "tool_calls"
+	| "error"
+	| "aborted"
+	| "loop_detected";
+
+/** A tool call from an assistant message. */
+export interface ToolCall {
+	id: string;
+	name: string;
+	arguments: string;
+}
+
+/** A readable reference to retained tool output. */
+export interface ToolResource {
+	uri: string;
+	mimeType: string;
+	size: number;
+}
+
+/** A tool result from tool execution. */
+export interface ToolResult {
+	/** The tool call ID this result is for (optional for backwards compatibility). */
+	toolCallId?: string;
+	/** The result content. */
+	content: string;
+	/** Structured metadata the tool returned. */
+	details?:
+		| (Record<string, unknown> & { resource?: ToolResource | undefined })
+		| undefined;
+	/** Explicit failure status. Prefer setting this on every structured result. */
+	isError?: boolean | undefined;
+	/** Whether the agent should terminate after this result. */
+	terminate?: boolean | undefined;
+}
 
 // ── Message types ─────────────────────────────────────────────────────────
 

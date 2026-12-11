@@ -39,7 +39,6 @@
       "dependencies": {
         "@logician/log-compaction": "workspace:*",
         "@logician/log-natives": "workspace:*",
-        "@logician/wire": "workspace:*",
         "ignore": "catalog:",
         "yaml": "catalog:",
       },
@@ -130,13 +129,6 @@
       "devDependencies": {
         "@types/node": "catalog:",
         "tsx": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/wire": {
-      "name": "@logician/wire",
-      "version": "0.1.0",
-      "devDependencies": {
         "typescript": "catalog:",
       },
     },
@@ -342,8 +334,6 @@
     "@logician/log-snapcompact": ["@logician/log-snapcompact@workspace:packages/log-snapcompact"],
 
     "@logician/log-tui": ["@logician/log-tui@workspace:packages/log-tui"],
-
-    "@logician/wire": ["@logician/wire@workspace:packages/wire"],
 
     "@napi-rs/cli": ["@napi-rs/cli@3.9.1", "", { "dependencies": { "@inquirer/prompts": "^8.5.2", "@napi-rs/cross-toolchain": "^1.0.3", "@napi-rs/wasm-tools": "^1.1.0", "@octokit/rest": "^22.0.1", "clipanion": "^4.0.0-rc.4", "colorette": "^2.0.20", "es-toolkit": "^1.47.0", "js-yaml": "^5.0.0", "obug": "^2.1.2", "semver": "^7.8.2", "typanion": "^3.14.0", "typescript": "^6.0.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || ^2.0.0-alpha.4", "@emnapi/runtime": "^1.7.1 || ^2.0.0-alpha.4", "emnapi": "^1.7.1 || ^2.0.0-alpha.4" }, "optionalPeers": ["@emnapi/core", "@emnapi/runtime", "emnapi"], "bin": { "napi": "dist/cli.js", "napi-raw": "cli.mjs" } }, "sha512-2DYBrM2j4n00L+O7fKAS38q19rVQK2HXz5RxSuJgFyZrd9TrdVQFmHOfqvqqsRIRBTZmqiMqBd/yzn4X1a23DQ=="],
 

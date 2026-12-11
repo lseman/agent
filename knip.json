@@ -11,10 +11,6 @@
 			"entry": [".vitepress/config.js", ".vitepress/theme/index.js"],
 			"project": [".vitepress/**/*.js", "!.vitepress/.temp/**"]
 		},
-		"apps/*": {
-			"entry": ["src/index.ts", "src/**/*.test.ts", "src/__tests__/**/*.ts"],
-			"project": ["src/**/*.ts"]
-		},
 		"packages/*": {
 			"entry": ["src/index.ts", "src/**/*.test.ts", "src/__tests__/**/*.ts"],
 			"project": ["src/**/*.ts"]
