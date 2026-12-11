@@ -26,6 +26,7 @@ export {
 	visibleWidth,
 } from "./primitives.ts";
 
+import { Buffer } from "node:buffer";
 import {
 	getComponentBoxAt,
 	getScrollViewsAt,
@@ -33,6 +34,7 @@ import {
 	type LayoutRect,
 	renderLayoutFrame,
 } from "../rendering/layout.ts";
+import { FrameCommitter, type RendererMetrics } from "./frame-committer";
 import {
 	logInputTrace,
 	normalizeKeyboardInput,
@@ -45,12 +47,10 @@ import type {
 	OverlayAnchor,
 	OverlayHandle,
 	OverlayOptions,
-	OverlaySize,
 } from "./overlay-types.ts";
 import {
 	type Component,
 	Container,
-	CURSOR_MARKER,
 	clampLineToWidth,
 	compositeTuiLine,
 	type Focusable,
@@ -59,51 +59,14 @@ import {
 	visibleWidth,
 } from "./primitives.ts";
 
-export interface RendererMetrics {
-	bytesWritten: number;
-	diffTimeMs: number;
-	frameTimeMs: number;
-	layoutTimeMs: number;
-	writeTimeMs: number;
-}
+export type { RendererMetrics } from "./frame-committer";
 
-const EMPTY_RENDERER_METRICS: RendererMetrics = {
-	bytesWritten: 0,
-	diffTimeMs: 0,
-	frameTimeMs: 0,
-	layoutTimeMs: 0,
-	writeTimeMs: 0,
-};
-
-import { Buffer } from "node:buffer";
-import { appendFileSync } from "node:fs";
 // ── Terminal input ───────────────────────────────────────────────────────────
 // Keyboard comes from process.stdin in raw mode (pi-style). The bridge child's
 // events arrive on its own stdout pipe, so stdin is free for the keyboard.
 import process from "node:process";
+import { parseSizeValue } from "./core-helpers";
 import { theme } from "./theme.ts";
-
-// ── Render debug logging ─────────────────────────────────────────────────────
-// Opt-in, off by default: LOGICIAN_TUI_DEBUG_RENDER=1 appends one JSON line per
-// frame to the given path (or ./logician-tui-render.log). Writing to a file
-// rather than stdout/stderr keeps it out of the alt-screen buffer being
-// measured. This is the only consumer of RendererMetrics today — without it
-// the per-frame timing/dirty-row data core.ts already computes had nowhere to
-// go, so profiling real sessions meant adding ad-hoc console.error calls.
-const RENDER_DEBUG_ENABLED = process.env.LOGICIAN_TUI_DEBUG_RENDER === "1";
-const RENDER_DEBUG_PATH =
-	process.env.LOGICIAN_TUI_DEBUG_RENDER_PATH || "logician-tui-render.log";
-
-function logRenderMetrics(metrics: RendererMetrics): void {
-	try {
-		appendFileSync(
-			RENDER_DEBUG_PATH,
-			`${JSON.stringify({ t: Date.now(), ...metrics })}\n`,
-		);
-	} catch {
-		// Debug logging is best-effort; never let it break rendering.
-	}
-}
 
 // ── TUI — Differential rendering ────────────────────────────────────────────
 
@@ -134,11 +97,13 @@ export class TUI extends Container {
 	private wasRaw = false;
 	private _scrollOffsetInternal: number = 0;
 	private _viewportHeight: number = 0;
-	private previousLines: string[] = [];
-	private previousCursorRow = -1;
-	private previousCursorCol = -1;
-	private previousCursorVisible: boolean | null = null;
-	private lastRenderMetrics: RendererMetrics = EMPTY_RENDERER_METRICS;
+	// Cross-frame render state (previous-lines buffer, hardware-cursor cache,
+	// per-frame metrics) lives in FrameCommitter; core.ts orchestrates layout
+	// and hands it the composed frame.
+	private readonly frameCommitter = new FrameCommitter(
+		data => this.write(data),
+		() => this._showHardwareCursor,
+	);
 	private layoutRoot: Component | null = null;
 	private currentLayoutFrame: LayoutFrame | null = null;
 	private paintedOverlayClickRects: Array<{
@@ -151,7 +116,6 @@ export class TUI extends Container {
 	private fixedAboveInputComponent: Component | null = null;
 
 	private _showHardwareCursor = true;
-	private _isStreaming = false;
 
 	/** Optional callback invoked before each render pass. */
 	private _onRenderBegin?: () => void;
@@ -180,9 +144,8 @@ export class TUI extends Container {
 	 * (CURSOR_MARKER in the input bar) is the only visible cursor, and having
 	 * both fighting the terminal's blink cycle causes flicker. */
 	setIsStreaming(isStreaming: boolean): void {
-		this._isStreaming = isStreaming;
 		this._showHardwareCursor = !isStreaming;
-		this.previousCursorVisible = null; // force visibility update next frame
+		this.frameCommitter.forceCursorRefresh();
 		this.requestRender();
 	}
 
@@ -324,12 +287,7 @@ export class TUI extends Container {
 		// RequestRender during construction would output to stdout before
 		// alt-screen + clear, overlapping with startup theme text.
 		if (!this.started) return;
-		if (force) {
-			this.previousLines = [];
-			this.previousCursorRow = -1;
-			this.previousCursorCol = -1;
-			this.previousCursorVisible = null;
-		}
+		if (force) this.frameCommitter.reset();
 		if (immediate) this.renderImmediateRequested = true;
 		if (this.renderRequested) {
 			if (immediate && this.renderTimer) {
@@ -587,10 +545,7 @@ export class TUI extends Container {
 			// screen so the terminal is left in a usable state rather than
 			// showing corrupted escape sequences.
 			const msg = err instanceof Error ? err.message : String(err);
-			this.previousLines = [];
-			this.previousCursorRow = -1;
-			this.previousCursorCol = -1;
-			this.previousCursorVisible = null;
+			this.frameCommitter.reset();
 			// Close every state the renderer may have left open, clear the
 			// potentially partial frame, and leave a visible cursor. The next
 			// render starts from an invalidated cache and therefore repaints.
@@ -787,143 +742,13 @@ export class TUI extends Container {
 			termHeight,
 			transcriptHeight + 2 + aboveInputHeight,
 		);
-		this._commitFrame(
+		this.frameCommitter.commit(
 			finalLines,
 			termWidth,
 			termHeight,
 			frameStartedAt,
 			fallbackRow,
 		);
-	}
-
-	/**
-	 * Diff `finalLines` against the last committed frame, write only the
-	 * changed cells, park the hardware cursor at CURSOR_MARKER (or
-	 * `fallbackCursorRow` if no component emitted one), and record render
-	 * metrics. Shared tail for both the legacy fixed-region layout and the
-	 * constrained layout engine — everything upstream of this differs only in
-	 * how `finalLines` and `fallbackCursorRow` were produced.
-	 */
-	private _commitFrame(
-		finalLines: string[],
-		termWidth: number,
-		termHeight: number,
-		frameStartedAt: number,
-		fallbackCursorRow: number,
-	): void {
-		const layoutFinishedAt = performance.now();
-
-		// Leave the physical last column unused: writing it can put terminals into
-		// pending-autowrap state and shift the next update down a row.
-		const renderWidth = Math.max(1, termWidth - 1);
-		let changes = "";
-
-		// The InputBar marks the edit position with CURSOR_MARKER. Find it so we
-		// can park the hardware cursor exactly there, and strip it from output.
-		let markerRow = -1;
-		let markerCol = 0;
-
-		for (let row = 0; row < termHeight; row++) {
-			const prevLine = this.previousLines[row];
-			const newLine =
-				row < finalLines.length ? finalLines[row] : " ".repeat(termWidth);
-			const hasMarker = newLine.includes(CURSOR_MARKER);
-
-			// Extract cursor marker position before stripping. Done for every
-			// row, even ones whose text didn't change, since the marker can
-			// land on such a row while other rows moved.
-			if (hasMarker) {
-				const markerIdx = newLine.indexOf(CURSOR_MARKER);
-				markerRow = row;
-				markerCol = visibleWidth(newLine.slice(0, markerIdx));
-			}
-
-			// Most rows are untouched most frames (static scrollback, blank
-			// padding, unrelated status regions). Skip the marker-strip
-			// allocation and cell parse entirely when the raw row is identical
-			// to last frame — a row carrying the marker but unchanged text
-			// still stripped to the same string both times, so re-diffing it
-			// would be a no-op anyway.
-			if (prevLine === newLine) continue;
-
-			// Strip CURSOR_MARKER for cell parsing
-			const cleanNew = newLine.replace(CURSOR_MARKER, "");
-			const cleanPrev = prevLine?.replace(CURSOR_MARKER, "") ?? "";
-
-			// Image protocols are commands rather than printable cells. Repaint
-			// those rows atomically instead of trying to split their payload.
-			if (isImageLine(cleanNew) || isImageLine(cleanPrev)) {
-				if (cleanNew !== cleanPrev) {
-					changes += `\x1b[${row + 1};1H\x1b[0m\x1b[2K`;
-					changes += isImageLine(cleanNew)
-						? cleanNew
-						: clampLineToWidth(cleanNew, renderWidth);
-				}
-				continue;
-			}
-
-			// Reachable when the raw lines differed only in marker position —
-			// stripping the marker made both sides equal, so there's nothing
-			// left to diff.
-			if (cleanPrev === cleanNew) continue;
-
-			// Rewrite the changed row atomically. No cell-level diff needed:
-			// \x1b[2K clears the line, the content replaces it, and the
-			// hyperlink is restored. This matches pi's approach.
-			const closeHyperlink = "\x1b]8;;\x1b\\";
-			const clipped = clampLineToWidth(cleanNew, renderWidth);
-			changes += `\x1b[${row + 1};1H${closeHyperlink}\x1b[0m\x1b[2K${clipped}${closeHyperlink}`;
-		}
-
-		this.previousLines = finalLines;
-		const cursorRow = markerRow >= 0 ? markerRow + 1 : fallbackCursorRow;
-		const cursorCol = markerRow >= 0 ? Math.min(termWidth, markerCol + 1) : 1;
-		const cursorMoved =
-			changes.length > 0 ||
-			cursorRow !== this.previousCursorRow ||
-			cursorCol !== this.previousCursorCol;
-		const cursorUpdate = cursorMoved ? `\x1b[${cursorRow};${cursorCol}H` : "";
-		const visibilityChanged =
-			this._showHardwareCursor !== this.previousCursorVisible;
-		const visibilityUpdate = visibilityChanged
-			? this._showHardwareCursor
-				? "\x1b[?25h"
-				: "\x1b[?25l"
-			: "";
-		const diffFinishedAt = performance.now();
-		const writeStartedAt = performance.now();
-		let bytesWritten = 0;
-		if (changes) {
-			// Cursor restoration is part of the synchronized frame, so the user
-			// never observes it parked on the last streamed cell.
-			const buffer =
-				`\x1b[?2026h${changes}${cursorUpdate}${visibilityUpdate}` +
-				"\x1b[?2026l";
-			this.write(buffer);
-			bytesWritten = Buffer.byteLength(buffer);
-		} else {
-			const terminalStateUpdate = cursorUpdate + visibilityUpdate;
-			if (terminalStateUpdate) {
-				this.write(terminalStateUpdate);
-				bytesWritten = Buffer.byteLength(terminalStateUpdate);
-			}
-		}
-		if (cursorMoved) {
-			this.previousCursorRow = cursorRow;
-			this.previousCursorCol = cursorCol;
-		}
-		if (visibilityChanged) {
-			this.previousCursorVisible = this._showHardwareCursor;
-		}
-		const frameFinishedAt = performance.now();
-		this.lastRenderMetrics = {
-			bytesWritten,
-			diffTimeMs: diffFinishedAt - layoutFinishedAt,
-			frameTimeMs: frameFinishedAt - frameStartedAt,
-			layoutTimeMs: layoutFinishedAt - frameStartedAt,
-			writeTimeMs: frameFinishedAt - writeStartedAt,
-		};
-		if (RENDER_DEBUG_ENABLED) logRenderMetrics(this.lastRenderMetrics);
 	}
 
 	private _doRenderInnerLayoutEngine(
@@ -965,7 +790,7 @@ export class TUI extends Container {
 			termHeight,
 			this._viewportHeight,
 		);
-		this._commitFrame(
+		this.frameCommitter.commit(
 			finalLines,
 			termWidth,
 			termHeight,
@@ -975,7 +800,7 @@ export class TUI extends Container {
 	}
 
 	getLastRenderMetrics(): RendererMetrics {
-		return { ...this.lastRenderMetrics };
+		return this.frameCommitter.lastRenderMetrics;
 	}
 
 	private composeOverlays(
@@ -1339,24 +1164,6 @@ export class TUI extends Container {
 	private isInputFocused(): boolean {
 		return this.focusedComponent === this.inputBarComponent;
 	}
-}
-
-function isImageLine(line: string): boolean {
-	return line.includes("\x1b_G") || line.includes("\x1b]1337;");
-}
-
-/** Parse a SizeValue into absolute value given a reference size */
-function parseSizeValue(
-	value: OverlaySize | undefined,
-	referenceSize: number,
-): number | undefined {
-	if (value === undefined) return undefined;
-	if (typeof value === "number") return value;
-	const match = value.match(/^(\d+(?:\.\d+)?)%$/);
-	if (match) {
-		return Math.floor((referenceSize * parseFloat(match[1])) / 100);
-	}
-	return undefined;
 }
 
 // ── Shared renderer surface ──────────────────────────────────────────────────
