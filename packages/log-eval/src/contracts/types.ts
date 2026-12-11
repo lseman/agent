@@ -91,6 +91,13 @@ export interface HarnessConfigSnapshot {
 	maxIterations?: number;
 	compaction?: Record<string, unknown>;
 	mcpServerNames?: string[];
+	/** Execution profile ("autonomous"|"minimal") — the Auto/Minimal axis. */
+	executionProfile?: string;
+	continuationEnabled?: boolean;
+	guardsEnabled?: boolean;
+	duplicateGuardEnabled?: boolean;
+	failureGuardEnabled?: boolean;
+	progressStopEnabled?: boolean;
 }
 
 export interface EvalTrial {

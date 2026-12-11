@@ -19,6 +19,23 @@ import { runProcess } from "./process.ts";
 import { trajectorySummary } from "./trajectory.ts";
 
 /**
+ * Resolve the settings file the agent subprocess will actually read:
+ * LOGICIAN_CONFIG when set (same env contract and ~ expansion as
+ * findLogicianConfig in log-runtime), otherwise the global
+ * ~/.logician/settings.json. A missing configured file makes the snapshot
+ * read throw, which the caller turns into an empty snapshot.
+ */
+function resolveSettingsPath(env: NodeJS.ProcessEnv): string {
+	const envPath = env.LOGICIAN_CONFIG?.trim();
+	if (envPath) {
+		return path.resolve(
+			envPath.replace(/^~(?=$|\/)/, env.HOME ?? homedir()),
+		);
+	}
+	return path.join(env.HOME ?? homedir(), ".logician", "settings.json");
+}
+
+/**
  * Snapshot the settings the agent subprocess will actually read from disk.
  * Best-effort: the eval runner doesn't control this file, so a missing or
  * unparsable config yields an empty snapshot rather than failing the trial.
@@ -27,11 +44,7 @@ function readHarnessConfigSnapshot(
 	env: NodeJS.ProcessEnv = process.env,
 ): HarnessConfigSnapshot {
 	try {
-		const settingsPath = path.join(
-			env.HOME ?? homedir(),
-			".logician",
-			"settings.json",
-		);
+		const settingsPath = resolveSettingsPath(env);
 		const raw = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<
 			string,
 			unknown
@@ -44,6 +57,18 @@ function readHarnessConfigSnapshot(
 			snapshot.toolExecution = raw.toolExecution;
 		if (typeof raw.maxIterations === "number")
 			snapshot.maxIterations = raw.maxIterations;
+		if (typeof raw.executionProfile === "string")
+			snapshot.executionProfile = raw.executionProfile;
+		if (typeof raw.continuationEnabled === "boolean")
+			snapshot.continuationEnabled = raw.continuationEnabled;
+		if (typeof raw.guardsEnabled === "boolean")
+			snapshot.guardsEnabled = raw.guardsEnabled;
+		if (typeof raw.duplicateGuardEnabled === "boolean")
+			snapshot.duplicateGuardEnabled = raw.duplicateGuardEnabled;
+		if (typeof raw.failureGuardEnabled === "boolean")
+			snapshot.failureGuardEnabled = raw.failureGuardEnabled;
+		if (typeof raw.progressStopEnabled === "boolean")
+			snapshot.progressStopEnabled = raw.progressStopEnabled;
 		if (raw.compaction && typeof raw.compaction === "object")
 			snapshot.compaction = raw.compaction as Record<string, unknown>;
 		const mcpServers = raw.mcpServers;

@@ -15,7 +15,17 @@ import {
 import path from "node:path";
 import type { EvalTask, WorkspaceSnapshot } from "../contracts/types.ts";
 
-const EXCLUDED = new Set([".git", ".logician", "node_modules"]);
+// Infrastructure invisible to measurement: VCS metadata, agent state, installed
+// dependencies, and the code-graph database written by the built-in graphician
+// tool. The graphician db is tool infrastructure created when the agent invokes
+// that tool — not agent task work — so scope graders and changed-file metrics
+// must not count it (a live run failed a diff_scope grader on exactly this).
+const EXCLUDED = new Set([
+	".git",
+	".logician",
+	"node_modules",
+	"graphician.db",
+]);
 
 function entries(
 	root: string,

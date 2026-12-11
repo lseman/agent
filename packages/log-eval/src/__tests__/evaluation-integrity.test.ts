@@ -377,6 +377,35 @@ test("grader-generated files are not attributed to the agent's changed scope", a
 	}
 });
 
+test("tool infrastructure artifacts are invisible to scope measurement", async () => {
+	const f = fixture();
+	try {
+		const workspace = prepareTrialWorkspace(
+			f.task,
+			path.join(f.root, "work"),
+			"1",
+		);
+		// The built-in graphician tool writes its code-graph database into the
+		// workspace cwd when the agent invokes it. That file is tool
+		// infrastructure, not agent task work: a live run failed a diff_scope
+		// grader on exactly this artifact ("unexpected: graphician.db").
+		const script = `const fs=require("node:fs");
+ fs.writeFileSync("graphician.db","sqlite infrastructure");
+ fs.appendFileSync("allowed.txt","after\\n");
+ console.log(JSON.stringify({type:"metadata",meta:{status:"completed"}}));`;
+		const task = {
+			...f.task,
+			agent: { command: process.execPath, args: ["-e", script] },
+		};
+		const result = await runTrial(task, workspace);
+		expect(result.environmentGradedPass).toBe(true);
+		expect(result.metrics.changedFiles).toBe(1);
+		expect(result.graders[0]?.evidence ?? "").not.toContain("graphician.db");
+	} finally {
+		f.clean();
+	}
+});
+
 test("special files cannot block snapshot capture or file-content graders", async () => {
 	if (process.platform === "win32") return;
 	const f = fixture();
