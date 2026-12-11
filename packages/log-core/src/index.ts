@@ -90,6 +90,7 @@ export { ExtensionRunner } from "./extensions/runner.ts";
 // Public contracts for native Logician extensions.
 export type {
 	ExtensionAPI,
+	ExtensionCommandResult,
 	ExtensionContext,
 	ExtensionEvent,
 	ExtensionEventContext,

@@ -10,6 +10,7 @@ import { createEventBus, type EventBus } from "./event-bus.ts";
 import { createExtensionState } from "./state.ts";
 import type {
 	ExtensionAPI,
+	ExtensionCommandResult,
 	ExtensionContext,
 	ExtensionDefinition,
 	ExtensionEvent,
@@ -73,13 +74,14 @@ export interface ExtensionRunnerOptions {
 interface HandlerEntry {
 	handler: ExtensionEventHandler;
 	ctx: ExtensionContext;
-	source: string;
+	source: symbol;
 }
 
 export class ExtensionRunner {
+	private generation = 0;
 	private handlers = new Map<ExtensionEventType, HandlerEntry[]>();
-	private tools: Array<{ tool: RegisteredTool; source: string }> = [];
-	private commands: Array<{ command: RegisteredCommand; source: string }> = [];
+	private tools: Array<{ tool: RegisteredTool; source: symbol }> = [];
+	private commands: Array<{ command: RegisteredCommand; source: symbol }> = [];
 	private extensions: Array<{
 		def: ExtensionDefinition;
 		unload?: (() => void) | undefined;
@@ -104,9 +106,11 @@ export class ExtensionRunner {
 	 *
 	 */
 	async load(definitions: ExtensionDefinition[]): Promise<void> {
+		const generation = this.generation;
 		for (const def of definitions) {
+			if (generation !== this.generation) return;
 			try {
-				await this.loadNativeExtension(def);
+				await this.loadNativeExtension(def, generation);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				console.error(
@@ -119,24 +123,59 @@ export class ExtensionRunner {
 	/**
 	 * Load a native Logician extension.
 	 */
-	private async loadNativeExtension(def: ExtensionDefinition): Promise<void> {
+	private async loadNativeExtension(
+		def: ExtensionDefinition,
+		generation: number,
+	): Promise<void> {
 		const mod = await import(
 			/* @vite-ignore */ /* @webpackIgnore: true */ def.path
 		);
-		const factory = mod.default as ((api: ExtensionAPI) => void) | undefined;
+		if (generation !== this.generation) return;
+		const factory = mod.default as
+			| ((api: ExtensionAPI) => void | Promise<void>)
+			| undefined;
 		if (!factory) {
 			console.warn(`[logician] extension "${def.name}" has no default export`);
 			return;
 		}
 
-		const api = this.createAPI(def);
-		factory(api);
-		this.extensions.push({ def, unload: api.unload });
+		const { api, cleanup } = this.createAPI(def);
+		const unload = () => {
+			try {
+				api.unload?.();
+			} finally {
+				cleanup();
+			}
+		};
+		try {
+			await factory(api);
+		} catch (error) {
+			try {
+				unload();
+			} catch (cleanupError) {
+				console.error(
+					`[logician] extension cleanup failed (${def.name}):`,
+					cleanupError,
+				);
+			}
+			throw error;
+		}
+		if (generation !== this.generation) {
+			unload();
+			return;
+		}
+		this.extensions.push({ def, unload });
 	}
 
-	private createAPI(
-		def: ExtensionDefinition,
-	): ExtensionAPI & { unload?: (() => void) | undefined } {
+	private createAPI(def: ExtensionDefinition): {
+		api: ExtensionAPI;
+		cleanup: () => void;
+	} {
+		const source = Symbol(def.path);
+		const generation = this.generation;
+		let active = true;
+		const isActive = () => active && generation === this.generation;
+		const subscriptions: Array<() => void> = [];
 		const ownedHandlers: HandlerEntry[] = [];
 		const state = createStateWrapper(def.name);
 		const ctx: ExtensionContext = {
@@ -150,7 +189,8 @@ export class ExtensionRunner {
 			event: ExtensionEventType,
 			handler: ExtensionEventHandler,
 		): (() => void) => {
-			const entry: HandlerEntry = { handler, ctx, source: def.name };
+			if (!isActive()) return () => {};
+			const entry: HandlerEntry = { handler, ctx, source };
 			ownedHandlers.push(entry);
 			const list = this.handlers.get(event) ?? [];
 			list.push(entry);
@@ -169,22 +209,26 @@ export class ExtensionRunner {
 		};
 
 		const registerTool = (tool: RegisteredTool): void => {
-			this.tools.push({ tool, source: def.name });
+			if (!isActive()) return;
+			this.tools.push({ tool, source });
 		};
 
 		const registerCommand = (command: RegisteredCommand): void => {
-			this.commands.push({ command, source: def.name });
+			if (!isActive()) return;
+			this.commands.push({ command, source });
 		};
 
 		const emit = async (event: ExtensionEvent): Promise<void> => {
+			if (!isActive()) return;
 			await this.emit(event);
 		};
 
 		const unload = (): void => {
-			this.tools = this.tools.filter(t => t.source !== def.name);
-			this.commands = this.commands.filter(c => c.source !== def.name);
+			active = false;
+			this.tools = this.tools.filter(t => t.source !== source);
+			this.commands = this.commands.filter(c => c.source !== source);
 			for (const [event, list] of this.handlers) {
-				const filtered = list.filter(entry => entry.source !== def.name);
+				const filtered = list.filter(entry => entry.source !== source);
 				if (filtered.length === 0) {
 					this.handlers.delete(event);
 				} else {
@@ -192,16 +236,27 @@ export class ExtensionRunner {
 				}
 			}
 			ownedHandlers.length = 0;
+			for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
 		};
 
 		return {
-			on,
-			registerTool,
-			registerCommand,
-			emit,
-			events: this.eventBus,
-			info: { name: def.name, path: def.path },
-			unload,
+			cleanup: unload,
+			api: {
+				on,
+				registerTool,
+				registerCommand,
+				emit,
+				events: {
+					...this.eventBus,
+					on: (channel, handler) => {
+						if (!isActive()) return () => {};
+						const unsubscribe = this.eventBus.on(channel, handler);
+						subscriptions.push(unsubscribe);
+						return unsubscribe;
+					},
+				},
+				info: { name: def.name, path: def.path },
+			},
 		};
 	}
 
@@ -218,14 +273,15 @@ export class ExtensionRunner {
 	async executeCommand(
 		name: string,
 		args: string,
-	): Promise<string | undefined> {
+		context?: { sessionId: string; cwd: string },
+	): Promise<ExtensionCommandResult | undefined> {
 		const command = this.commands.find(
 			entry => entry.command.name.toLowerCase() === name.toLowerCase(),
 		)?.command;
 		if (!command) return undefined;
 		return command.handler(args, {
-			sessionId: this.options.sessionId,
-			cwd: this.options.cwd,
+			sessionId: context?.sessionId ?? this.options.sessionId,
+			cwd: context?.cwd ?? this.options.cwd,
 			ui: noopUI,
 		});
 	}
@@ -364,14 +420,22 @@ export class ExtensionRunner {
 
 	/** Clean up loaded extensions. */
 	destroy(): void {
-		for (const ext of this.extensions) {
-			ext.unload?.();
+		this.generation++;
+		const errors: unknown[] = [];
+		for (const ext of this.extensions.splice(0)) {
+			try {
+				ext.unload?.();
+			} catch (error) {
+				errors.push(error);
+			}
 		}
 		this.handlers.clear();
 		this.tools.length = 0;
 		this.commands.length = 0;
 		this.eventBus.clear();
 		this.extContext = createExtensionContext();
+		if (errors.length)
+			throw new AggregateError(errors, "Extension cleanup failed");
 	}
 
 	/**

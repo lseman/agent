@@ -49,6 +49,7 @@ function wrapExtensionTool(
 ): Tool {
 	return {
 		name: tool.name,
+		...(tool.readOnly !== undefined ? { readOnly: tool.readOnly } : {}),
 		description: tool.description,
 		parameters: tool.parameters as unknown as Record<string, unknown>,
 		execute: async (args, ctx) => {
@@ -62,10 +63,15 @@ function wrapExtensionTool(
 						arguments: JSON.stringify(args),
 					},
 					cwd: ctx.cwd ?? deps.getCwd(),
+					signal: ctx.signal,
 					sessionId: deps.getSessionId(),
 				},
 			);
-			return { content: result.content, details: result.details };
+			return {
+				content: result.content,
+				details: result.details,
+				isError: result.isError,
+			};
 		},
 	};
 }

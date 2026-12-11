@@ -70,13 +70,14 @@ export type ExtensionEventHandler = (
 interface ToolParameterSchema {
 	type: string;
 	description?: string;
-	required?: boolean;
+	required?: boolean | string[];
 	properties?: Record<string, ToolParameterSchema>;
 	items?: ToolParameterSchema;
 }
 
 export interface RegisteredTool {
 	name: string;
+	readOnly?: boolean;
 	label?: string;
 	description: string;
 	parameters: ToolParameterSchema;
@@ -88,6 +89,7 @@ export interface RegisteredTool {
 }
 
 interface ToolExecutionContext {
+	signal?: AbortSignal | undefined;
 	toolCall: ToolCall;
 	cwd: string;
 	sessionId: string;
@@ -103,12 +105,19 @@ interface ExtensionToolResult {
 // Command Registration
 // ============================================================================
 
+export type ExtensionCommandResult =
+	| string
+	| { message: string; submitAsPrompt: boolean };
+
 export interface RegisteredCommand {
 	name: string;
 	description: string;
 	usage?: string;
 	acceptsArgs?: boolean;
-	handler: (args: string, ctx: CommandContext) => Promise<string> | string;
+	handler: (
+		args: string,
+		ctx: CommandContext,
+	) => Promise<ExtensionCommandResult> | ExtensionCommandResult;
 }
 
 interface CommandContext {
@@ -200,7 +209,7 @@ export interface ExtensionAPI {
 	/** Emit an event to all subscribers (internal use). */
 	emit(event: ExtensionEvent): Promise<void>;
 
-	/** Shared event bus — all extensions receive the same instance for cross-extension messaging. */
+	/** Shared messaging channels; subscriptions are owned by this activation. */
 	events: EventBus;
 
 	/** Get the current extension's name and path. */
