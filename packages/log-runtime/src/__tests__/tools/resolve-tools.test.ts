@@ -1,4 +1,4 @@
-// ── resolve-devices tests ─────────────────────────────────────────────────────
+// ── resolve-tools tests ─────────────────────────────────────────────────────
 
 import { beforeEach, describe, test } from "bun:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { handleResolve } from "../../tools/support/resolve-devices.ts";
+import { handleResolve } from "../../tools/support/resolve-tools.ts";
 
 describe("handleResolve", () => {
 	let tmp: string;

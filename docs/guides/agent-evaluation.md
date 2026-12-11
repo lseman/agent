@@ -196,7 +196,12 @@ bun packages/log-eval/src/cli.ts run \
 ```
 
 `corpus/smoke.json` is a one-task live-model sanity check; `corpus/baseline.json`
-contains bug-fix, feature, and refactor tasks. A live run uses the configured
+contains bug-fix, feature, and refactor tasks; `corpus/expansion.json`
+(`logician-expansion-v1`) adds four medium tasks — pagination boundary bugs,
+a quoted-field CSV parser, retry-loop deduplication, and a concurrency-pool
+claim race. Each expansion task is digest-pinned, fails deterministically at
+its fixture baseline, and was verified solvable within its `diff_scope`
+allowed paths by a reference solution. A live run uses the configured
 provider and can incur its normal inference costs. Headless execution does not
 approve interactive permission requests: configure rules that allow the tools
 required by these trusted fixtures. Blocked core outcomes produce non-success
@@ -204,8 +209,9 @@ terminal receipts and exit codes.
 
 The current configured local endpoint was unavailable during the 2026-11-10
 verification pass. No new live-model score is claimed. The toy baseline is
-also too small to establish general coding quality; expand it with longer tasks
-and held-out acceptance checks before drawing release conclusions.
+also too small to establish general coding quality; `corpus/expansion.json`
+addresses part of that gap, but longer tasks and held-out acceptance checks
+are still needed before drawing release conclusions.
 
 ## Compare harness policies without overstating results
 

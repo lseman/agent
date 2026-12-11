@@ -326,7 +326,7 @@ test("steering interruption updates runtime state before and after session creat
 	}
 });
 
-test("contradictory guard controls reject before any settings mutation", () => {
+test("removed boolean guard update alias rejects before any settings mutation", () => {
 	for (const patch of [
 		{ guardMode: "on", guardsEnabled: false },
 		{ guardMode: "off", guardsEnabled: true },
@@ -336,19 +336,19 @@ test("contradictory guard controls reject before any settings mutation", () => {
 		const state = createRuntimeConfiguration();
 		const before = { ...state.config };
 		expect(() => state.runtime.update({ temperature: 0.2, ...patch })).toThrow(
-			"conflict",
+			"Unknown runtime setting",
 		);
 		expect(state.config).toEqual(before);
 		expect(state.session.patches).toEqual([]);
 	}
 });
 
-test("matching guard controls and undefined legacy values remain accepted", () => {
+test("guard mode owns on, off, and reset-to-default updates", () => {
 	const state = createRuntimeConfiguration();
-	state.runtime.update({ guardMode: "on", guardsEnabled: true });
+	state.runtime.update({ guardMode: "on" });
 	expect(state.config.guardsEnabled).toBe(true);
-	state.runtime.update({ guardMode: "off", guardsEnabled: false });
+	state.runtime.update({ guardMode: "off" });
 	expect(state.config.guardsEnabled).toBe(false);
-	state.runtime.update({ guardMode: "auto", guardsEnabled: undefined });
+	state.runtime.update({ guardMode: "auto" });
 	expect(state.config.guardsEnabled).toBeUndefined();
 });

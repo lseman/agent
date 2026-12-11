@@ -3,7 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Tool } from "@logician/log-core";
+import type { Tool, ToolResult } from "@logician/log-core";
 import { formatTruncationNotice } from "../utilities/truncate.ts";
 
 const execFileAsync = promisify(execFile);
@@ -24,7 +24,7 @@ export const git: Tool = {
 		},
 		required: ["command"],
 	},
-	execute: async (args, ctx): Promise<string> => {
+	execute: async (args, ctx): Promise<ToolResult> => {
 		const command = String(args.command);
 		const maxOutput = ctx.maxOutputChars || 8192;
 
@@ -50,7 +50,10 @@ export const git: Tool = {
 
 		const isAllowed = allowedPatterns.some(p => p.test(command));
 		if (!isAllowed) {
-			return `Error: Command not allowed: ${command}. Use safe git operations only.`;
+			return {
+				content: `Error: Command not allowed: ${command}. Use safe git operations only.`,
+				isError: true,
+			};
 		}
 
 		try {
@@ -62,14 +65,16 @@ export const git: Tool = {
 				killSignal: "SIGKILL",
 			});
 			const trimmed = stdout.trim().slice(0, maxOutput);
-			return (
-				trimmed +
-				(stdout.length > maxOutput
-					? formatTruncationNotice(
-							'add a path filter (e.g. "diff -- <path>") or a limit (e.g. "log -n 20") to narrow the output',
-						)
-					: "")
-			);
+			return {
+				isError: false,
+				content:
+					trimmed +
+					(stdout.length > maxOutput
+						? formatTruncationNotice(
+								'add a path filter (e.g. "diff -- <path>") or a limit (e.g. "log -n 20") to narrow the output',
+							)
+						: ""),
+			};
 		} catch (err: unknown) {
 			const error = err as {
 				name?: string;
@@ -78,12 +83,15 @@ export const git: Tool = {
 				stderr?: string;
 			};
 			if (error.name === "AbortError" || error.code === "ABORT_ERR") {
-				return "Error: Command aborted";
+				return { content: "Error: Command aborted", isError: true };
 			}
 			const detail = (error.stderr || error.message || "").trim();
-			return detail
-				? `Error: git ${command} failed: ${detail}`
-				: `Error: git ${command} failed with no output. Check that the command and arguments are valid for this repository.`;
+			return {
+				isError: true,
+				content: detail
+					? `Error: git ${command} failed: ${detail}`
+					: `Error: git ${command} failed with no output. Check that the command and arguments are valid for this repository.`,
+			};
 		}
 	},
 };

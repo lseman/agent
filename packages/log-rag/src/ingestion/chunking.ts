@@ -119,9 +119,12 @@ export function recursiveChunk(
 				});
 			}
 
-			// Move forward with overlap
-			start = breakPoint - overlap;
-			if (start <= 0) start = end;
+			// Move forward with overlap. The overlap rewind must never stall or
+			// reverse progress: when the final window reaches content.length,
+			// breakPoint == end and `end - overlap` can land at or before the
+			// current start, looping forever (and re-pushing duplicate chunks).
+			const nextStart = breakPoint - overlap;
+			start = nextStart > start ? nextStart : end;
 		}
 
 		return chunks;

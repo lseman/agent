@@ -181,13 +181,13 @@ test("todo eagerness uses the current request instead of a stale host prompt", a
 test("disabled todo configuration removes the tool from the default execution targets", async () => {
 	const { createDefaultTools } = await import("../../tools/default-tools.ts");
 	assert.equal(
-		createDefaultTools({ todoEnabled: false, xdevEnabled: false }).some(
+		createDefaultTools({ todoEnabled: false }).some(
 			tool => tool.name === "todo",
 		),
 		false,
 	);
 	assert.equal(
-		createDefaultTools({ todoEnabled: true, xdevEnabled: false }).some(
+		createDefaultTools({ todoEnabled: true }).some(
 			tool => tool.name === "todo",
 		),
 		true,

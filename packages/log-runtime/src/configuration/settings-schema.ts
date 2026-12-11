@@ -460,7 +460,6 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingSpec>> = {
 	reasonerConfig: { type: "object" },
 	simpleTools: { type: "array" },
 	tools: { type: "object" },
-	"tools.xdev": { type: "boolean" },
 	todoEnabled: { type: "boolean", default: false },
 	"legroom.python": { type: "string" },
 	"legroom.args": { type: "array" },

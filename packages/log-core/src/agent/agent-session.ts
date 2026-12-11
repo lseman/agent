@@ -879,6 +879,7 @@ export class AgentSession {
 			cacheTtlMs: this.config.cacheTtlMs,
 			onQuestionRequest: this.config.onQuestionRequest,
 			maxResultChars: this.config.truncation?.toolResultMaxChars,
+			retainToolOutput: this.config.retainToolOutput,
 		});
 		registry.registerMany(tools);
 		return registry;

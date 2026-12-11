@@ -1,4 +1,5 @@
 import { AgentProtocolHandler } from "./agent-protocol.ts";
+import type { ArtifactSource } from "./artifact-manager.ts";
 import { ConflictProtocolHandler } from "./conflict-protocol.ts";
 import { IssueProtocolHandler } from "./issue-protocol.ts";
 import { LocalProtocolHandler } from "./local-protocol.ts";
@@ -15,6 +16,7 @@ import { SshProtocolHandler } from "./ssh-protocol.ts";
 /** Fresh handler table per session; backend services retain their own lifecycles. */
 export function createInternalUrlRouter(
 	skills: Array<{ name: string; content: string; path: string }> = [],
+	artifacts?: ArtifactSource,
 ): InternalUrlRouter {
 	const router = new InternalUrlRouter();
 
@@ -25,7 +27,7 @@ export function createInternalUrlRouter(
 	for (const handler of [
 		skillHandler,
 		new MemoryProtocolHandler(),
-		new LocalProtocolHandler(),
+		new LocalProtocolHandler(artifacts),
 		new McpProtocolHandler(),
 		new RagProtocolHandler(),
 		new AgentProtocolHandler(),

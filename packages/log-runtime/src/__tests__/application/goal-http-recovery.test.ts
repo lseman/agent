@@ -190,7 +190,7 @@ const baseUrl = "http://127.0.0.1:${server.port}";
 const options = { cwd, baseUrl, model:"goal-http", executionProfile:"minimal", runtimeHooksEnabled:false, autoStartMcp:false, maxIterations:5,
  contextWindowTokens:128000, compaction:{enabled:false}, autoRetryEnabled:false, todoEnabled:false, reasoner:"none", inferenceMode:"none",
  permissions:{mode:"acceptAll"}, lsp:{enabled:false}, repositoryMap:{enabled:false}, graphicianEnabled:false, fffgrepEnabled:false,
- memoriam:{mode:"off"}, legroom:{mode:"off"}, xdevEnabled:false,
+ memoriam:{mode:"off"}, legroom:{mode:"off"},
  tools:[{name:"checkpoint_write",description:"Write fixture",parameters:{type:"object",properties:{path:{type:"string"},content:{type:"string"}},required:["path","content"]},execute:async args=>{await writeFile(path.join(cwd,args.path),args.content);return args.content;}},
  {name:"checkpoint_read",description:"Read fixture",parameters:{type:"object",properties:{path:{type:"string"}},required:["path"]},execute:async args=>await readFile(path.join(cwd,args.path),"utf8")}] };
 async function until(check) { const end=Date.now()+5000; while(!(await check())){if(Date.now()>end)throw new Error("Recovery stage timed out");await Bun.sleep(5);} }

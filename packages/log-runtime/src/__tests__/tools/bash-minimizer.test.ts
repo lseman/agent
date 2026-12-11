@@ -3,8 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
-import { bash } from "../../tools/bash.ts";
+import {
+	type ArtifactManager,
+	createSessionArtifactManager,
+} from "../../resources/artifact-manager.ts";
+import { createBashTool } from "../../tools/bash.ts";
 
 // The bash output minimizer (pi-minimize crate, vendored from oh-my-pi)
 // rewrites chatty command output before it reaches the model. These tests
@@ -47,15 +50,17 @@ function tempRepo(): string {
 			{ cwd: d },
 		);
 	}
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd: d, sessionId: "min-test" });
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd: d, sessionId: "min-test" });
 	return d;
 }
 
 async function run(command: string, cwd: string): Promise<string> {
-	const result = await bash.execute({ command }, { cwd });
+	const result = await createBashTool(artifacts).execute({ command }, { cwd });
 	return typeof result === "string" ? result : result.content;
 }
+
+let artifacts: ArtifactManager | undefined;
 
 test("chatty git log is minimized and the original is retrievable via the artifact ref", async () => {
 	const cwd = tempRepo();
@@ -64,7 +69,7 @@ test("chatty git log is minimized and the original is retrievable via the artifa
 		/\[minimized by git filter: \S+ → \S+\. Full output: local:\/\/(\S+?)\.\]/,
 	);
 	if (!match) throw new Error(`expected a minimization note, got: ${content}`);
-	const artifact = await ArtifactRegistry.instance().read(match[1]);
+	const artifact = await artifacts?.read(match[1]);
 	expect(artifact).toContain("commit 1");
 	expect(artifact).toContain("Author:");
 });

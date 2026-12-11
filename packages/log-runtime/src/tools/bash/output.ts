@@ -1,5 +1,5 @@
 import type { MinimizeResult } from "@logician/log-natives";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
+import type { ArtifactManager } from "../../resources/artifact-manager.ts";
 import { minimizeBashOutput } from "../../utilities/minimize.ts";
 import {
 	DEFAULT_MAX_BYTES,
@@ -34,6 +34,7 @@ export async function prepareBashOutput(
 	command: string,
 	code: number | null,
 	signal: string | null,
+	artifacts?: ArtifactManager,
 ) {
 	// Flush the capture to disk (if any) before reading the full
 	// text, so minimization sees a complete buffer.
@@ -50,6 +51,7 @@ export async function prepareBashOutput(
 		if (minimized) {
 			const originalArtifactId = await saveMinimizedOriginal(
 				minimized.originalText,
+				artifacts,
 			);
 			if (originalArtifactId) {
 				output.replaceContent(minimized.text);
@@ -63,12 +65,14 @@ export async function prepareBashOutput(
 	let artifactId: string | undefined;
 	let retentionError: string | undefined;
 	if (snapshot.fullOutputPath && snapshot.truncation.truncated) {
-		const retention = await saveTruncatedOutput(snapshot.fullOutputPath);
+		const retention = await saveTruncatedOutput(
+			snapshot.fullOutputPath,
+			artifacts,
+		);
 		artifactId = retention.id;
 		retentionError = retention.error;
 		if (artifactId) {
-			const retainedPath =
-				await ArtifactRegistry.instance().getPath(artifactId);
+			const retainedPath = await artifacts?.getPath(artifactId);
 			if (retainedPath) {
 				snapshot.fullOutputPath = retainedPath;
 				await output.removeTempFile().catch(() => {});
@@ -94,9 +98,8 @@ export async function prepareBashOutput(
 /** Save truncated output to artifact storage and return the artifact ID. */
 async function saveTruncatedOutput(
 	fullOutputPath: string,
+	manager?: ArtifactManager,
 ): Promise<{ id?: string; error?: string }> {
-	const registry = ArtifactRegistry.instance();
-	const manager = registry.getManager();
 	if (!manager) return {};
 	try {
 		return { id: await manager.saveFile(fullOutputPath, "bash") };
@@ -112,11 +115,11 @@ async function saveTruncatedOutput(
  */
 async function saveMinimizedOriginal(
 	originalText: string,
+	artifacts?: ArtifactManager,
 ): Promise<string | null> {
-	const registry = ArtifactRegistry.instance();
-	if (!registry.getManager() || !originalText) return null;
+	if (!artifacts || !originalText) return null;
 	try {
-		return await registry.save(originalText, "bash");
+		return await artifacts.save(originalText, "bash");
 	} catch {
 		return null;
 	}
@@ -189,6 +192,15 @@ function formatOutput(
 			},
 			fullOutputPath: snapshot.fullOutputPath,
 			artifactId,
+			...(artifactId
+				? {
+						resource: {
+							uri: `local://${artifactId}`,
+							mimeType: "text/plain",
+							size: truncation.totalBytes,
+						},
+					}
+				: {}),
 		};
 	}
 

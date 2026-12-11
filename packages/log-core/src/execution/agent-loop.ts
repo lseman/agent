@@ -29,15 +29,13 @@ import { runCancellableHook } from "./hooks.ts";
 import { emitMessagePair, withSystemPrompt } from "./messages.ts";
 import {
 	checkRunAbort,
-	drainPostTurnFollowUps,
 	drainSteering,
-	evaluateStopPolicyPhase,
 	finalizeRun,
 	finishRun,
-	INNER_PHASES,
 	resolveAcceptance,
-	runAcceptanceRepairPhase,
 	runPhaseSequence,
+	settleRun,
+	TURN_PHASES,
 	type TurnContext,
 } from "./phases/index.ts";
 import { taskObjectiveFromMessages } from "./policy/adaptive-mode.ts";
@@ -206,32 +204,18 @@ async function runAgentLoopInternal(
 		const abort = await checkRunAbort(ctx);
 		if (abort.kind === "finish") return finishRun(ctx, abort);
 
-		ctx.hasMoreToolCalls = true;
-		while (
-			(ctx.hasMoreToolCalls || ctx.pendingMessages.length > 0) &&
-			ctx.iteration < ctx.maxIterations
-		) {
-			const inner = await runPhaseSequence(ctx, INNER_PHASES);
-			if (Array.isArray(inner)) return inner;
-			if (inner.kind === "break") break;
-		}
-		const followUps = await drainPostTurnFollowUps(ctx);
-		const afterFollowUps = await checkRunAbort(ctx);
-		if (afterFollowUps.kind === "finish") return finishRun(ctx, afterFollowUps);
-		if (followUps === "continue") continue;
+		const turn = await runPhaseSequence(ctx, TURN_PHASES);
+		if (Array.isArray(turn)) return turn;
+		if (
+			ctx.iteration < ctx.maxIterations &&
+			turn.kind !== "break" &&
+			(ctx.hasMoreToolCalls || ctx.pendingMessages.length > 0)
+		)
+			continue;
 
-		// Stop policies and the bounded verification repair are sequential,
-		// not a phase sequence: a `continue` from either re-enters the outer
-		// loop; a `break` from the stop policies falls through to the
-		// acceptance phase, and a `break` from the acceptance phase exits the
-		// outer loop.
-		const stopPolicy = await evaluateStopPolicyPhase(ctx);
-		if (stopPolicy.kind === "finish") return finishRun(ctx, stopPolicy);
-		if (stopPolicy.kind === "continue") continue;
-
-		const repair = await runAcceptanceRepairPhase(ctx);
-		if (repair.kind === "finish") return finishRun(ctx, repair);
-		if (repair.kind === "continue") continue;
+		const settled = await settleRun(ctx);
+		if (settled.kind === "finish") return finishRun(ctx, settled);
+		if (settled.kind === "continue") continue;
 		break;
 	}
 

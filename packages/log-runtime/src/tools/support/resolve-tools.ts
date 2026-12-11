@@ -1,8 +1,8 @@
-// ── xd://resolve and xd://reject devices ──────────────────────────────────────
+// ── resolve and reject devices ──────────────────────────────────────
 // These devices handle the accept/reject flow for staged (previewed) edits
 // left by tools like ast_edit and ast_grep. Dispatched via:
-//   write path="xd://resolve" content='{"reason": "..."}'  → apply to disk
-//   write path="xd://reject"  content='{"reason": "..."}'  → discard
+//   write path="resolve" content='{"reason": "..."}'  → apply to disk
+//   write path="reject"  content='{"reason": "..."}'  → discard
 //
 // `files` normally comes from the staged-edits singleton (set by the
 // previewing tool); a caller may pass its own `files` to bypass that.
@@ -30,7 +30,7 @@ export interface ResolutionResult {
 
 // ── Resolution arguments ──────────────────────────────────────────────────────
 
-/** Arguments for xd://resolve and xd://reject. */
+/** Arguments for resolve and reject. */
 export interface ResolutionArgs {
 	/** Reason for the accept/reject decision. */
 	reason?: string;
@@ -128,24 +128,18 @@ async function handleReject(
 	};
 }
 
-// ── Device registry ────────────────────────────────────────────────────────────
+// ── Resolution tools ────────────────────────────────────────────────────────────
 
 /**
- * Device names for xd:// dispatch.
+ * Names of the staged-edit resolution tools.
  */
-const RESOLVE_DEVICE_NAME = "resolve";
-const REJECT_DEVICE_NAME = "reject";
-
-// ── xd:// device wiring ─────────────────────────────────────────────────────
-// Mounted as ordinary discoverable tools (see default-tools.ts) so `write
-// path="xd://resolve"` reaches them through the normal ToolRegistry dispatch.
-// The `write` tool's resolveCall already parses the JSON body, so execute()
-// receives args directly — no re-parsing needed here.
+const RESOLVE_TOOL_NAME = "resolve";
+const REJECT_TOOL_NAME = "reject";
 
 function resolutionTool(
-	name: typeof RESOLVE_DEVICE_NAME | typeof REJECT_DEVICE_NAME,
+	name: typeof RESOLVE_TOOL_NAME | typeof REJECT_TOOL_NAME,
 ): Tool {
-	const applying = name === RESOLVE_DEVICE_NAME;
+	const applying = name === RESOLVE_TOOL_NAME;
 	return {
 		name,
 		label: applying ? "Resolve" : "Reject",
@@ -175,5 +169,5 @@ function resolutionTool(
 	};
 }
 
-export const resolve: Tool = resolutionTool(RESOLVE_DEVICE_NAME);
-export const reject: Tool = resolutionTool(REJECT_DEVICE_NAME);
+export const resolve: Tool = resolutionTool(RESOLVE_TOOL_NAME);
+export const reject: Tool = resolutionTool(REJECT_TOOL_NAME);

@@ -35,8 +35,6 @@ import { createEditStore } from "./support/edit-store.js";
 import { withFileMutationQueue } from "./support/mutation-queue.ts";
 import { tryWriteStructuredResource } from "./support/structured-write.ts";
 
-import type { XdDeviceRegistry } from "./support/xd-device-registry.ts";
-
 function buildWriteTool(router?: InternalUrlRouter): Tool {
 	return {
 		name: "write",
@@ -44,7 +42,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 		label: "Write",
 		hookAliases: ["Write"],
 		description:
-			`Write a file or invoke an xd:// tool device. For a device, content is a JSON object encoded as a string; read xd://<name> for its schema. ` +
+			`Write a file or writable internal resource URL. ` +
 			`Create or overwrite a complete file. Creates parent directories. ` +
 			`Overwriting an existing file requires reading it with read first. ` +
 			`Output is truncated to ${DEFAULT_MAX_LINES} lines or ` +
@@ -68,7 +66,10 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 		parameters: {
 			type: "object",
 			properties: {
-				path: { type: "string", description: "File path or xd://<device> URL" },
+				path: {
+					type: "string",
+					description: "File path or writable resource URL",
+				},
 				content: {
 					type: "string",
 					description:
@@ -297,25 +298,8 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 	};
 }
 
-export function createWriteTool(
-	devices?: XdDeviceRegistry,
-	router?: InternalUrlRouter,
-): Tool {
-	return {
-		...buildWriteTool(router),
-		resolveCall: args => {
-			if (
-				typeof args.path !== "string" ||
-				extractInternalUrlScheme(args.path) !== "xd"
-			)
-				return undefined;
-			if (args.append)
-				throw new Error("append is not supported for xd:// devices.");
-			if (!devices)
-				throw new Error("No xd:// devices are mounted in this session.");
-			return devices.resolveCall(args.path.slice("xd://".length), args.content);
-		},
-	};
+export function createWriteTool(router?: InternalUrlRouter): Tool {
+	return buildWriteTool(router);
 }
 
 export const write = createWriteTool();

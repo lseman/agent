@@ -247,7 +247,6 @@ if (!worker) {
 		fffgrepEnabled: false,
 		memoriam: { mode: "off" },
 		legroom: { mode: "off" },
-		xdevEnabled: false,
 		eventStream: { historyCapacity: 64 },
 		tools: [
 			{
@@ -379,7 +378,7 @@ if (!worker) {
 		clearInterval(ticker);
 		const stopStarted = performance.now();
 		await runtime.stop();
-		resources?.close();
+		await resources?.close();
 		server.stop(true);
 		stopDurationMs = performance.now() - stopStarted;
 	}

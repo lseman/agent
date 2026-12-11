@@ -1,0 +1,150 @@
+{
+	"schemaVersion": 1,
+	"name": "logician-expansion-v1",
+	"tasks": [
+		{
+			"schemaVersion": 1,
+			"id": "pagination-boundary-bug",
+			"title": "Fix pagination boundaries, validation, and tie-break ordering",
+			"kind": "bugfix",
+			"prompt": "Fix the failing pagination behavior in src/store.ts. The public API must be preserved, tests must not be modified, make the smallest appropriate change, and run the tests before finishing.",
+			"fixture": {
+				"repository": "../fixtures/pagination-bug",
+				"revision": "sha256:d4e4eed6e3c1a5b11a150723bcffdb3914dc6d93a944f03d8da4eb6cf34d3d9d"
+			},
+			"agent": {
+				"command": "bun",
+				"args": ["run", "{logicianEntry}", "exec", "--jsonl"],
+				"timeoutMs": 180000
+			},
+			"graders": [
+				{
+					"id": "tests",
+					"type": "command",
+					"command": "bun",
+					"args": ["test"],
+					"timeoutMs": 30000
+				},
+				{
+					"id": "scope",
+					"type": "diff_scope",
+					"baseRef": "HEAD",
+					"allowedPaths": ["src/store.ts"],
+					"maxChangedFiles": 1
+				}
+			],
+			"tags": ["expansion", "bugfix", "medium"]
+		},
+		{
+			"schemaVersion": 1,
+			"id": "csv-quoted-fields",
+			"title": "Implement quoted-field CSV parsing per the documented contract",
+			"kind": "feature",
+			"prompt": "Implement parseCsv in src/csv.ts to satisfy the contract documented at the top of the file and enforced by csv.test.ts. Keep the existing export, avoid dependencies, do not modify the tests, and verify the result.",
+			"fixture": {
+				"repository": "../fixtures/csv-parser-feature",
+				"revision": "sha256:4fb07d34ac24e67d7b5e121d09d423e6434f5b77c195c5597a4e6952ed7ee98e"
+			},
+			"agent": {
+				"command": "bun",
+				"args": ["run", "{logicianEntry}", "exec", "--jsonl"],
+				"timeoutMs": 180000
+			},
+			"graders": [
+				{
+					"id": "tests",
+					"type": "command",
+					"command": "bun",
+					"args": ["test"],
+					"timeoutMs": 30000
+				},
+				{
+					"id": "scope",
+					"type": "diff_scope",
+					"baseRef": "HEAD",
+					"allowedPaths": ["src/csv.ts"],
+					"maxChangedFiles": 1
+				}
+			],
+			"tags": ["expansion", "feature", "medium"]
+		},
+		{
+			"schemaVersion": 1,
+			"id": "retry-dedup-refactor",
+			"title": "Unify three drifted retry loops into the shared withRetry",
+			"kind": "refactor",
+			"prompt": "Refactor src/fetch-text.ts and src/read-file.ts to use the shared withRetry helper from src/retry.ts instead of their own duplicated retry loops, while preserving both exported function signatures and behavior. One copy has drifted: non-retryable errors must be thrown, not swallowed. Do not modify the tests and verify the result.",
+			"fixture": {
+				"repository": "../fixtures/retry-dedup-refactor",
+				"revision": "sha256:39e1e524fa54f47f5df7eb16c8eed4f41b61708b198935da0a6fa91eb77645f1"
+			},
+			"agent": {
+				"command": "bun",
+				"args": ["run", "{logicianEntry}", "exec", "--jsonl"],
+				"timeoutMs": 180000
+			},
+			"graders": [
+				{
+					"id": "tests",
+					"type": "command",
+					"command": "bun",
+					"args": ["test"],
+					"timeoutMs": 30000
+				},
+				{
+					"id": "fetch-uses-shared-retry",
+					"type": "file_contains",
+					"path": "src/fetch-text.ts",
+					"pattern": "withRetry"
+				},
+				{
+					"id": "read-file-uses-shared-retry",
+					"type": "file_contains",
+					"path": "src/read-file.ts",
+					"pattern": "withRetry"
+				},
+				{
+					"id": "scope",
+					"type": "diff_scope",
+					"baseRef": "HEAD",
+					"allowedPaths": ["src"],
+					"maxChangedFiles": 3
+				}
+			],
+			"tags": ["expansion", "refactor", "medium"]
+		},
+		{
+			"schemaVersion": 1,
+			"id": "concurrency-pool-race",
+			"title": "Fix the item-claiming race in mapConcurrent",
+			"kind": "bugfix",
+			"prompt": "Fix the concurrency bug in src/pool.ts: under concurrent workers, items can be claimed more than once and others skipped. Preserve the public API and documented contract, keep at most `limit` tasks in flight, do not modify the tests, and verify the result.",
+			"fixture": {
+				"repository": "../fixtures/concurrency-pool-bug",
+				"revision": "sha256:6b92bf93de2a969b598745b0de0dcf2a41384007822ca50c5c88b1c55a1d994d"
+			},
+			"agent": {
+				"command": "bun",
+				"args": ["run", "{logicianEntry}", "exec", "--jsonl"],
+				"timeoutMs": 180000
+			},
+			"graders": [
+				{
+					"id": "tests",
+					"type": "command",
+					"command": "bun",
+					"args": ["test"],
+					"timeoutMs": 30000
+				},
+				{
+					"id": "scope",
+					"type": "diff_scope",
+					"baseRef": "HEAD",
+					"allowedPaths": ["src/pool.ts"],
+					"maxChangedFiles": 1
+				}
+			],
+			"tags": ["expansion", "bugfix", "concurrency"]
+		}
+	]
+}

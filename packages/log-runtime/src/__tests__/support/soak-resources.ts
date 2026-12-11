@@ -170,9 +170,9 @@ export class SoakResources {
 		};
 	}
 
-	close() {
+	async close() {
 		this.registry?.cleanupAll();
-		this.pool?.closeAll();
+		await this.pool?.closeAll();
 	}
 
 	report() {

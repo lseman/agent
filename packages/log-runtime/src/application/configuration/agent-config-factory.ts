@@ -4,11 +4,14 @@ import type {
 	Tool,
 	WebSearchConfig,
 } from "@logician/log-core";
+import type { ArtifactSource } from "../../resources/artifact-manager.ts";
+import { retainToolOutput } from "../../resources/tool-output.ts";
 import { eventLogPathFor } from "../environment.ts";
 import type { AgentBridgeOptions } from "../types.ts";
 
 export interface AgentConfigFactoryOptions {
 	bridge: AgentBridgeOptions;
+	artifacts?: ArtifactSource;
 	cwd: string;
 	sessionId: string;
 	transcriptPath: string;
@@ -30,6 +33,8 @@ export function createAgentConfig(
 	const { bridge } = options;
 	return {
 		baseUrl: bridge.baseUrl,
+		retainToolOutput: (content, name) =>
+			retainToolOutput(options.artifacts, content, name),
 		model: bridge.model,
 		models: bridge.models,
 		systemPrompt: options.systemPrompt,

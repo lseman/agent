@@ -58,18 +58,14 @@ const unsubscribe = session.observe({
 
 The runtime registers every enabled execution target with the core registry.
 Provider visibility is independent: `Tool.deferred` withholds its schema until
-`search_tools` selects it, and MCP tools defer by default. Device-only built-ins
-are also deferred. This keeps `xd://` aliases executable without putting every
-schema into each provider request. Redirection resolves to the target before
-permissions and hooks run, so a device cannot borrow the write tool's policy.
+`search_tools` selects it, and MCP tools defer by default. Less frequently used built-ins
+are also deferred. This keeps tools executable without putting every
+schema into each provider request.
 
 `search_tools` uses a session-local incremental lexical index over names,
 server provenance, descriptions, and parameter names. It returns at most five
 tools by default (explicit `limit` supports 1–20); repeat searches can rediscover
-already loaded tools. The `xd://` catalog shares that index implementation and
-offers bounded pages and capability search through `read xd://?q=<keywords>`.
-Search results include schemas that fit the catalog budget; oversized schemas
-remain available at their exact device URL. Discovery never executes a tool.
+already loaded tools. Discovery never executes a tool.
 
 Stable provider-prefix snapshots compare the complete serialized prompt and
 definitions, including nested schemas and provider flags. They own frozen copies,
@@ -211,3 +207,59 @@ callback, including automatic compaction before the first turn snapshot exists.
 The runtime adapter uses that canonical completion record instead of fabricating
 a second manual-compaction record. Start-only records do not imply completed
 compaction in the application stream.
+
+## Stopping and continuation
+
+The core runs one turn loop. A turn with pending tool work or queued messages
+continues directly. When idle, `settleRun` checks queued follow-ups, explicit stop
+policies (including optional verified-stop), and bounded acceptance repair, in
+that order. Empty continuation decisions abstain so later policies can run.
+
+Cancellation and run budgets remain hard limits. Existing explicit hook and tool
+termination behavior is preserved. The minimal execution profile remains the
+default; embedded autonomous policies are opt-in. Acceptance results are cached
+for finalization and each actual verification emits one result event.
+
+## Tool results and retained output
+
+Structured results carry `content`, explicit `isError`, and optional details.
+Failure counts use status, not words in the content. For compatibility, the
+registry marks legacy string results beginning with `Error:` as failed; other
+strings remain successful. New tools should return explicit status. Legacy
+transcript verification retains its fallback only when no explicit status exists.
+
+`details.resource` identifies retained text with `uri`, `mimeType`, and byte
+`size`. When the registry context cap is exceeded, the runtime saves the original
+through the existing artifact store before returning a preview and `local://`
+reference. Details include truncation metadata. This also covers MCP and extension
+results reaching the registry. Retention failure preserves execution status and
+reports that full output was not retained. Standalone core callers can inject
+`retainToolOutput`; the core does not depend on runtime storage.
+
+Eval uses the same retention helper at its smaller preview limit. Streaming shell
+capture keeps its disk-based retention and supplies the same resource metadata.
+Tools with their own pagination or summaries retain those semantics; the registry
+cap is the final fallback rather than a replacement for narrower tool queries.
+
+## Cancellation and process settlement
+
+A turn already waits for its tool batch to settle. Tools can now register owned
+cleanup with `ToolContext.onCleanup`; the registry attaches it to the existing
+`CancellationScope`, including deadlines and parent cancellation. Cleanup finishes
+before the registry returns and before tool-end hooks and events run.
+
+Shell, sandbox, and eval use the same small cooperative-tool wrapper to register
+their execution promise. They honor the signal, then finish process/output cleanup.
+Extensions without registered cleanup retain their existing deadline behavior;
+the harness does not wait indefinitely for an arbitrary extension execution promise.
+
+Persistent terminal cancellation retires its shell and waits for the child's
+`close` event as well as output persistence. Terminal-pool shutdown also drains
+retiring shells. Runtime process scopes track terminal settlement alongside PID
+ownership, so runtime shutdown waits for these shells rather than merely sending
+a kill signal. The existing process-tree helper remains shared by the launchers.
+
+Explicitly backgrounded jobs transfer ownership to their background manager;
+they are not treated as foreground work after that transfer. Runtime shutdown
+continues to close their owning manager. No additional cancellation modes or
+process-launch framework are introduced.

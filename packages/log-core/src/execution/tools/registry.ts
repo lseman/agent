@@ -17,6 +17,7 @@ export function createToolRegistry(
 		signal: config.signal,
 		onQuestionRequest: config.onQuestionRequest,
 		cache,
+		retainToolOutput: config.retainToolOutput,
 		maxResultChars: config.truncation?.toolResultMaxChars,
 	});
 	next.registerMany(tools);

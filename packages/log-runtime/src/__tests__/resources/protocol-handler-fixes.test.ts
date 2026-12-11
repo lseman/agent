@@ -8,7 +8,10 @@ import {
 	McpServerRegistry,
 	setMcpRegistryInstance,
 } from "../../features/mcp/mcp-server-registry.ts";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
+import {
+	type ArtifactManager,
+	createSessionArtifactManager,
+} from "../../resources/artifact-manager.ts";
 import { ConflictProtocolHandler } from "../../resources/conflict-protocol.ts";
 import { IssueProtocolHandler } from "../../resources/issue-protocol.ts";
 import { LocalProtocolHandler } from "../../resources/local-protocol.ts";
@@ -37,7 +40,7 @@ function tools() {
 	return {
 		urls,
 		read: createReadTool(urls),
-		write: createWriteTool(undefined, urls),
+		write: createWriteTool(urls),
 	};
 }
 
@@ -51,6 +54,8 @@ function stubMemoryGateway() {
 		listMemories: async () => [{ id: "mem-1", content: "hello memory" }],
 	};
 }
+
+let artifacts: ArtifactManager | undefined;
 
 test("memory://list, memory://memories, memory://observe/<id> resolve without the host-mismatch bug", async () => {
 	const { urls, read } = tools();
@@ -172,8 +177,8 @@ test("issue://owner/repo/abc rejects a non-numeric issue number instead of passi
 
 test("local://<id>:5-8 and :raw work, verified against non-ASCII content (byte/line regression guard)", async () => {
 	const cwd = temp();
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd, sessionId: "sel-test" });
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd, sessionId: "sel-test" });
 	const lines = [
 		"línea uno",
 		"línea dos",
@@ -184,11 +189,11 @@ test("local://<id>:5-8 and :raw work, verified against non-ASCII content (byte/l
 		"línea siete",
 		"línea ocho",
 	];
-	const id = await ArtifactRegistry.instance().save(lines.join("\n"), "tool");
+	const id = await artifacts.save(lines.join("\n"), "tool");
 	if (id === null) throw new Error("save failed");
 
 	const { urls, read } = tools();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	const ranged = result(await read.execute({ path: `local://${id}:5-8` }, {}));
 	for (const l of ["línea cinco", "línea seis", "línea siete", "línea ocho"]) {
 		expect(ranged.content).toContain(l);
@@ -200,20 +205,20 @@ test("local://<id>:5-8 and :raw work, verified against non-ASCII content (byte/l
 	const raw = result(await read.execute({ path: `local://${id}:raw` }, {}));
 	for (const l of lines) expect(raw.content).toContain(l);
 
-	ArtifactRegistry.resetForTests();
+	artifacts = undefined;
 });
 
 test("large numeric artifacts reject full/raw reads but allow bounded line ranges", async () => {
 	const cwd = temp();
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd, sessionId: "large" });
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd, sessionId: "large" });
 	try {
-		const id = await ArtifactRegistry.instance().save(
+		const id = await artifacts.save(
 			`first\nsecond\n${"x".repeat(8 * 1024 * 1024 + 1)}`,
 			"tool",
 		);
 		const { urls } = tools();
-		urls.register(new LocalProtocolHandler());
+		urls.register(new LocalProtocolHandler(artifacts));
 		await expect(urls.resolve(`local://${id}`)).rejects.toThrow("exceeds");
 		await expect(urls.resolve(`local://${id}:raw`)).rejects.toThrow("exceeds");
 		expect((await urls.resolve(`local://${id}:1-2`)).content).toBe(
@@ -221,7 +226,7 @@ test("large numeric artifacts reject full/raw reads but allow bounded line range
 		);
 		await expect(urls.resolve(`local://${id}:3`)).rejects.toThrow("exceeds");
 	} finally {
-		ArtifactRegistry.resetForTests();
+		artifacts = undefined;
 	}
 });
 
@@ -238,16 +243,16 @@ test("ordinary file reads reject oversized input before recording edit snapshots
 
 test("local://<id>:1-2,4-5 (comma-list) is not treated as a selector and falls through to full content", async () => {
 	const cwd = temp();
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd, sessionId: "sel-comma-test" });
-	const id = await ArtifactRegistry.instance().save(
-		"alpha\nbravo\ncharlie\ndelta\necho",
-		"tool",
-	);
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({
+		cwd,
+		sessionId: "sel-comma-test",
+	});
+	const id = await artifacts.save("alpha\nbravo\ncharlie\ndelta\necho", "tool");
 	if (id === null) throw new Error("save failed");
 
 	const { urls, read } = tools();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	const output = result(
 		await read.execute({ path: `local://${id}:1-2,4-5` }, {}),
 	);
@@ -257,7 +262,7 @@ test("local://<id>:1-2,4-5 (comma-list) is not treated as a selector and falls t
 		expect(output.content).toContain(line);
 	}
 
-	ArtifactRegistry.resetForTests();
+	artifacts = undefined;
 });
 
 // ── conflict:// ─────────────────────────────────────────────────────────────

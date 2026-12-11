@@ -19,11 +19,12 @@ import { createLspTool } from "../features/lsp/lsp-tool.ts";
 import type { MemoriamGateway } from "../features/memoriam/memoriam-gateway.ts";
 import { createRetainTool } from "../features/memoriam/retain-tool.ts";
 import type { TaskStore } from "../features/tasks/state.ts";
+import type { ArtifactSource } from "../resources/artifact-manager.ts";
 import { createInternalUrlRouter } from "../resources/default-router.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
 import { ast_edit } from "./ast-edit.ts";
 import { ast_grep } from "./ast-grep-tool.ts";
-import { bash } from "./bash.ts";
+import { createBashTool } from "./bash.ts";
 import { getBuiltInTools } from "./builtin-blocks.ts";
 import { edit } from "./edit-file.ts";
 import { file_diff } from "./file-diff.ts";
@@ -34,8 +35,7 @@ import { createReadTool } from "./read-file.ts";
 import { OPTIONAL_CAPABILITIES } from "./registry.ts";
 import { sandbox } from "./sandbox.ts";
 import { createGrepTool } from "./search.ts";
-import { reject, resolve } from "./support/resolve-devices.ts";
-import { XdDeviceRegistry } from "./support/xd-device-registry.ts";
+import { reject, resolve } from "./support/resolve-tools.ts";
 import { web_fetch } from "./web-fetch.ts";
 import { createWebSearchTool } from "./web-search.ts";
 import { createWriteTool } from "./write-file.ts";
@@ -45,8 +45,7 @@ export const DEFAULT_SEARXNG_URL = "http://localhost:8090";
 
 export interface DefaultToolsOptions {
 	resourceRouter?: InternalUrlRouter;
-	devices?: XdDeviceRegistry;
-	xdevEnabled?: boolean;
+	artifacts?: ArtifactSource;
 	// SearXNG config; defaults to DEFAULT_SEARXNG_URL when omitted.
 	webSearch?: WebSearchConfig;
 	graphicianEnabled?: boolean;
@@ -102,41 +101,14 @@ export function filterCoreTools(tools: Tool[]): Tool[] {
 	return tools.filter(t => CORE_TOOL_NAMES.has(t.name));
 }
 
-// ── Discoverable tools (xd:// devices) ────────────────────────────────────────
-
-/** Tools that also support `write` through xd:// device addresses. */
-const DISCOVERABLE_TOOL_NAMES = new Set<string>([
-	"git",
-	"sandbox",
-	"file_diff",
-	"browser",
-	"lsp",
-	"hub",
-	"resolve",
-	"reject",
-]);
-
-/** Device aliases are available only for capabilities enabled in this session. */
-export function isDiscoverableTool(tool: Tool): boolean {
-	return DISCOVERABLE_TOOL_NAMES.has(tool.name) || tool.origin?.kind === "mcp";
-}
-
-/**
- * Extract discoverable tools from a tool array.
- */
-function filterDiscoverableTools(tools: Tool[]): Tool[] {
-	return tools.filter(isDiscoverableTool);
-}
-
 // ── Factory functions ─────────────────────────────────────────────────────────
 
 /**
  * Build all default tools. Used by the ToolRouter for dispatch and TUI display.
  */
 export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
-	const devices = opts.devices ?? new XdDeviceRegistry();
-	const resources = opts.resourceRouter ?? createInternalUrlRouter();
-	resources.register(devices);
+	const resources =
+		opts.resourceRouter ?? createInternalUrlRouter([], opts.artifacts);
 	const webSearch = opts.webSearch ?? { baseUrl: DEFAULT_SEARXNG_URL };
 	const enabled: Record<string, boolean | undefined> = {
 		graphician: opts.graphicianEnabled,
@@ -152,9 +124,9 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 		edit,
 		ast_edit,
 		ast_grep,
-		createWriteTool(devices, resources),
+		createWriteTool(resources),
 		file_diff,
-		bash,
+		createBashTool(opts.artifacts),
 		manage_task,
 		sandbox,
 		git,
@@ -167,7 +139,10 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 		web_fetch,
 		...(opts.kernelManager
 			? [
-					createEvalTool({ kernel: opts.kernelManager }),
+					createEvalTool({
+						kernel: opts.kernelManager,
+						artifacts: opts.artifacts,
+					}),
 					createWorkpoolTool({ kernel: opts.kernelManager }),
 					createCompletionTool({
 						kernel: opts.kernelManager,
@@ -196,8 +171,5 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 				]
 			: []),
 	];
-	if (opts.xdevEnabled !== false) {
-		for (const tool of filterDiscoverableTools(tools)) devices.mount(tool);
-	}
 	return tools;
 }

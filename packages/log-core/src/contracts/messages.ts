@@ -235,6 +235,16 @@ export interface AskUserContext {
 }
 
 export interface ToolContext {
+	/** Register owned cleanup that must settle before tool execution returns, including cancellation. */
+	onCleanup?: ((cleanup: () => void | Promise<void>) => () => void) | undefined;
+	/** Evaluation-scoped nested execution through harness permissions and hooks. */
+	callTool?:
+		| ((
+				name: string,
+				args: Record<string, unknown>,
+				signal?: AbortSignal,
+		  ) => Promise<{ content: string; isError: boolean }>)
+		| undefined;
 	cwd?: string | undefined;
 	allowedPaths?: string[] | undefined;
 	allowAllPaths?: boolean | undefined;

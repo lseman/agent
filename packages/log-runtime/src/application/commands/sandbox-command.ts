@@ -46,7 +46,7 @@ export class SandboxCommand {
 				if (this.closed) return;
 				this.notice(
 					"Sandbox",
-					`Profile: ${this.deps.getProfile()}. Bubblewrap: ${status.available ? status.path : "unavailable"}.\nApplies to /sandbox and xd://sandbox. Ordinary tools use their own execution policies.\nProfiles: none (host execution), code (read-only host, writable temporary files, no network), full (code plus namespaces).\nUse /sandbox profile <none|code|full> or /sandbox run <command>.`,
+					`Profile: ${this.deps.getProfile()}. Bubblewrap: ${status.available ? status.path : "unavailable"}.\nApplies to /sandbox and the sandbox tool. Ordinary tools use their own execution policies.\nProfiles: none (host execution), code (read-only host, writable temporary files, no network), full (code plus namespaces).\nUse /sandbox profile <none|code|full> or /sandbox run <command>.`,
 				);
 			});
 		}

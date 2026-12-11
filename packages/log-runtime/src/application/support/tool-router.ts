@@ -1,4 +1,5 @@
 import type { TaskStore } from "../../features/tasks/state.ts";
+import { bash, createBashTool } from "../../tools/bash.ts";
 import { McpToolDiscovery } from "./mcp-tool-discovery.ts";
 /**
  * Owns the session's tool registry and tool-provided prompt context.
@@ -25,7 +26,10 @@ import { createRetainTool } from "../../features/memoriam/retain-tool.ts";
 import type { Prompt } from "../../features/prompts/loader.ts";
 import type { Skill } from "../../features/skills/loader.ts";
 import { createReadSkillTool } from "../../features/skills/read-skill-tool.ts";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
+import {
+	type ArtifactManager,
+	createSessionArtifactManager,
+} from "../../resources/artifact-manager.ts";
 import { createInternalUrlRouter } from "../../resources/default-router.ts";
 import type {
 	ProtocolHandler,
@@ -36,7 +40,6 @@ import {
 	createDefaultTools,
 	type DefaultToolsOptions,
 	filterCoreTools,
-	isDiscoverableTool,
 } from "../../tools/default-tools.ts";
 import { graphician } from "../../tools/graphician.ts";
 import { createReadTool, read } from "../../tools/read-file.ts";
@@ -48,7 +51,6 @@ import {
 	sandbox,
 } from "../../tools/sandbox.ts";
 import { createGrepTool, grep } from "../../tools/search.ts";
-import { XdDeviceRegistry } from "../../tools/support/xd-device-registry.ts";
 import { createWriteTool, write } from "../../tools/write-file.ts";
 import { resolveWebSearchConfig } from "../environment.ts";
 import { ResourceCatalog } from "../resources/resource-catalog.ts";
@@ -84,8 +86,6 @@ export interface ToolRouterDeps {
 	completionConfig?: DefaultToolsOptions["completionConfig"];
 	/** Pre-constructed LSP client pool for language server queries. */
 	lspPool?: LspClientPool;
-	/** Whether xd:// device mounting is enabled (default: true). */
-	xdevEnabled?: boolean;
 	/** Whether the `todo` tool is included (default: true). */
 	todoEnabled?: boolean;
 	taskStore?: TaskStore | undefined;
@@ -108,7 +108,6 @@ export interface ToolRouterStatus {
 
 export class ToolRouter {
 	private readonly cwd: string;
-	private readonly sessionId: string;
 	private readonly projectTrusted: boolean;
 	private readonly emit: (event: RuntimeEvent) => void;
 	private readonly onToolAdded: (tool: Tool) => void;
@@ -117,9 +116,20 @@ export class ToolRouter {
 	private defaultTools: Tool[];
 	private readonly hubManager: HubProcessManager | undefined;
 	private sandboxMode: SandboxProfile = "code";
-	private readonly resourceRouter = createInternalUrlRouter();
-	private readonly devices = new XdDeviceRegistry();
-	private readonly xdevEnabled: boolean;
+	private readonly resourceRouter: ReturnType<typeof createInternalUrlRouter>;
+	private artifactManager: ArtifactManager;
+	private artifactSessionId: string;
+	get artifacts(): ArtifactManager {
+		const sessionId = this.currentSessionId();
+		if (sessionId !== this.artifactSessionId) {
+			this.artifactManager = createSessionArtifactManager({
+				cwd: this.cwd,
+				sessionId,
+			});
+			this.artifactSessionId = sessionId;
+		}
+		return this.artifactManager;
+	}
 	private readonly mcpRegistry = new McpServerRegistry();
 	private readonly mcpDiscovery: McpToolDiscovery;
 	private disposed = false;
@@ -138,9 +148,13 @@ export class ToolRouter {
 	];
 
 	constructor(deps: ToolRouterDeps) {
-		this.xdevEnabled = deps.xdevEnabled !== false;
 		this.cwd = deps.cwd;
-		this.sessionId = deps.sessionId;
+		this.artifactSessionId = deps.sessionId;
+		this.artifactManager = createSessionArtifactManager({
+			cwd: deps.cwd,
+			sessionId: deps.sessionId,
+		});
+		this.resourceRouter = createInternalUrlRouter([], () => this.artifacts);
 		this.currentSessionId = deps.currentSessionId ?? (() => deps.sessionId);
 		this.memoriam = deps.tools?.length ? undefined : deps.memoriam;
 		setMcpRegistryInstance(this.mcpRegistry);
@@ -175,8 +189,7 @@ export class ToolRouter {
 					webSearch,
 					graphicianEnabled: deps.graphicianEnabled,
 					resourceRouter: this.resourceRouter,
-					devices: this.devices,
-					xdevEnabled: this.xdevEnabled,
+					artifacts: () => this.artifacts,
 					kernelManager: deps.kernelManager,
 					completionConfig: deps.completionConfig,
 					hubManager: this.hubManager,
@@ -200,24 +213,21 @@ export class ToolRouter {
 				tool => !isFffGrepTool(tool),
 			);
 		}
-		this.resourceRouter.register(this.devices);
-		ArtifactRegistry.instance().init({
-			cwd: this.cwd,
-			sessionId: this.sessionId,
-		});
+
 		// Bind only our built-ins; preserve explicitly supplied custom read/write/grep tools.
 		this.defaultTools = this.defaultTools.map(tool =>
-			tool === read
-				? createReadTool(this.resourceRouter)
-				: tool === write
-					? createWriteTool(this.devices, this.resourceRouter)
-					: tool === sandbox
-						? createSandboxTool(() => this.sandboxMode)
-						: tool === grep
-							? createGrepTool(this.resourceRouter)
-							: tool,
+			tool === bash
+				? createBashTool(() => this.artifacts)
+				: tool === read
+					? createReadTool(this.resourceRouter)
+					: tool === write
+						? createWriteTool(this.resourceRouter)
+						: tool === sandbox
+							? createSandboxTool(() => this.sandboxMode)
+							: tool === grep
+								? createGrepTool(this.resourceRouter)
+								: tool,
 		);
-		this.syncDevices();
 		this.mcpDiscovery = new McpToolDiscovery({
 			cwd: this.cwd,
 			registry: () => this.mcpRegistry,
@@ -246,13 +256,9 @@ export class ToolRouter {
 	// ── Default tools ────────────────────────────────────────────────────
 
 	getDefaultTools(): Tool[] {
-		// Register every execution target, including device aliases. Provider
-		// visibility is a separate policy; filtering here made xd:// targets
-		// disappear before the harness could prepare and authorize them.
+		// Keep execution targets registered; defer optional schemas until discovery.
 		return this.defaultTools.map(tool =>
-			isDiscoverableTool(tool) &&
-			!filterCoreTools([tool]).length &&
-			tool.deferred === undefined
+			!filterCoreTools([tool]).length && tool.deferred === undefined
 				? { ...tool, deferred: true }
 				: tool,
 		);
@@ -282,14 +288,6 @@ export class ToolRouter {
 		return this.resourceRouter.complete(scheme, query, context);
 	}
 
-	private syncDevices(): void {
-		this.devices.clear();
-		if (!this.xdevEnabled) return;
-		for (const tool of this.defaultTools) {
-			if (isDiscoverableTool(tool)) this.devices.mount(tool);
-		}
-	}
-
 	setGraphicianEnabled(enabled: boolean): void {
 		const hasGraphician = this.defaultTools.some(
 			tool => tool.name === graphician.name,
@@ -298,7 +296,6 @@ export class ToolRouter {
 		this.defaultTools = enabled
 			? [graphician, ...this.defaultTools]
 			: this.defaultTools.filter(tool => tool.name !== graphician.name);
-		this.syncDevices();
 		this.onContextChanged();
 	}
 
@@ -315,7 +312,6 @@ export class ToolRouter {
 					}),
 				]
 			: this.defaultTools.filter(tool => tool.name !== "retain");
-		this.syncDevices();
 		this.onContextChanged();
 	}
 
@@ -334,7 +330,6 @@ export class ToolRouter {
 				tool => !fffTools.some(fff => fff.name === tool.name),
 			);
 		}
-		this.syncDevices();
 		this.onContextChanged();
 	}
 
@@ -346,7 +341,6 @@ export class ToolRouter {
 			return;
 		}
 		this.defaultTools = [...this.defaultTools, tool];
-		if (this.xdevEnabled && isDiscoverableTool(tool)) this.devices.mount(tool);
 		this.onToolAdded(tool);
 	}
 

@@ -97,6 +97,13 @@ export interface ToolCall {
 	name: string;
 	arguments: string;
 }
+/** A readable reference to retained tool output. */
+export interface ToolResource {
+	uri: string;
+	mimeType: string;
+	size: number;
+}
+
 /** A tool result from tool execution. */
 export interface ToolResult {
 	/** The tool call ID this result is for (optional for backwards compatibility). */
@@ -104,8 +111,10 @@ export interface ToolResult {
 	/** The result content. */
 	content: string;
 	/** Structured metadata the tool returned. */
-	details?: Record<string, unknown> | undefined;
-	/** Whether the tool execution failed. */
+	details?:
+		| (Record<string, unknown> & { resource?: ToolResource | undefined })
+		| undefined;
+	/** Explicit failure status. Prefer setting this on every structured result. */
 	isError?: boolean | undefined;
 	/** Whether the agent should terminate after this result. */
 	terminate?: boolean | undefined;

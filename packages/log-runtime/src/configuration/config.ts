@@ -707,8 +707,6 @@ export interface LogicianTuiConfig {
 	/** Explicit list of tool names that should render as simple one-liners.
 	 * Merged with the built-in defaults; only adds tools the user wants as simple. */
 	simpleTools?: string[];
-	/** Enable discoverable tools behind `xd://` URLs (default: true). */
-	tools?: { xdev?: boolean };
 	/** Enable the `todo` tool (default: true). */
 	todoEnabled?: boolean;
 }

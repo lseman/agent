@@ -4,12 +4,6 @@
 // via local://<id> URLs (the unified local:// handler resolves numeric hosts
 // to artifact entries).
 //
-// Usage:
-//   const reg = ArtifactRegistry.instance();
-//   await reg.init(cwd, sessionId);
-//   const id = await reg.save(content, toolType);
-//   // → local://0 is now readable
-
 import { createReadStream, createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -213,88 +207,31 @@ export class ArtifactManager {
 	}
 }
 
-// ── ArtifactRegistry (singleton) ─────────────────────────────────────────────
-
-export interface ArtifactRegistryDeps {
+/** Construct the artifact store owned by one session. No initialization phase. */
+export function createSessionArtifactManager({
+	cwd,
+	sessionId,
+	limits,
+}: {
 	cwd: string;
 	sessionId: string;
 	limits?: ArtifactStorageLimits;
+}): ArtifactManager {
+	if (
+		!sessionId.trim() ||
+		sessionId === "." ||
+		sessionId === ".." ||
+		/[\\/\0]/.test(sessionId)
+	)
+		throw new Error("Artifact session ID must be a non-empty path segment");
+	const root = path.join(cwd, ".logician", "artifacts");
+	return new ArtifactManager(path.join(root, sessionId), limits, root);
 }
 
-let _instance: ArtifactRegistry | null = null;
-
-/** Process-global registry for the active session's artifacts. */
-export class ArtifactRegistry {
-	#manager: ArtifactManager | null = null;
-	#cwd = "";
-	#sessionId = "";
-
-	private constructor() {}
-
-	static instance(): ArtifactRegistry {
-		if (!_instance) {
-			_instance = new ArtifactRegistry();
-		}
-		return _instance;
-	}
-
-	static resetForTests(): void {
-		_instance = null;
-	}
-
-	/** Initialize the registry with session context. Call once at bridge setup. */
-	init(deps: ArtifactRegistryDeps): void {
-		this.#cwd = deps.cwd;
-		this.#sessionId = deps.sessionId;
-		const artifactDir = this.#resolveArtifactDir();
-		this.#manager = new ArtifactManager(
-			artifactDir,
-			deps.limits,
-			path.dirname(artifactDir),
-		);
-	}
-
-	/** Get the artifact manager (initialized). */
-	getManager(): ArtifactManager | null {
-		return this.#manager;
-	}
-
-	/** Save content as an artifact and return the ID. */
-	async save(content: string, toolType: string): Promise<string | null> {
-		if (!this.#manager) return null;
-		return this.#manager.save(content, toolType);
-	}
-
-	/** Read artifact content by ID. */
-	async read(id: string): Promise<string | null> {
-		if (!this.#manager) return null;
-		return this.#manager.read(id);
-	}
-
-	/** List available artifact IDs. */
-	async listIds(): Promise<string[]> {
-		if (!this.#manager) return [];
-		return this.#manager.listIds();
-	}
-
-	/** Check if an artifact exists. */
-	async exists(id: string): Promise<boolean> {
-		if (!this.#manager) return false;
-		return this.#manager.exists(id);
-	}
-
-	/** Get the artifact directory path (for external access). */
-	getArtifactDir(): string | null {
-		return this.#manager?.dir ?? null;
-	}
-
-	/** Get the on-disk path for an artifact ID, without reading its content. */
-	async getPath(id: string): Promise<string | null> {
-		if (!this.#manager) return null;
-		return this.#manager.getPath(id);
-	}
-
-	#resolveArtifactDir(): string {
-		return path.join(this.#cwd, ".logician", "artifacts", this.#sessionId);
-	}
+/** A session manager or a getter for hosts that switch conversations while idle. */
+export type ArtifactSource = ArtifactManager | (() => ArtifactManager);
+export function resolveArtifactManager(
+	source?: ArtifactSource,
+): ArtifactManager | undefined {
+	return typeof source === "function" ? source() : source;
 }

@@ -295,7 +295,6 @@ export class AgentRuntime {
 			kernelManager: this.kernelManager,
 			completionConfig: () => this.config,
 			emit: event => this.emit(event),
-			xdevEnabled: opts.xdevEnabled,
 			todoEnabled: opts.todoEnabled,
 			taskStore: this.tasks.store,
 			memoriam: this.memoriam,
@@ -388,6 +387,7 @@ export class AgentRuntime {
 		this.toolRouter.registerResourceHandler(this.rules.protocol);
 
 		this.config = createAgentConfig({
+			artifacts: () => this.toolRouter.artifacts,
 			bridge: opts,
 			cwd: this.cwd,
 			sessionId: this.sessionId,

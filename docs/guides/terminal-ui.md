@@ -113,7 +113,7 @@ replacing Bubblewrap can be detected without restarting Logician. Concurrent
 status requests share a probe already in progress. This reports binary/version
 availability; actual namespace setup is attempted when a sandbox command runs.
 
-The footer's `sbx-tool` indicator applies to `/sandbox` and `xd://sandbox`.
+The footer's `sbx-tool` indicator applies to `/sandbox` and the `sandbox` tool.
 Ordinary tools such as bash, Python, MCP, and file editing use their own execution
 and permission policies. Sandbox profiles are user controlled; model arguments
 cannot select a weaker profile.

@@ -25,7 +25,7 @@ void test("persistent output applies backpressure and leaves the shell usable", 
 		});
 		assert.equal(next.content, "ready");
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 		if (artifact) rmSync(artifact, { force: true });
 	}
 }, 10000);
@@ -51,7 +51,7 @@ void test("TerminalPool preserves environment variables across calls", async () 
 	assert.equal(res2.exitCode, 0);
 	assert.match(res2.content, /VAL=alpha_beta_123/);
 
-	manager.closeAll();
+	await manager.closeAll();
 });
 
 void test("TerminalPool preserves directory navigation across calls", async () => {
@@ -69,7 +69,7 @@ void test("TerminalPool preserves directory navigation across calls", async () =
 	assert.equal(res2.status, "completed");
 	assert.match(res2.content, /my_sub_dir/);
 
-	manager.closeAll();
+	await manager.closeAll();
 });
 
 void test("TerminalPool accurately captures exit codes", async () => {
@@ -81,7 +81,7 @@ void test("TerminalPool accurately captures exit codes", async () => {
 	assert.equal(res1.exitCode, 42);
 	assert.equal(res1.status, "failed");
 
-	manager.closeAll();
+	await manager.closeAll();
 });
 
 void test("pre-aborted terminal execution creates no shell and leaves a busy session alone", async () => {
@@ -101,7 +101,7 @@ void test("pre-aborted terminal execution creates no shell and leaves a busy ses
 		assert.equal(session.busy, true);
 		assert.equal(manager.getTerminal("busy"), session);
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 	}
 });
 
@@ -138,7 +138,7 @@ void test("terminal abort retires the shell and late close preserves its replace
 		assert.equal(next.status, "completed");
 		assert.equal(next.content, "state=");
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 	}
 }, 10000);
 
@@ -156,7 +156,7 @@ void test("terminal timeout kills the old shell before accepting another command
 		assert.equal(next.status, "completed");
 		assert.equal(next.content, "recovered");
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 	}
 }, 5000);
 
@@ -176,7 +176,7 @@ void test("terminal startup failure settles with an error and allows retry", asy
 		assert.equal(next.status, "completed");
 		assert.equal(next.content, "retried");
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 	}
 }, 5000);
 
@@ -192,7 +192,7 @@ void test("persistent command results retain stderr together with stdout and fai
 		assert.equal(result.exitCode, 1);
 		assert.equal(result.status, "failed");
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 	}
 });
 
@@ -218,7 +218,7 @@ void test("verbose persistent output is bounded and its full artifact is flushed
 		assert.equal(complete.length, 60016);
 		assert.doesNotMatch(complete, /__LOGICIAN_DELIM_/);
 	} finally {
-		manager.closeAll();
+		await manager.closeAll();
 		if (artifact) rmSync(artifact);
 	}
 }, 10000);

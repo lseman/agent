@@ -3,14 +3,19 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
+import {
+	type ArtifactManager,
+	createSessionArtifactManager,
+} from "../../resources/artifact-manager.ts";
 import { prepareBashOutput } from "../../tools/bash/output.ts";
-import { bash } from "../../tools/bash.ts";
+import { createBashTool } from "../../tools/bash.ts";
 import {
 	MAX_FULL_TEXT_BYTES,
 	MAX_PENDING_CAPTURE_BYTES,
 	OutputAccumulator,
 } from "../../utilities/truncate.ts";
+
+let artifacts: ArtifactManager | undefined;
 
 test("output accumulator rejects limits that disable its memory bound", () => {
 	for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -20,8 +25,8 @@ test("output accumulator rejects limits that disable its memory bound", () => {
 });
 
 test("fast multi-megabyte commands drain to disk without overflowing capture queues", async () => {
-	ArtifactRegistry.resetForTests();
-	const result = await bash.execute(
+	artifacts = undefined;
+	const result = await createBashTool(artifacts).execute(
 		{ command: "head -c 4194304 /dev/zero" },
 		{ cwd: process.cwd() },
 	);
@@ -52,8 +57,8 @@ test("capture errors arriving before close are reported without an unhandled eve
 test("large captures bypass full-text loading and are copied intact to artifacts", async () => {
 	const root = mkdtempSync(path.join(tmpdir(), "logician-large-capture-"));
 	const output = new OutputAccumulator({ maxBytes: 8 });
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd: root, sessionId: "bounded" });
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd: root, sessionId: "bounded" });
 	let capture: string | undefined;
 	try {
 		output.append(Buffer.from("first\nlast\n"));
@@ -65,14 +70,20 @@ test("large captures bypass full-text loading and are copied intact to artifacts
 		const original = "x".repeat(MAX_FULL_TEXT_BYTES + 1);
 		writeFileSync(capture, original);
 		expect(await output.getFullText()).toBeUndefined();
-		const result = await prepareBashOutput(output, "printf fixture", 0, null);
+		const result = await prepareBashOutput(
+			output,
+			"printf fixture",
+			0,
+			null,
+			artifacts,
+		);
 		expect(result.text).toContain("local://0");
-		const artifact = await ArtifactRegistry.instance().getPath("0");
+		const artifact = await artifacts.getPath("0");
 		if (!artifact) throw new Error("Expected artifact");
 		expect(readFileSync(artifact, "utf8")).toBe(original);
 	} finally {
 		if (capture) rmSync(capture, { force: true });
-		ArtifactRegistry.resetForTests();
+		artifacts = undefined;
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -98,8 +109,8 @@ test("capture queue overflow fails explicitly while retaining a bounded preview"
 test("artifact quota exhaustion reports the limit and preserves the captured output", async () => {
 	const root = mkdtempSync(path.join(tmpdir(), "logician-artifact-limit-"));
 	const output = new OutputAccumulator({ maxLines: 1 });
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({
 		cwd: root,
 		sessionId: "quota",
 		limits: { maxBytes: 8, maxFiles: 10 },
@@ -107,7 +118,13 @@ test("artifact quota exhaustion reports the limit and preserves the captured out
 	try {
 		output.append(Buffer.from("first\nsecond\nlast\n"));
 		output.finish();
-		const result = await prepareBashOutput(output, "printf fixture", 0, null);
+		const result = await prepareBashOutput(
+			output,
+			"printf fixture",
+			0,
+			null,
+			artifacts,
+		);
 		expect(result.text).toContain("Artifact retention failed");
 		expect(result.details?.retentionError).toContain("quota");
 		const capture = result.details?.fullOutputPath;
@@ -115,7 +132,7 @@ test("artifact quota exhaustion reports the limit and preserves the captured out
 		expect(readFileSync(capture, "utf8")).toBe("first\nsecond\nlast\n");
 	} finally {
 		await output.removeTempFile();
-		ArtifactRegistry.resetForTests();
+		artifacts = undefined;
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -130,12 +147,12 @@ test("bash returns a failed tool result when asynchronous output preparation rej
 		process.execPath,
 		[
 			"-e",
-			`import { bash } from ${JSON.stringify(bashPath)};
+			`import { createBashTool } from ${JSON.stringify(bashPath)};
 import { OutputAccumulator } from ${JSON.stringify(capturePath)};
 OutputAccumulator.prototype.closeTempFile = async function () {
  throw new Error('fixture capture failure');
 };
-const result = await bash.execute({ command: 'printf captured' }, { cwd: process.cwd() });
+const result = await createBashTool().execute({ command: 'printf captured' }, { cwd: process.cwd() });
 console.log(JSON.stringify(result));`,
 		],
 		{ encoding: "utf8", timeout: 3000 },
@@ -156,8 +173,8 @@ test("failed artifact retention preserves truncated output and its full capture"
 	const output = new OutputAccumulator({ maxLines: 2 });
 	let capture: string | undefined;
 	let commandCapture: string | undefined;
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd: root, sessionId: "test" });
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd: root, sessionId: "test" });
 	// A real filesystem error when the artifact manager tries to create its directory.
 	writeFileSync(path.join(root, ".logician"), "not a directory");
 	try {
@@ -165,7 +182,13 @@ test("failed artifact retention preserves truncated output and its full capture"
 		output.finish();
 		capture = output.snapshot().fullOutputPath;
 		if (!capture) throw new Error("Expected a persisted capture");
-		const result = await prepareBashOutput(output, "printf fixture", 7, null);
+		const result = await prepareBashOutput(
+			output,
+			"printf fixture",
+			7,
+			null,
+			artifacts,
+		);
 		expect(result.text).toContain("last");
 		expect(result.text).toContain("Command exited with code 7");
 		expect(result.text).toContain(`Full output: ${capture}`);
@@ -173,7 +196,7 @@ test("failed artifact retention preserves truncated output and its full capture"
 		expect(result.details?.artifactId).toBeUndefined();
 		expect(result.details?.fullOutputPath).toBe(capture);
 		expect(readFileSync(capture, "utf8")).toBe("first\nsecond\nlast\n");
-		const command = await bash.execute(
+		const command = await createBashTool(artifacts).execute(
 			{ command: "printf '%s\\n' {1..2500}" },
 			{ cwd: root },
 		);
@@ -193,7 +216,7 @@ test("failed artifact retention preserves truncated output and its full capture"
 		await output.closeTempFile();
 		if (capture) rmSync(capture, { force: true });
 		if (commandCapture) rmSync(commandCapture, { force: true });
-		ArtifactRegistry.resetForTests();
+		artifacts = undefined;
 		rmSync(root, { recursive: true, force: true });
 	}
 });

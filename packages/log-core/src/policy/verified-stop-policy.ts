@@ -12,6 +12,21 @@ const FAILED_RESULT =
 	/(?:exit(?:ed)?(?: with)?(?: code)?\s*[1-9]\d*|\bfailed\b|\berror:|not ok)/i;
 
 function verificationMissing(context: StopPolicyContext): boolean {
+	if (context.toolEvidence !== undefined) {
+		let needsVerification = false;
+		for (const evidence of context.toolEvidence) {
+			const receipt = evidence.mutation;
+			if (receipt?.kind === "mutation" && receipt.applied && receipt.changed)
+				needsVerification = true;
+			if (
+				!evidence.isError &&
+				VERIFICATION_TOOLS.has(evidence.toolName) &&
+				VERIFICATION_COMMAND.test(String(evidence.command ?? ""))
+			)
+				needsVerification = false;
+		}
+		return needsVerification;
+	}
 	let lastMutation = -1;
 	const calls = new Map<
 		string,
@@ -46,7 +61,9 @@ function verificationMissing(context: StopPolicyContext): boolean {
 		if (
 			call?.verification &&
 			call.index > lastMutation &&
-			!FAILED_RESULT.test(message.content ?? "")
+			(message.isError !== undefined
+				? !message.isError
+				: !FAILED_RESULT.test(message.content ?? ""))
 		) {
 			verifiedAfterMutation = true;
 		}

@@ -164,6 +164,6 @@ test("persistent shell admission preserves existing sessions and releases closed
 			"admitted",
 		);
 	} finally {
-		pool.closeAll();
+		await pool.closeAll();
 	}
 });

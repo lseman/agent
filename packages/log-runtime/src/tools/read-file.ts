@@ -40,7 +40,7 @@ export function createReadTool(router?: InternalUrlRouter): Tool {
 		cacheable: false,
 		executionMode: "parallel",
 		description:
-			"Read a text file, directory, or internal resource URL. Read xd:// to discover tool devices and xd://<name> for a device's documentation and JSON input schema. " +
+			"Read a text file, directory, or internal resource URL. " +
 			"All text uses numbered lines with offset/limit pagination, bounded to " +
 			DEFAULT_MAX_LINES +
 			" lines or " +
@@ -50,10 +50,10 @@ export function createReadTool(router?: InternalUrlRouter): Tool {
 			"Supports .zip-family (.zip, .jar, .war, .ear, .apk) and .tar-family (.tar, .tar.gz, .tgz) archive entries via archive.ext:path/inside/archive (bare archive.ext lists entries; other archive formats are not supported). " +
 			"Supports SQLite via db.sqlite:table (schema + sample rows, bare db.sqlite lists tables) and db.sqlite:table:rowid (one row); non-rowid primary-key lookups are not supported.",
 		promptSnippet:
-			"Read files, directories, archives, SQLite, internal URLs, and xd:// device documentation with offset/limit pagination",
+			"Read files, directories, archives, SQLite, internal URLs with offset/limit pagination",
 		promptGuidelines: [
 			"Use read for files and internal resource URLs; only direct file reads provide edit anchors",
-			"Read xd:// to discover devices, then read xd://<name> for its input schema before invoking it with write",
+			"Use search_tools to discover additional tools",
 			"Read archive.ext:path/inside/archive for zip/tar members and db.sqlite:table[:rowid] for SQLite rows/tables — these are read-before-write tracked like direct file reads",
 		],
 		parameters: {
@@ -61,8 +61,7 @@ export function createReadTool(router?: InternalUrlRouter): Tool {
 			properties: {
 				path: {
 					type: "string",
-					description:
-						"File/directory path or resource URL, e.g. skill://name or xd://browser",
+					description: "File/directory path or resource URL, e.g. skill://name",
 				},
 				offset: {
 					type: "integer",

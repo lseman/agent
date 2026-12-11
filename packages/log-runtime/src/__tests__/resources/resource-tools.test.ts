@@ -11,17 +11,18 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { Tool, ToolResult } from "@logician/log-core";
+import type { ToolResult } from "@logician/log-core";
 import { ToolRegistry } from "@logician/log-core";
-import { ToolRouter } from "../../application/support/tool-router.ts";
-import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
+import {
+	type ArtifactManager,
+	createSessionArtifactManager,
+} from "../../resources/artifact-manager.ts";
 import { LocalProtocolHandler } from "../../resources/local-protocol.ts";
 import { LogProtocolHandler } from "../../resources/log-protocol.ts";
 import { InternalUrlRouter } from "../../resources/router.ts";
 import { SkillProtocolHandler } from "../../resources/skill-protocol.ts";
 import { createDefaultTools } from "../../tools/default-tools.ts";
 import { createReadTool } from "../../tools/read-file.ts";
-import { XdDeviceRegistry } from "../../tools/support/xd-device-registry.ts";
 import { createWriteTool } from "../../tools/write-file.ts";
 import { hasBeenRead } from "../../utilities/read-tracker.ts";
 import {
@@ -45,36 +46,7 @@ function result(value: string | ToolResult): ToolResult {
 function call(name: string, args: Record<string, unknown>) {
 	return { id: "call-1", name, arguments: JSON.stringify(args) };
 }
-function deviceCall(
-	content = '{"text":"hello"}',
-	url = "xd://example",
-	extra = {},
-) {
-	return call("write", { path: url, content, ...extra });
-}
-function device(overrides: Partial<Tool> = {}): Tool {
-	return {
-		name: "example",
-		description: "Example device",
-		parameters: {
-			type: "object",
-			properties: { text: { type: "string" } },
-			required: ["text"],
-		},
-		execute: async args => String(args.text),
-		...overrides,
-	};
-}
-function setup(target = device()) {
-	const devices = new XdDeviceRegistry();
-	devices.mount(target);
-	const urls = new InternalUrlRouter();
-	urls.register(devices);
-	const read = createReadTool(urls);
-	const registry = new ToolRegistry({ cwd: temp() });
-	registry.registerMany([read, createWriteTool(devices), target]);
-	return { devices, urls, read, registry };
-}
+let artifacts: ArtifactManager | undefined;
 
 test("file and resource pagination share numbering, but only files have edit anchors", async () => {
 	const cwd = temp();
@@ -213,88 +185,6 @@ test("skill URLs preserve names and receive the caller's loaded resources", asyn
 	expect(value.content).toBe("[skill://Plugin:Name]\n2:body");
 });
 
-test("device catalogs and docs update after mount/unmount without cached stale reads", async () => {
-	const { devices, registry } = setup();
-	const root = call("read", { path: "xd://" });
-	expect((await registry.execute(root)).content).toContain("xd://example");
-	expect(
-		(await registry.execute(call("read", { path: "XD://example" }))).content,
-	).toContain('"required"');
-	devices.unmount("example");
-	expect((await registry.execute(root)).content).not.toContain("xd://example");
-	expect(
-		(await registry.execute(call("read", { path: "xd://example" }))).isError,
-	).toBe(true);
-	devices.mount(device({ name: "second" }));
-	expect((await registry.execute(root)).content).toContain("xd://second");
-});
-
-test("device dispatch uses target preparation, context, updates, and structured result", async () => {
-	const updates: string[] = [];
-	const { registry } = setup(
-		device({
-			prepareArguments: raw => ({
-				text: String((raw as Record<string, unknown>).text).toUpperCase(),
-			}),
-			execute: async (args, ctx) => {
-				expect(ctx.allowedPaths).toEqual(["/test-allowed"]);
-				expect(ctx.signal).toBeDefined();
-				ctx.onUpdate?.("progress");
-				return {
-					content: String(args.text),
-					details: { cwd: ctx.cwd },
-					isError: true,
-					terminate: true,
-				};
-			},
-		}),
-	);
-	const output = await registry.execute(deviceCall(), {
-		cwd: "/test-cwd",
-		allowedPaths: ["/test-allowed"],
-		onUpdate: update => {
-			updates.push(update);
-		},
-	});
-	expect(output).toEqual({
-		content: "HELLO",
-		details: { cwd: "/test-cwd" },
-		isError: true,
-		terminate: true,
-	});
-	expect(updates).toEqual(["progress"]);
-});
-
-test("malformed JSON, non-object payloads, unknown devices and append never execute", async () => {
-	let runs = 0;
-	const { registry } = setup(
-		device({
-			execute: async () => {
-				runs++;
-				return "ran";
-			},
-		}),
-	);
-	for (const content of ["{", "null", "[]", '"hello"', "42", "true"]) {
-		expect((await registry.execute(deviceCall(content))).isError).toBe(true);
-	}
-	expect(
-		(await registry.execute(deviceCall("{}", "xd://missing"))).isError,
-	).toBe(true);
-	expect(
-		(await registry.execute(deviceCall("{}", "xd://example", { append: true })))
-			.isError,
-	).toBe(true);
-	expect(runs).toBe(0);
-});
-
-test("device calls use the target timeout", async () => {
-	const { registry } = setup(
-		device({ timeoutMs: 5, execute: async () => new Promise(() => {}) }),
-	);
-	expect((await registry.execute(deviceCall())).content).toContain("timed out");
-});
-
 test("cancellation reaches resource handlers and cancelled reads fail", async () => {
 	const controller = new AbortController();
 	const urls = new InternalUrlRouter();
@@ -323,41 +213,6 @@ test("cancellation reaches resource handlers and cancelled reads fail", async ()
 	expect(calls).toBe(1);
 });
 
-test("session device registries are isolated, honor xdev, and follow capability toggles", async () => {
-	function router(enabled: boolean) {
-		return new ToolRouter({
-			cwd: temp(),
-			sessionId: "resources",
-			projectTrusted: true,
-			autoStartMcp: false,
-			xdevEnabled: enabled,
-			emit: () => {},
-			onContextChanged: () => {},
-			onToolAdded: () => {},
-		});
-	}
-	const a = router(true);
-	const b = router(false);
-	const readA = a.getDefaultTools().find(tool => tool.name === "read");
-	const readB = b.getDefaultTools().find(tool => tool.name === "read");
-	if (!readA || !readB) throw new Error("Missing read tool");
-	expect(result(await readA.execute({ path: "xd://" }, {})).content).toContain(
-		"xd://git",
-	);
-	expect(result(await readB.execute({ path: "xd://" }, {})).content).toContain(
-		"No devices",
-	);
-	a.setGraphicianEnabled(false);
-	a.setGraphicianEnabled(true);
-	// graphician is a core tool but not xd://discoverable (clean native interface)
-	expect(
-		result(await readA.execute({ path: "xd://graphician" }, {})).isError,
-	).toBe(true);
-	expect(
-		result(await readB.execute({ path: "xd://graphician" }, {})).isError,
-	).toBe(true);
-});
-
 test("bash's background-task pointer to manage_task is reachable through the registry", async () => {
 	const registry = new ToolRegistry();
 	registry.registerMany(createDefaultTools());
@@ -372,97 +227,12 @@ test("bash's background-task pointer to manage_task is reachable through the reg
 	expect(result.content).toMatch(/background task/i);
 });
 
-test("standalone default tools also have a working device catalog", async () => {
-	const registry = new ToolRegistry();
-	registry.registerMany(createDefaultTools());
-	expect(
-		(await registry.execute(call("read", { path: "xd://" }))).content,
-	).toContain("xd://git");
-	expect(
-		registry.prepare(deviceCall('{"command":"status"}', "xd://git")).call.name,
-	).toBe("git");
-	// Execute through the full redirect path: write → xd:// → ToolRegistry
-	const result = await registry.execute(
-		call("write", { path: "xd://git", content: '{"command":"status"}' }),
-	);
-	expect(result.isError).toBeFalsy();
-	expect(result.content).toContain("On branch");
-});
-
-async function hasAstGrepCli(): Promise<boolean> {
-	for (const bin of ["sg", "ast-grep"]) {
-		try {
-			await promisify(execFile)(bin, ["--version"]);
-			return true;
-		} catch {}
-	}
-	return false;
-}
-const astGrepTest = (await hasAstGrepCli()) ? test : test.skip;
-
-astGrepTest(
-	"ast_edit's staged preview is applied to disk via xd://resolve",
-	async () => {
-		const cwd = temp();
-		const filePath = path.join(cwd, "sample.ts");
-		writeFileSync(filePath, 'console.log("hi");\n');
-		const registry = new ToolRegistry({ cwd });
-		registry.registerMany(createDefaultTools());
-
-		const staged = await registry.execute(
-			call("ast_edit", {
-				ops: [{ pat: "console.log($X)", out: "logger.info($X)" }],
-				paths: ["sample.ts"],
-			}),
-		);
-		expect(staged.isError).toBeFalsy();
-		expect(readFileSync(filePath, "utf-8")).toBe('console.log("hi");\n');
-
-		const resolved = await registry.execute(
-			call("write", {
-				path: "xd://resolve",
-				content: '{"reason":"looks right"}',
-			}),
-		);
-		expect(resolved.isError).toBeFalsy();
-		const applied = readFileSync(filePath, "utf-8");
-		expect(applied).toContain('logger.info("hi")');
-		expect(applied).not.toContain("console.log");
-	},
-);
-
-astGrepTest(
-	"xd://reject discards ast_edit's staged preview without touching disk",
-	async () => {
-		const cwd = temp();
-		const filePath = path.join(cwd, "sample.ts");
-		writeFileSync(filePath, 'console.log("hi");\n');
-		const registry = new ToolRegistry({ cwd });
-		registry.registerMany(createDefaultTools());
-
-		await registry.execute(
-			call("ast_edit", {
-				ops: [{ pat: "console.log($X)", out: "logger.info($X)" }],
-				paths: ["sample.ts"],
-			}),
-		);
-		const rejected = await registry.execute(
-			call("write", {
-				path: "xd://reject",
-				content: '{"reason":"not needed"}',
-			}),
-		);
-		expect(rejected.isError).toBeFalsy();
-		expect(readFileSync(filePath, "utf-8")).toBe('console.log("hi");\n');
-	},
-);
-
 test("local and documentation URLs cannot escape their roots through siblings or symlinks", async () => {
 	const cwd = temp();
 	const outside = temp();
 	writeFileSync(path.join(outside, "secret"), "private");
 	const urls = new InternalUrlRouter();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	urls.register(new LogProtocolHandler());
 	const read = createReadTool(urls);
 	for (const [scheme, directory] of [
@@ -489,12 +259,6 @@ test("local and documentation URLs cannot escape their roots through siblings or
 	}
 });
 
-test("a catalog entry cannot execute a target absent from the execution registry", async () => {
-	const { registry } = setup();
-	registry.unregister("example");
-	expect((await registry.execute(deviceCall())).isError).toBe(true);
-});
-
 test("independent protocol routers do not replace each other's handlers", async () => {
 	const a = new InternalUrlRouter();
 	const b = new InternalUrlRouter();
@@ -518,7 +282,7 @@ test("independent protocol routers do not replace each other's handlers", async 
 
 test("read and write are the only registered names and preserve file IO", async () => {
 	const registry = new ToolRegistry({ cwd: temp() });
-	registry.registerMany(createDefaultTools({ xdevEnabled: false }));
+	registry.registerMany(createDefaultTools());
 	expect(registry.has("read")).toBe(true);
 	expect(registry.has("write")).toBe(true);
 	expect(registry.has("read_file")).toBe(false);
@@ -607,9 +371,9 @@ test("completionSchemes() only lists handlers with complete(), and complete() re
 test("local:// round-trips a write through read, rejects append, and requires a target", async () => {
 	const cwd = temp();
 	const urls = new InternalUrlRouter();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	const readTool = createReadTool(urls);
-	const writeTool = createWriteTool(undefined, urls);
+	const writeTool = createWriteTool(urls);
 
 	const written = result(
 		await writeTool.execute(
@@ -640,8 +404,8 @@ test("local:// round-trips a write through read, rejects append, and requires a 
 test("local:// write rejects path traversal and writing over an existing directory", async () => {
 	const cwd = temp();
 	const urls = new InternalUrlRouter();
-	urls.register(new LocalProtocolHandler());
-	const writeTool = createWriteTool(undefined, urls);
+	urls.register(new LocalProtocolHandler(artifacts));
+	const writeTool = createWriteTool(urls);
 
 	expect(
 		result(
@@ -665,7 +429,7 @@ test("local:// write rejects path traversal and writing over an existing directo
 test("local:// read rejects a binary file and an oversized text file instead of corrupting/blowing up output", async () => {
 	const cwd = temp();
 	const urls = new InternalUrlRouter();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	const readTool = createReadTool(urls);
 	const artifactDir = path.join(cwd, ".logician", "artifacts");
 	mkdirSync(artifactDir, { recursive: true });
@@ -697,7 +461,7 @@ test("local:// read rejects a binary file and an oversized text file instead of 
 test("write to an immutable scheme surfaces the read-only-for-write message", async () => {
 	const urls = new InternalUrlRouter();
 	urls.register(new SkillProtocolHandler());
-	const writeTool = createWriteTool(undefined, urls);
+	const writeTool = createWriteTool(urls);
 	const output = result(
 		await writeTool.execute(
 			{ path: "skill://name", content: "x" },
@@ -714,20 +478,91 @@ test("write to an immutable scheme surfaces the read-only-for-write message", as
 
 test("local:// artifact pathOnly resolves sourcePath without reading full content", async () => {
 	const cwd = temp();
-	ArtifactRegistry.resetForTests();
-	ArtifactRegistry.instance().init({ cwd, sessionId: "path-only" });
-	const id = await ArtifactRegistry.instance().save(
-		"full artifact body",
-		"tool",
-	);
+	artifacts = undefined;
+	artifacts = createSessionArtifactManager({ cwd, sessionId: "path-only" });
+	const id = await artifacts.save("full artifact body", "tool");
 	if (id === null) throw new Error("artifact save failed");
 
 	const urls = new InternalUrlRouter();
-	urls.register(new LocalProtocolHandler());
+	urls.register(new LocalProtocolHandler(artifacts));
 	const withContent = await urls.resolve(`local://${id}`);
 	expect(withContent.content).toBe("full artifact body");
 
 	const pathOnly = await urls.resolve(`local://${id}`, { pathOnly: true });
 	expect(pathOnly.content).toBe("");
 	expect(pathOnly.sourcePath).toBeDefined();
+});
+
+async function hasAstGrepCli(): Promise<boolean> {
+	for (const bin of ["sg", "ast-grep"]) {
+		try {
+			await promisify(execFile)(bin, ["--version"]);
+			return true;
+		} catch {}
+	}
+	return false;
+}
+const astGrepTest = (await hasAstGrepCli()) ? test : test.skip;
+
+astGrepTest(
+	"ast_edit's staged preview is applied to disk via resolve",
+	async () => {
+		const cwd = temp();
+		const filePath = path.join(cwd, "sample.ts");
+		writeFileSync(filePath, 'console.log("hi");\n');
+		const registry = new ToolRegistry({ cwd });
+		registry.registerMany(createDefaultTools());
+
+		const staged = await registry.execute(
+			call("ast_edit", {
+				ops: [{ pat: "console.log($X)", out: "logger.info($X)" }],
+				paths: ["sample.ts"],
+			}),
+		);
+		expect(staged.isError).toBeFalsy();
+		expect(readFileSync(filePath, "utf-8")).toBe('console.log("hi");\n');
+
+		const resolved = await registry.execute(
+			call("resolve", { reason: "looks right" }),
+		);
+		expect(resolved.isError).toBeFalsy();
+		const applied = readFileSync(filePath, "utf-8");
+		expect(applied).toContain('logger.info("hi")');
+		expect(applied).not.toContain("console.log");
+	},
+);
+
+astGrepTest(
+	"reject discards ast_edit's staged preview without touching disk",
+	async () => {
+		const cwd = temp();
+		const filePath = path.join(cwd, "sample.ts");
+		writeFileSync(filePath, 'console.log("hi");\n');
+		const registry = new ToolRegistry({ cwd });
+		registry.registerMany(createDefaultTools());
+
+		await registry.execute(
+			call("ast_edit", {
+				ops: [{ pat: "console.log($X)", out: "logger.info($X)" }],
+				paths: ["sample.ts"],
+			}),
+		);
+		const rejected = await registry.execute(
+			call("reject", { reason: "not needed" }),
+		);
+		expect(rejected.isError).toBeFalsy();
+		expect(readFileSync(filePath, "utf-8")).toBe('console.log("hi");\n');
+	},
+);
+
+test("removed device URLs are rejected as unsupported resources", async () => {
+	const registry = new ToolRegistry();
+	registry.registerMany(createDefaultTools());
+	expect(registry.has("git")).toBe(true);
+	for (const name of ["read", "write"]) {
+		const output = await registry.execute(
+			call(name, { path: "xd://git", content: "{}" }),
+		);
+		expect(output.isError).toBe(true);
+	}
 });

@@ -35,7 +35,15 @@ export interface EvalKernelConfig {
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
+export type KernelToolCall = (
+	name: string,
+	args: Record<string, unknown>,
+) => Promise<{ content: string; isError: boolean }>;
+
 interface PendingRequest {
+	callTool?: KernelToolCall;
+	toolCalls: number;
+	activeToolCalls: number;
 	id: string;
 	resolve: (value: EvalResult) => void;
 	reject: (reason: Error) => void;
@@ -100,6 +108,62 @@ abstract class BaseKernel {
 	): ChildProcessWithoutNullStreams;
 
 	private processResponse(resp: KernelResponse): void {
+		if (resp.status === "tool_call") {
+			const request = this.pending.get(resp.id);
+			if (!request) return;
+			const child = this.process;
+			const reply = (result: { content: string; isError: boolean }) => {
+				if (this.pending.get(resp.id) !== request || this.process !== child)
+					return;
+				let frame = JSON.stringify({
+					type: "tool_result",
+					id: resp.id,
+					callId: resp.callId,
+					result,
+				});
+				if (Buffer.byteLength(frame, "utf8") > 128 * 1024)
+					frame = JSON.stringify({
+						type: "tool_result",
+						id: resp.id,
+						callId: resp.callId,
+						result: {
+							content:
+								"Nested tool result exceeded 128KiB; request a smaller result",
+							isError: true,
+						},
+					});
+				child?.stdin.write(`${frame}\n`);
+			};
+			if (
+				!request.callTool ||
+				request.activeToolCalls >= 32 ||
+				++request.toolCalls > 100
+			) {
+				reply({
+					content: "Tool composition unavailable or call budget exceeded",
+					isError: true,
+				});
+				return;
+			}
+			request.activeToolCalls++;
+			void Promise.resolve()
+				.then(() => request.callTool?.(resp.name ?? "", resp.args ?? {}))
+				.then(
+					result =>
+						reply(
+							result ?? { content: "Tool bridge unavailable", isError: true },
+						),
+					error =>
+						reply({
+							content: error instanceof Error ? error.message : String(error),
+							isError: true,
+						}),
+				)
+				.finally(() => {
+					request.activeToolCalls--;
+				});
+			return;
+		}
 		if (resp && this.pending.has(resp.id)) {
 			// biome-ignore lint/style/noNonNullAssertion: safe after has() check
 			const { resolve, timer } = this.pending.get(resp.id)!;
@@ -158,7 +222,7 @@ abstract class BaseKernel {
 	}
 
 	private async startKernel(): Promise<boolean> {
-		if (this.stopping) return false;
+		if (this.stopping) await this.stopping;
 		if (this.launched) return this.available;
 		let version = this.lifecycleVersion;
 		if (this.process) {
@@ -245,6 +309,8 @@ abstract class BaseKernel {
 				const t = setTimeout(() => reject(new Error("startup timeout")), 5000);
 				this.pending.set(testId, {
 					id: testId,
+					toolCalls: 0,
+					activeToolCalls: 0,
 					resolve: () => {
 						clearTimeout(t);
 						resolve();
@@ -253,7 +319,10 @@ abstract class BaseKernel {
 					timer: t,
 				});
 				this.process?.stdin?.write(
-					`${JSON.stringify({ id: testId, code: "print('ok')" })}\n`,
+					`${JSON.stringify({
+						id: testId,
+						code: "print('ok')",
+					})}\n`,
 				);
 			});
 
@@ -273,6 +342,7 @@ abstract class BaseKernel {
 		code: string,
 		timeoutMs?: number,
 		reset = false,
+		callTool?: KernelToolCall,
 	): Promise<EvalResult> {
 		if (!this.available || !this.launched) {
 			const ok = await this.start();
@@ -309,7 +379,15 @@ abstract class BaseKernel {
 				}
 			}, to);
 
-			this.pending.set(id, { id, resolve, reject, timer });
+			this.pending.set(id, {
+				id,
+				resolve,
+				reject,
+				timer,
+				callTool,
+				toolCalls: 0,
+				activeToolCalls: 0,
+			});
 
 			if (this.process?.stdin && !this.process.stdin.destroyed) {
 				this.process.stdin.write(`${JSON.stringify({ id, code, reset })}\n`);
@@ -424,6 +502,7 @@ export interface KernelManager {
 		timeoutMs?: number;
 		reset?: boolean;
 		signal?: AbortSignal;
+		callTool?: KernelToolCall;
 	}): Promise<EvalResult>;
 	pythonState(): KernelState;
 	jsState(): KernelState;
@@ -510,7 +589,12 @@ export function createKernelManager(
 		try {
 			let result: EvalResult;
 			try {
-				result = await k.eval(options.code, options.timeoutMs, options.reset);
+				result = await k.eval(
+					options.code,
+					options.timeoutMs,
+					options.reset,
+					options.callTool,
+				);
 			} catch (error) {
 				if (!signal?.aborted) throw error;
 				result = { status: "error", output: "" };

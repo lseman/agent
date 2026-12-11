@@ -47,7 +47,6 @@ export async function runHarnessSmoke(
 				inferenceMode: "none",
 				thinkingLevel: "off",
 				contextWindowTokens: 128000,
-				tools: { xdev: false },
 				graphicianEnabled: false,
 				fffgrepEnabled: false,
 				rtkProxyEnabled: false,

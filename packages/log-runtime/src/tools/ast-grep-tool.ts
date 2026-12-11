@@ -1,6 +1,6 @@
 // ── ast_grep tool ──────────────────────────────────────────────────────────────
 // Read-only structural AST queries via ast-grep. Sibling to ast_edit, which
-// stages rewrites; this tool only reports matches — no xd://resolve staging,
+// stages rewrites; this tool only reports matches — no resolve staging,
 // no file mutation.
 //
 // Schema:

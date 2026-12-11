@@ -30,6 +30,7 @@ export interface PersistentTerminalSession {
 	id: string;
 	cwd: string;
 	child: ChildProcess;
+	closed: Promise<void>;
 	createdAt: number;
 	busy: boolean;
 	buffer: string;
@@ -47,6 +48,7 @@ export interface PersistentExecutionResult {
 
 export class TerminalPool {
 	private terminals = new Map<string, PersistentTerminalSession>();
+	private readonly retiring = new Set<Promise<void>>();
 	constructor(private readonly maxTerminals = MAX_PERSISTENT_TERMINALS) {
 		if (!Number.isSafeInteger(maxTerminals) || maxTerminals < 1)
 			throw new Error("Invalid persistent terminal limit");
@@ -103,8 +105,11 @@ export class TerminalPool {
 			throw error;
 		}
 
+		const closed = new Promise<void>(resolve =>
+			child.once("close", () => resolve()),
+		);
 		if (child.pid && process.platform !== "win32") {
-			trackDetachedChildPid(child.pid);
+			trackDetachedChildPid(child.pid, closed);
 		}
 
 		child.stdin?.on("error", () => {});
@@ -113,6 +118,7 @@ export class TerminalPool {
 			id,
 			cwd: resolvedCwd,
 			child,
+			closed,
 			createdAt: Date.now(),
 			busy: false,
 			buffer: "",
@@ -192,6 +198,7 @@ export class TerminalPool {
 		return new Promise<PersistentExecutionResult>(resolve => {
 			let settled = false;
 			let timeoutHandle: NodeJS.Timeout | undefined;
+			let retirement: Promise<void> | undefined;
 
 			const cleanup = () => {
 				if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -208,7 +215,7 @@ export class TerminalPool {
 					cleanup();
 					accumulator.append(decoder.flush());
 					accumulator.finish();
-					void accumulator.closeTempFile().then(
+					void Promise.all([accumulator.closeTempFile(), retirement]).then(
 						() => {
 							session.busy = false;
 							const snapshot = accumulator.snapshot({
@@ -260,7 +267,7 @@ export class TerminalPool {
 
 			const onError = (error: Error) => {
 				if (settled) return;
-				this.close(id);
+				retirement = this.close(id);
 				finish({
 					content: `Persistent terminal failed: ${error.message}`,
 					exitCode: null,
@@ -275,7 +282,7 @@ export class TerminalPool {
 			const onAbort = () => {
 				// Piped shells have no terminal line discipline: writing Ctrl+C is data.
 				// Retire the shell so an interrupted command cannot contaminate a later run.
-				this.close(id);
+				retirement = this.close(id);
 				finish({
 					content: accumulator.snapshot().content || "Command aborted",
 					exitCode: null,
@@ -287,7 +294,7 @@ export class TerminalPool {
 
 			if (options.timeout && options.timeout > 0) {
 				timeoutHandle = setTimeout(() => {
-					this.close(id);
+					retirement = this.close(id);
 					finish({
 						content:
 							accumulator.snapshot().content ||
@@ -360,7 +367,7 @@ export class TerminalPool {
 		});
 	}
 
-	close(id: string): void {
+	close(id: string): Promise<void> {
 		const session = this.terminals.get(id);
 		if (session) {
 			if (session.child.pid) {
@@ -370,13 +377,17 @@ export class TerminalPool {
 				session.child.kill("SIGKILL");
 			}
 			if (this.terminals.get(id) === session) this.terminals.delete(id);
+			return session.closed;
 		}
+		return Promise.resolve();
 	}
 
-	closeAll(): void {
-		for (const id of Array.from(this.terminals.keys())) {
-			this.close(id);
-		}
+	async closeAll(): Promise<void> {
+		const pending = [
+			...this.retiring,
+			...[...this.terminals.keys()].map(id => this.close(id)),
+		];
+		await Promise.all(pending);
 	}
 }
 

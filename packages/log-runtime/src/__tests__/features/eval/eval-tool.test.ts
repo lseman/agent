@@ -81,3 +81,21 @@ test("invalid eval arguments cannot coerce code, reset state, or enter a kernel"
 		await kernel.stop();
 	}
 });
+
+test("large eval results stay bounded when artifact storage is unavailable", async () => {
+	const kernel = createKernelManager();
+	const original = kernel.eval;
+	kernel.eval = async () => ({ status: "success", output: "x".repeat(40000) });
+	try {
+		const output = await createEvalTool({ kernel }).execute(
+			{ language: "js", code: "ignored" },
+			{},
+		);
+		const text = typeof output === "string" ? output : output.content;
+		expect(text.length).toBeLessThan(18000);
+		expect(text).toContain("Output truncated");
+	} finally {
+		kernel.eval = original;
+		await kernel.stop();
+	}
+});

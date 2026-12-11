@@ -82,7 +82,30 @@ async function* readLines(stream) {
     if (buffer) yield buffer;
 }
 
+const protocolOutput = process.stdout;
+const protocolWrite = text => protocolOutput.write(text);
+const toolReplies = new Map();
+let nextToolCall = 0;
+
 async function processRequest(code, requestId) {
+    let active = true;
+    const pending = new Set();
+    let calls = 0;
+    const tools = Object.freeze({
+        call(name, args = {}) {
+            if (!active) return Promise.reject(new Error('Tool composition scope is closed'));
+            if (typeof name !== 'string' || !args || typeof args !== 'object' || Array.isArray(args)) return Promise.reject(new Error('Expected a tool name and argument object'));
+            if (pending.size >= 32 || ++calls > 100) return Promise.reject(new Error('Tool composition call budget exceeded'));
+            const callId = String(++nextToolCall);
+            const frame = JSON.stringify({id: requestId, status: 'tool_call', callId, name, args});
+            if (encoder.encode(frame).byteLength > 65536) return Promise.reject(new Error('Tool arguments exceed 64KiB'));
+            const result = new Promise(resolve => toolReplies.set(callId, {id: requestId, resolve}));
+            pending.add(result);
+            result.finally(() => pending.delete(result));
+            protocolWrite(frame + '\\n');
+            return result;
+        }
+    });
     try {
         const parts = [];
         let outputBytes = 0;
@@ -128,12 +151,13 @@ async function processRequest(code, requestId) {
         // Convenience shims for process/require; these are not an isolation guarantee.
         const savedProcess = globalThis.process;
         const savedRequire = globalThis.require;
-        globalThis.process = new Proxy(Object.create(null), { get(_t, p) { return undefined; } });
-        globalThis.require = function _nope() { throw new Error('require is not available'); };
+        const hiddenProcess = new Proxy(Object.create(null), { get(_t, p) { return undefined; } });
+        const hiddenRequire = function _nope() { throw new Error('require is not available'); };
         try {
             const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
-            const fn = new AsyncFunction('process', 'require', '_omp', 'try { ' + code + ' } catch(e) { throw e; }');
-            await fn(globalThis.process, globalThis.require, _omp);
+            const fn = new AsyncFunction('process', 'require', '_omp', 'tools', 'try { ' + code + ' } catch(e) { throw e; }');
+            await fn(hiddenProcess, hiddenRequire, _omp, tools);
+            await Promise.all(pending);
             return JSON.stringify({ id: requestId, status: 'success', output: parts.join('\\n') || '' });
         } catch (e) {
             return JSON.stringify({ id: requestId, status: 'error', error: e.message || String(e) });
@@ -144,15 +168,32 @@ async function processRequest(code, requestId) {
         }
     } catch (e) {
         return JSON.stringify({ id: requestId, status: 'error', error: e.message || String(e) });
+    } finally {
+        active = false;
+        for (const [key, entry] of toolReplies) {
+            if (entry.id === requestId) {
+                entry.resolve({content: 'Evaluation closed', isError: true});
+                toolReplies.delete(key);
+            }
+        }
     }
 }
 
 (async () => {
+    let evaluations = Promise.resolve();
     for await (const line of readLines(process.stdin)) {
         const t = line.trim();
         if (!t) continue;
         try {
             const req = JSON.parse(t);
+            if (req.type === 'tool_result') {
+                const entry = toolReplies.get(req.callId);
+                if (entry && entry.id === req.id) {
+                    toolReplies.delete(req.callId);
+                    entry.resolve(req.result);
+                }
+                continue;
+            }
             const rid = req.id || '';
             const code = req.code || '';
             const reset = req.reset || false;
@@ -166,7 +207,7 @@ async function processRequest(code, requestId) {
                 }
                 process.stdout.write(JSON.stringify({ id: rid, status: 'success', output: '// state reset\\n' }) + '\\n');
             } else {
-                process.stdout.write(await processRequest(code, rid) + '\\n');
+                evaluations = evaluations.then(async () => { protocolWrite(await processRequest(code, rid) + '\\n'); });
             }
         } catch (e) {
             process.stdout.write(JSON.stringify({ id: '', status: 'error', error: e.message }) + '\\n');

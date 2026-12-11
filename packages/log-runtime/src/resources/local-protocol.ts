@@ -11,7 +11,10 @@ import * as path from "node:path";
 import { atomicWriteFile } from "../utilities/atomic-write.ts";
 import { ensureInsideCwd } from "../utilities/path-utils.ts";
 import { formatSize } from "../utilities/truncate.ts";
-import { ArtifactRegistry } from "./artifact-manager";
+import {
+	type ArtifactSource,
+	resolveArtifactManager,
+} from "./artifact-manager";
 import {
 	DEFAULT_ARTIFACT_STORAGE_LIMITS,
 	withArtifactStorage,
@@ -80,6 +83,10 @@ function parseRange(
 }
 
 export class LocalProtocolHandler implements ProtocolHandler {
+	constructor(private readonly artifactSource?: ArtifactSource) {}
+	private get artifacts() {
+		return resolveArtifactManager(this.artifactSource);
+	}
 	readonly scheme = "local";
 	readonly immutable = false;
 	readonly spec = { backing: "file", selectors: "lines" as const };
@@ -102,8 +109,10 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		allowedPaths?: string[],
 		allowAllPaths?: boolean,
 	): { artifactDir: string; resolved: string | null } {
-		const artifactDir = path.join(cwd, ".logician", "artifacts");
-		ensureInsideCwd(cwd, artifactDir, allowedPaths, allowAllPaths);
+		const artifactDir =
+			this.artifacts?.dir ?? path.join(cwd, ".logician", "artifacts");
+		if (!this.artifacts)
+			ensureInsideCwd(cwd, artifactDir, allowedPaths, allowAllPaths);
 
 		const hostname = url.host;
 		if (!hostname) return { artifactDir, resolved: null };
@@ -232,7 +241,8 @@ export class LocalProtocolHandler implements ProtocolHandler {
 	): Promise<Array<{ value: string; description?: string }>> {
 		// If query looks like a number, suggest artifact IDs
 		if (/^\d*$/.test(query)) {
-			const registry = ArtifactRegistry.instance();
+			const registry = this.artifacts;
+			if (!registry) return [];
 			const ids = await registry.listIds();
 			return ids
 				.filter(id => id.startsWith(query) || query === "")
@@ -247,7 +257,9 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		selector: string | null,
 		context?: ResolveContext,
 	): Promise<InternalResource> {
-		const registry = ArtifactRegistry.instance();
+		const registry = this.artifacts;
+		if (!registry)
+			throw new Error("No artifact store is configured for this session");
 
 		if (selector) {
 			return this.#resolveArtifactWithSelector(id, url, selector, context);
@@ -304,7 +316,9 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		selector: string,
 		context?: ResolveContext,
 	): Promise<InternalResource> {
-		const registry = ArtifactRegistry.instance();
+		const registry = this.artifacts;
+		if (!registry)
+			throw new Error("No artifact store is configured for this session");
 		const sourcePath = await registry.getPath(id);
 		if (sourcePath === null) {
 			throw new Error(`Unknown artifact: ${id}`);
@@ -354,13 +368,11 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		try {
 			const items = await fs.readdir(artifactDir, { withFileTypes: true });
 			for (const item of items) {
-				if (item.isDirectory()) {
-					entries.push({
-						path: item.name,
-						name: item.name,
-						type: "directory",
-					});
-				}
+				entries.push({
+					path: item.name,
+					name: item.name,
+					type: item.isDirectory() ? "directory" : "file",
+				});
 			}
 		} catch {
 			// Directory doesn't exist or is empty

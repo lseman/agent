@@ -39,8 +39,25 @@ export async function executeToolBatch(
 			outcomes.length > 0 && outcomes.every(outcome => outcome.terminate),
 		executedToolCallIds: outcomes
 			.filter(outcome => outcome.executed)
-			.map(outcome => outcome.toolCallId),
-		permissionDenials: plans.filter(plan => plan.permissionDenied).length,
+			.flatMap(outcome => [
+				outcome.toolCallId,
+				...(outcome.nested?.executedToolCallIds ?? []),
+			]),
+		failedToolCalls: outcomes.reduce(
+			(n, outcome) =>
+				n +
+				Number(outcome.message.isError === true) +
+				(outcome.nested?.failedToolCalls ?? 0),
+			0,
+		),
+		permissionDenials:
+			plans.filter(plan => plan.permissionDenied).length +
+			outcomes.reduce(
+				(n, outcome) => n + (outcome.nested?.permissionDenials ?? 0),
+				0,
+			),
+		budgetDenied: outcomes.find(outcome => outcome.nested?.budgetDenied)?.nested
+			?.budgetDenied,
 	};
 }
 

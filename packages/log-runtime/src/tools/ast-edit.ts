@@ -3,8 +3,8 @@
 //
 // Usage:
 //   1. Call ast_edit with ops and paths → receives staged diff preview
-//   2. If satisfied: write xd://resolve {reason, files: [...]}
-//   3. If not: write xd://reject {reason}
+//   2. If satisfied: call resolve {reason, files: [...]}
+//   3. If not: call reject {reason}
 //
 // Schema:
 //   { ops: [{ pat, out }], paths: string[], language?: string, limit?: number }
@@ -12,7 +12,7 @@
 // - Metavariables in `pat` ($A, $$$ARGS) substitute into `out`
 // - Patterns match AST structure, not text
 // - Matches are STAGED as a proposal, not applied directly
-// - Finalize by writing to xd://resolve (apply) or xd://reject (discard)
+// - Finalize by calling resolve (apply) or reject (discard)
 
 import type { Tool } from "@logician/log-core";
 import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
@@ -42,16 +42,16 @@ function renderEditPreview(file: string, edits: AstEditResult[]): string {
 	lines.push("");
 	lines.push(
 		`Total: ${edits.length} change(s) across 1 file. ` +
-			"Write `xd://resolve` to apply or `xd://reject` to discard.",
+			"Call `resolve` to apply or `reject` to discard.",
 	);
 
 	return lines.join("\n");
 }
 
 /**
- * Build the staged edit data for xd://resolve: one entry per file, with the
+ * Build the staged edit data for resolve: one entry per file, with the
  * full post-edit content (all of that file's edits spliced into its current
- * on-disk text) — xd://resolve overwrites the whole file with `content`, so
+ * on-disk text) — resolve overwrites the whole file with `content`, so
  * this must never be a bare match fragment.
  */
 function buildStagedFiles(
@@ -100,7 +100,7 @@ function renderSummary(
 	}
 
 	lines.push("");
-	lines.push("Write `xd://resolve` to apply or `xd://reject` to discard.");
+	lines.push("Call `resolve` to apply or `reject` to discard.");
 
 	return lines.join("\n");
 }
@@ -204,13 +204,13 @@ export const ast_edit: Tool = {
 				renderEditPreview(fe.file, fe.edits),
 			);
 
-			// Build staged files for xd://resolve
+			// Build staged files for resolve
 			const stagedFiles: Array<{ path: string; content: string }> = [];
 			for (const fe of fileEdits) {
 				stagedFiles.push(...buildStagedFiles(fe.file, fe.edits));
 			}
 
-			// Store staged edits in singleton for xd://resolve to pick up
+			// Store staged edits in singleton for resolve to pick up
 			setStagedEdit({
 				tool: "ast_edit",
 				files: stagedFiles,

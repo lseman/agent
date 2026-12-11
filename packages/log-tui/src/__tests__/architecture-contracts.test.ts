@@ -86,7 +86,16 @@ async function workspaceManifests(): Promise<Map<string, PackageManifest>> {
 	const roots = ["packages", "apps", "ecosystem"];
 	for (const root of roots) {
 		const rootPath = resolve(WORKSPACE_ROOT, root);
-		for (const entry of await readdir(rootPath, { withFileTypes: true })) {
+		// Optional roots (apps/ was removed by the workspace flatten) may not exist.
+		const readEntries = async (dir: string) => {
+			try {
+				return await readdir(dir, { withFileTypes: true });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+				throw error;
+			}
+		};
+		for (const entry of await readEntries(rootPath)) {
 			if (!entry.isDirectory()) continue;
 			try {
 				const manifest = JSON.parse(

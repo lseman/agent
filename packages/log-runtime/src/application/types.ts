@@ -30,7 +30,6 @@ export type RuntimeSettingsPatch = Partial<
 		| "maxTokens"
 		| "maxIterations"
 		| "executionProfile"
-		| "guardsEnabled"
 		| "duplicateGuardEnabled"
 		| "failureGuardEnabled"
 		| "progressStopEnabled"
@@ -135,7 +134,6 @@ export interface AgentBridgeOptions {
 	rtkProxyEnabled?: boolean;
 	graphicianEnabled?: boolean;
 	fffgrepEnabled?: boolean;
-	xdevEnabled?: boolean;
 	todoEnabled?: boolean;
 	autoRetryEnabled?: boolean;
 	maxRetries?: number;

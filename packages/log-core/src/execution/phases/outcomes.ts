@@ -95,7 +95,7 @@ export async function checkRunAbort(ctx: TurnContext): Promise<PhaseOutcome> {
  * After the tool loop drains: queued follow-ups re-enter the outer loop;
  * otherwise the run proceeds to the stop-policy and acceptance phases.
  */
-export async function drainPostTurnFollowUps(
+async function drainPostTurnFollowUps(
 	ctx: TurnContext,
 ): Promise<"continue" | "proceed"> {
 	const followUps = ctx.runController.acceptanceStopRequested
@@ -115,7 +115,7 @@ export async function drainPostTurnFollowUps(
 }
 
 /** Structured stop policies may finish or steer the run. */
-export async function evaluateStopPolicyPhase(
+async function evaluateStopPolicyPhase(
 	ctx: TurnContext,
 ): Promise<PhaseOutcome> {
 	const stopPolicies = [
@@ -129,6 +129,7 @@ export async function evaluateStopPolicyPhase(
 		{
 			messages: ctx.messages,
 			newMessages: ctx.newMessages,
+			toolEvidence: ctx.toolEvidence,
 			iteration: ctx.iteration,
 			signal: ctx.config.signal,
 		},
@@ -160,7 +161,7 @@ export async function evaluateStopPolicyPhase(
  * Deterministic verification gets one bounded repair turn. This happens only
  * after the ordinary autonomous policy considers the work finished.
  */
-export async function runAcceptanceRepairPhase(
+async function runAcceptanceRepairPhase(
 	ctx: TurnContext,
 ): Promise<PhaseOutcome> {
 	if (ctx.resolved.verify.length > 0) {
@@ -211,10 +212,19 @@ export async function runAcceptanceRepairPhase(
 	return BREAK;
 }
 
+/** The only idle-run decision point: queued work, explicit policies, then verification. */
+export async function settleRun(ctx: TurnContext): Promise<PhaseOutcome> {
+	const followUps = await drainPostTurnFollowUps(ctx);
+	const abort = await checkRunAbort(ctx);
+	if (abort.kind !== "continue") return abort;
+	if (followUps === "continue") return CONTINUE;
+	const policy = await evaluateStopPolicyPhase(ctx);
+	if (policy.kind !== "break") return policy;
+	return runAcceptanceRepairPhase(ctx);
+}
+
 /** Terminal sequence after the loop exits: finalization plus agent_end. */
 export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
-	const finalMessagesForConclusion = ctx.newMessages;
-
 	if (ctx.iteration >= ctx.maxIterations) {
 		await ctx.emit({
 			type: "max_iterations",
@@ -225,21 +235,20 @@ export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
 
 	// ── Acceptance finalization ────────────────────────────────────────
 	if (shouldRunAcceptanceFinalization(ctx.resolved)) {
-		const verificationResults =
-			ctx.cachedVerificationResults ??
-			(await verifyAcceptanceCommands(ctx.resolved, {
+		let verificationResults = ctx.cachedVerificationResults;
+		if (!verificationResults) {
+			verificationResults = await verifyAcceptanceCommands(ctx.resolved, {
 				cwd: ctx.config.cwd,
 				signal: ctx.config.signal,
-			}));
-
-		// Emit verification events
-		for (const result of verificationResults) {
-			await ctx.emit({
-				type: "acceptance_verify",
-				command: result.command,
-				result: result.result,
-				summary: result.summary,
 			});
+			for (const result of verificationResults) {
+				await ctx.emit({
+					type: "acceptance_verify",
+					command: result.command,
+					result: result.result,
+					summary: result.summary,
+				});
+			}
 		}
 
 		const hasFailures = verificationResults.some(
@@ -277,14 +286,7 @@ export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
 		});
 	}
 
-	// Preserve the finalized transcript returned by the loop.
-	ctx.newMessages.splice(
-		0,
-		ctx.newMessages.length,
-		...finalMessagesForConclusion,
-	);
-
-	const finalText = lastAssistantContent(finalMessagesForConclusion);
+	const finalText = lastAssistantContent(ctx.newMessages);
 	return finishRun(ctx, {
 		status: ctx.iteration >= ctx.maxIterations ? "failed" : "completed",
 		summary: finalText || undefined,

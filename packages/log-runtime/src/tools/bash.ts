@@ -1,3 +1,9 @@
+import {
+	type ArtifactManager,
+	type ArtifactSource,
+	resolveArtifactManager,
+} from "../resources/artifact-manager.ts";
+import { withToolCleanup } from "../utilities/tool-cleanup.ts";
 // ── bash tool ──────────────────────────────────────────────────────────────────────
 // Execute shell commands with timeout, process tree tracking, and OutputAccumulator.
 // Ported from Pi with logician integration.
@@ -195,103 +201,111 @@ function prepareArguments(raw: unknown): Record<string, unknown> {
 	return args;
 }
 
-export const bash: Tool = {
-	name: "bash",
-	executionMode: "sequential",
-	label: "Bash",
-	hookAliases: ["Bash"],
-	description: `Execute bash commands with timeout. Provide {command: "ls"} or {commands: [{command: "ls"}]} for a batch. Output is streamed and truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB. Uses process tree tracking for proper cleanup.`,
-	promptSnippet:
-		"Execute shell commands in a managed subprocess with timeout and approval policy",
-	promptGuidelines: [
-		"Call bash with a non-empty command string or a non-empty commands batch; never send {}",
-		"Use bash for file operations like ls, grep, find; use read for file content instead of cat",
-	],
-	parameters: bashSchema,
-	prepareArguments,
-	// The registry enforces a default execution timeout; when the model passes
-	// an explicit timeout, allow it plus grace for the tool's own kill+cleanup.
-	resolveTimeoutMs: args => {
-		const entries = Array.isArray(args.commands) ? args.commands : [];
-		const entryTimeouts = entries.map(entry =>
-			typeof entry === "object" && entry !== null
-				? Number((entry as Record<string, unknown>).timeout)
-				: 0,
-		);
-		const timeout = Math.max(Number(args.timeout) || 0, ...entryTimeouts);
-		return timeout > 0 ? timeout * 1000 + 30_000 : undefined;
-	},
-	execute: async (args, ctx): Promise<string | ToolResult> => {
-		const parsed = args as BashArgs;
-		if (parsed.command !== undefined && parsed.commands !== undefined) {
-			return {
-				content: "Error: provide either command or commands, not both.",
-				isError: true,
-			};
-		}
-		if (parsed.commands !== undefined) return executeBatch(parsed, ctx);
-		if (typeof parsed.command !== "string" || !parsed.command.trim()) {
-			return {
-				content:
-					'Error: missing or invalid command. Call bash as {"command":"pwd"} or {"commands":[{"command":"pwd"}]}. The command must be a non-empty string.',
-				isError: true,
-			};
-		}
-		const blockedReason = findDestructiveMatch(parsed.command);
-		if (blockedReason) {
-			return {
-				content: `Error: command blocked (${blockedReason}): ${parsed.command}`,
-				isError: true,
-			};
-		}
+export function createBashTool(source?: ArtifactSource): Tool {
+	return withToolCleanup({
+		name: "bash",
+		executionMode: "sequential",
+		label: "Bash",
+		hookAliases: ["Bash"],
+		description: `Execute bash commands with timeout. Provide {command: "ls"} or {commands: [{command: "ls"}]} for a batch. Output is streamed and truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB. Uses process tree tracking for proper cleanup.`,
+		promptSnippet:
+			"Execute shell commands in a managed subprocess with timeout and approval policy",
+		promptGuidelines: [
+			"Call bash with a non-empty command string or a non-empty commands batch; never send {}",
+			"Use bash for file operations like ls, grep, find; use read for file content instead of cat",
+		],
+		parameters: bashSchema,
+		prepareArguments,
+		// The registry enforces a default execution timeout; when the model passes
+		// an explicit timeout, allow it plus grace for the tool's own kill+cleanup.
+		resolveTimeoutMs: args => {
+			const entries = Array.isArray(args.commands) ? args.commands : [];
+			const entryTimeouts = entries.map(entry =>
+				typeof entry === "object" && entry !== null
+					? Number((entry as Record<string, unknown>).timeout)
+					: 0,
+			);
+			const timeout = Math.max(Number(args.timeout) || 0, ...entryTimeouts);
+			return timeout > 0 ? timeout * 1000 + 30_000 : undefined;
+		},
+		execute: async (args, ctx): Promise<string | ToolResult> => {
+			const artifacts = resolveArtifactManager(source);
+			const parsed = args as BashArgs;
+			if (parsed.command !== undefined && parsed.commands !== undefined) {
+				return {
+					content: "Error: provide either command or commands, not both.",
+					isError: true,
+				};
+			}
+			if (parsed.commands !== undefined)
+				return executeBatch(parsed, ctx, artifacts);
+			if (typeof parsed.command !== "string" || !parsed.command.trim()) {
+				return {
+					content:
+						'Error: missing or invalid command. Call bash as {"command":"pwd"} or {"commands":[{"command":"pwd"}]}. The command must be a non-empty string.',
+					isError: true,
+				};
+			}
+			const blockedReason = findDestructiveMatch(parsed.command);
+			if (blockedReason) {
+				return {
+					content: `Error: command blocked (${blockedReason}): ${parsed.command}`,
+					isError: true,
+				};
+			}
 
-		if (parsed.runPersistent) {
-			const res = await getPersistentTerminalManager().execute(
-				parsed.terminalId ?? "default",
-				parsed.command,
+			if (parsed.runPersistent) {
+				const res = await getPersistentTerminalManager().execute(
+					parsed.terminalId ?? "default",
+					parsed.command,
+					{
+						cwd: ctx.cwd,
+						timeout: parsed.timeout,
+						signal: ctx.signal,
+						onUpdate: ctx.onUpdate,
+					},
+				);
+				return {
+					content: res.content,
+					details: {
+						...res.details,
+						terminalId: res.terminalId,
+						exitCode: res.exitCode,
+						status: res.status,
+					},
+					isError: res.status !== "completed",
+				};
+			}
+
+			const result = await executeSingleCommand(
 				{
-					cwd: ctx.cwd,
+					command: parsed.command,
 					timeout: parsed.timeout,
-					signal: ctx.signal,
-					onUpdate: ctx.onUpdate,
+					waitMsBeforeAsync: parsed.waitMsBeforeAsync,
 				},
+				ctx,
+				artifacts,
 			);
 			return {
-				content: res.content,
+				content: result.content,
 				details: {
-					...res.details,
-					terminalId: res.terminalId,
-					exitCode: res.exitCode,
-					status: res.status,
+					...result.details,
+					exitCode: result.exitCode,
+					signal: result.signal,
+					status: result.status,
 				},
-				isError: res.status !== "completed",
+				isError: result.status !== "completed",
 			};
-		}
+		},
+	});
+}
 
-		const result = await executeSingleCommand(
-			{
-				command: parsed.command,
-				timeout: parsed.timeout,
-				waitMsBeforeAsync: parsed.waitMsBeforeAsync,
-			},
-			ctx,
-		);
-		return {
-			content: result.content,
-			details: {
-				...result.details,
-				exitCode: result.exitCode,
-				signal: result.signal,
-				status: result.status,
-			},
-			isError: result.status !== "completed",
-		};
-	},
-};
+export const bash = createBashTool();
 
 async function executeSingleCommand(
 	{ command, timeout, waitMsBeforeAsync }: SingleBashArgs,
 	ctx: Parameters<Tool["execute"]>[1],
+	artifacts?: ArtifactManager,
 ): Promise<CommandExecutionResult> {
 	if (ctx.signal?.aborted) {
 		return {
@@ -510,6 +524,7 @@ async function executeSingleCommand(
 						command,
 						code,
 						signal,
+						artifacts,
 					);
 					if (hasError) return;
 
@@ -563,6 +578,7 @@ async function executeSingleCommand(
 async function executeBatch(
 	args: BashArgs,
 	ctx: Parameters<Tool["execute"]>[1],
+	artifacts?: ArtifactManager,
 ): Promise<ToolResult> {
 	const entries = validateBatchEntries(args.commands);
 	if (typeof entries === "string") return { content: entries, isError: true };
@@ -600,7 +616,10 @@ async function executeBatch(
 				results.push(blockedResult(entry, blockedReason));
 			} else {
 				results.push(
-					toBatchResult(entry, await executeSingleCommand(entry, ctx)),
+					toBatchResult(
+						entry,
+						await executeSingleCommand(entry, ctx, artifacts),
+					),
 				);
 			}
 		}
@@ -619,7 +638,7 @@ async function executeBatch(
 				} else {
 					ordered[index] = toBatchResult(
 						entry,
-						await executeSingleCommand(entry, ctx),
+						await executeSingleCommand(entry, ctx, artifacts),
 					);
 				}
 			}

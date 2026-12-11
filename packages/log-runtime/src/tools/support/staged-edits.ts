@@ -1,6 +1,6 @@
 // ── Staged edits singleton ─────────────────────────────────────────────────────
 // Module-level store for staged edits produced by ast_edit and hashline edit.
-// Both xd://resolve and xd://reject access this store.
+// Both resolve and reject access this store.
 
 export interface StagedFile {
 	path: string;

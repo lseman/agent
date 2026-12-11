@@ -3,7 +3,10 @@ export const KERNEL_FRAME_LIMIT_BYTES = 2_097_152;
 
 export interface KernelResponse {
 	id: string;
-	status: "success" | "error" | "timeout";
+	callId?: string;
+	name?: string;
+	args?: Record<string, unknown>;
+	status: "success" | "error" | "timeout" | "tool_call";
 	output?: string;
 	error?: string;
 	stderr?: string;
@@ -52,12 +55,25 @@ export class KernelFrameDecoder {
 		const response = value as Partial<KernelResponse>;
 		if (
 			typeof response.id !== "string" ||
-			!["success", "error", "timeout"].includes(response.status ?? "") ||
+			!["success", "error", "timeout", "tool_call"].includes(
+				response.status ?? "",
+			) ||
 			(response.output !== undefined && typeof response.output !== "string") ||
 			(response.error !== undefined && typeof response.error !== "string") ||
 			(response.stderr !== undefined && typeof response.stderr !== "string")
 		)
 			throw new Error("Invalid kernel response");
+		if (
+			response.status === "tool_call" &&
+			(typeof response.callId !== "string" ||
+				response.callId.length > 128 ||
+				typeof response.name !== "string" ||
+				response.name.length > 256 ||
+				!response.args ||
+				typeof response.args !== "object" ||
+				Array.isArray(response.args))
+		)
+			throw new Error("Invalid kernel tool request");
 		return response as KernelResponse;
 	}
 }

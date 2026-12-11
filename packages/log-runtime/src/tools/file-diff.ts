@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import type { Tool } from "@logician/log-core";
+import type { Tool, ToolResult } from "@logician/log-core";
 import { summarizeDiff } from "../utilities/diff-utils.ts";
 import { ensureInsideCwd, resolveReadPath } from "../utilities/path-utils.ts";
 
@@ -28,7 +28,7 @@ export const file_diff: Tool = {
 			},
 		},
 	},
-	execute: async (args, ctx): Promise<string> => {
+	execute: async (args, ctx): Promise<ToolResult> => {
 		const cwd = ctx.cwd || process.cwd();
 		const cmd = ["diff"];
 		if (args.staged) cmd.push("--staged");
@@ -45,10 +45,16 @@ export const file_diff: Tool = {
 				timeout: 10000,
 				maxBuffer: 1024 * 1024,
 			});
-			return summarizeDiff(stdout.trimEnd()) || "(no diff)";
+			return {
+				content: summarizeDiff(stdout.trimEnd()) || "(no diff)",
+				isError: false,
+			};
 		} catch (err: unknown) {
 			const error = err as { stderr?: string; message?: string };
-			return `Error: ${error.stderr || error.message || "git diff failed"}`;
+			return {
+				content: `Error: ${error.stderr || error.message || "git diff failed"}`,
+				isError: true,
+			};
 		}
 	},
 };

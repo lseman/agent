@@ -25,12 +25,6 @@ error instead of becoming filesystem paths. Register handlers with that router;
 do not maintain another scheme list in callers. Prefix literal filenames that
 contain `://` with `./`.
 
-`xd://` is a registered tool-device protocol. `read` reads device documentation;
-`write` dispatches devices through its own `resolveCall` path (see "Reading and
-device dispatch" below). Other schemes go through the generic write dispatch
-described in "Mutability and write dispatch"; a scheme with no `write()`
-handler is rejected.
-
 Use `mcp://<server>/<resource-uri>` to select a server explicitly. For example,
 `mcp://catalog/resource://items/0?format=json#summary` forwards
 `resource://items/0?format=json#summary` unchanged to `catalog`. Missing or unknown
@@ -75,7 +69,7 @@ Only direct filesystem reads grant hashline edit anchors and update read trackin
 A protocol's `sourcePath` is provenance, not permission to edit its backing file.
 Read results are not cached because files and resource catalogs can change.
 
-Each `ToolRouter` owns its handler table and `XdDeviceRegistry`. Standalone
+Each `ToolRouter` owns its handler table. Standalone
 `createDefaultTools()` calls also get their own instances. Register a
 `ProtocolHandler` on that router to support another resource scheme; the read
 tool needs no scheme-specific branch. Handlers receive cwd, allowed paths,
@@ -84,23 +78,8 @@ store's access boundaries and cooperate with cancellation. Existing backend
 services (such as agent output and artifact storage) retain their own lifecycles;
 a separate handler table does not itself isolate those services.
 
-`XdDeviceRegistry` implements the `xd` read protocol and owns device discovery,
-documentation, and JSON-object decoding. Mount/unmount changes are reflected in
-subsequent reads. The session refreshes its catalog when optional or MCP tools
-are added or toggled. `tools.xdev=false` leaves the catalog empty. Device
-addresses supplement the existing tool inventory; this does not change which
-schemas are advertised to providers.
-
-Device execution belongs to the core `ToolRegistry`, not to protocol handlers.
-The write tool's `resolveCall` maps `write(path="xd://name", content="{...}")`
-to the registered target during preparation, before hooks, permissions,
-scheduling, and execution. The original call ID is preserved; execution events
-identify the target tool. Target argument preparation, context, cancellation,
-timeouts, updates, and structured results work exactly as for a direct call.
-A catalog entry cannot execute a tool absent from the active execution registry.
-Calling `write.execute` directly is intentionally insufficient for device
-execution; use the normal registry/harness path. Append and non-object JSON
-payloads are rejected.
+Tools are discovered through `search_tools` and invoked directly through the core
+`ToolRegistry`, which applies preparation, hooks, permissions, and scheduling.
 
 ## Mutability and write dispatch
 
@@ -112,11 +91,8 @@ still lacking `write()`). `InternalUrlRouter.resolve()` stamps
 handler that sets its own per-resource `immutable` wins.
 
 A handler may implement optional `write(url, content, context?)`. The write
-tool checks `xd://` first (unchanged, dispatched via `resolveCall` through
-`ToolRegistry` as above); for every other recognized scheme it calls
-`InternalUrlRouter.write(path, content, ctx)`, which looks up the handler and
-either dispatches to `write()` or throws `"<scheme>:// is read-only for
-write"`. `append` is not supported for any protocol scheme.
+tool calls `InternalUrlRouter.write(path, content, ctx)`, which looks up the
+handler and dispatches to `write()` or rejects unsupported writes. `append` is not supported for any protocol scheme.
 
 `local://` (session artifacts under `.logician/artifacts/`) is the first
 mutable protocol, sandboxed the same way its reads are. Protocol writes do
@@ -151,15 +127,21 @@ dependency) — this capability is available and tested, not yet wired to a UI.
 be expensive to read (a large file, a remote listing). `local://` honors it;
 every other handler ignores it since they have no real backing path to substitute for content. No caller in logician sets it yet (`ToolContext` in `packages/log-core` has no `pathOnly` field) — like `complete()` before this, it's forward-compatible handler support without a live caller.
 
-## Known limitation: single session per process
+## Session-owned artifacts
 
-`ArtifactRegistry.instance()` is a process-global singleton; its `init()` is
-called once from `ToolRouter`'s constructor. This is safe today because
-`ToolRouter` is constructed exactly once per `AgentBridge`. If logician ever
-hosts multiple sessions in one process, a second `init()` call would silently
-repoint `local://` artifact-ID resolution for every session to the new session's
-directory. Fixing this would mean a per-`ToolRouter` `ArtifactManager` (or an
-`ArtifactRegistry` keyed by session id), not threading session identity
-through every `ProtocolHandler`'s `ResolveContext` the way a multi-session
-host like oh-my-pi's does — that's more machinery than logician's current
-single-session-per-process model justifies.
+`ToolRouter` owns the active conversation's `ArtifactManager`. Construction takes
+cwd and session ID directly; there is no process-global registry or init/reset
+phase. `createSessionArtifactManager` creates managers under
+`.logician/artifacts/<session-id>` and rejects path-like session IDs.
+
+Local resource handlers, shell capture, eval retention, and registry output
+retention receive the manager explicitly. Hosts that switch conversations while
+idle pass a getter. Each operation captures its manager at execution start;
+changing conversation selects a new manager, and returning to an earlier session
+recovers its existing IDs from disk. Resource paths and numeric IDs resolve only
+within the active session directory. Files persist across runtime shutdown.
+
+Standalone tools can omit artifact storage. Shell capture retains its existing
+file fallback; eval and registry previews explicitly report unavailable retention.
+Artifact persistence admission and filesystem quotas remain shared deliberately,
+so concurrent sessions cannot overrun the workspace storage budget.

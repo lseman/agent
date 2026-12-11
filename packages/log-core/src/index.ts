@@ -10,6 +10,7 @@ export {
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
 } from "@logician/log-compaction";
+export type { ToolResource } from "@logician/wire";
 export type { AbortResult } from "./agent/types.ts";
 export { resolveAgentSettings } from "./configuration/agent-settings.ts";
 export {

@@ -34,6 +34,7 @@ type AgentLoopOptions = Pick<
 	| "onQuestionRequest"
 	| "permissions"
 	| "runBudget"
+	| "retainToolOutput"
 	| "streamOptions"
 	| "stopPolicies"
 	| "systemPrompt"

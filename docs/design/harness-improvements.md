@@ -4934,7 +4934,7 @@ the live view projects its own default.
 
 The audit also confirmed three non-defects. Device calls through `write` are
 authorized against the target tool, so `acceptEdits` does not auto-approve
-`xd://sandbox`. The sandbox profile is held per `ToolRouter`, which replaces the
+the `sandbox` tool. The sandbox profile is held per `ToolRouter`, which replaces the
 module-level default tool. Live toggles reach subagents because delegation reads
 the current configuration when each child starts.
 

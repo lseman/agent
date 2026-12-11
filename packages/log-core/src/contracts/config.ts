@@ -309,6 +309,13 @@ export interface AgentModelConfig {
 }
 
 export interface AgentConfig {
+	/** Host-owned storage for output exceeding the registry context cap. */
+	retainToolOutput?:
+		| ((
+				content: string,
+				toolName: string,
+		  ) => Promise<import("@logician/wire").ToolResource | undefined>)
+		| undefined;
 	baseUrl: string;
 	model: string;
 	models?: AgentModelConfig[] | undefined;

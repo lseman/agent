@@ -60,6 +60,8 @@ const owners = new Map<number, DetachedProcessScope | undefined>();
 export class DetachedProcessScope {
 	private readonly pids = new Set<number>();
 	private closed = false;
+	private readonly settlements = new Set<Promise<void>>();
+	private closing?: Promise<void>;
 
 	run<T>(operation: () => T): T {
 		if (this.closed)
@@ -67,10 +69,17 @@ export class DetachedProcessScope {
 		return currentScope.run(this, operation);
 	}
 
-	track(pid: number): void {
+	track(pid: number, settled?: Promise<void>): void {
 		if (this.closed) {
 			killProcessTree(pid);
 			return;
+		}
+		if (settled) {
+			this.settlements.add(settled);
+			void settled.then(
+				() => this.settlements.delete(settled),
+				() => this.settlements.delete(settled),
+			);
 		}
 		this.pids.add(pid);
 		owners.set(pid, this);
@@ -80,13 +89,16 @@ export class DetachedProcessScope {
 		this.pids.delete(pid);
 	}
 
-	close(): void {
+	close(): Promise<void> {
+		if (this.closing) return this.closing;
 		this.closed = true;
 		for (const pid of this.pids) {
 			killProcessTree(pid);
 			owners.delete(pid);
 		}
 		this.pids.clear();
+		this.closing = Promise.all([...this.settlements]).then(() => {});
+		return this.closing;
 	}
 }
 
@@ -94,9 +106,12 @@ export function getDetachedProcessScope(): DetachedProcessScope | undefined {
 	return currentScope.getStore();
 }
 
-export function trackDetachedChildPid(pid: number): void {
+export function trackDetachedChildPid(
+	pid: number,
+	settled?: Promise<void>,
+): void {
 	const owner = currentScope.getStore();
-	if (owner) owner.track(pid);
+	if (owner) owner.track(pid, settled);
 	else owners.set(pid, undefined);
 }
 

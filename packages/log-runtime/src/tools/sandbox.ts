@@ -1,3 +1,4 @@
+import { withToolCleanup } from "../utilities/tool-cleanup.ts";
 // ── sandbox tool ────────────────────────────────────────────────────────────────
 // Execute commands inside a Bubblewrap-isolated sandbox (Linux only).
 // Fails closed when isolation is requested but Bubblewrap is unavailable.
@@ -76,7 +77,7 @@ const sandboxSchema = {
 export function createSandboxTool(
 	getProfile: () => SandboxProfile = getDefaultSandboxProfile,
 ): Tool {
-	return {
+	return withToolCleanup({
 		name: "sandbox",
 		executionMode: "sequential",
 		label: "Sandbox",
@@ -157,7 +158,7 @@ export function createSandboxTool(
 				},
 			};
 		},
-	};
+	});
 }
 
 export const sandbox = createSandboxTool();

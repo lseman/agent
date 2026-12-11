@@ -258,7 +258,7 @@ for (const failure of ["legacy text", "structured status"] as const) {
 			history
 				.filter(message => message.role === "tool")
 				.map(message => message.isError),
-			failure === "structured status" ? [true, true] : [undefined, undefined],
+			[true, true],
 		);
 		const selections = events.filter(
 			event => event.type === "inference_mode_selected",

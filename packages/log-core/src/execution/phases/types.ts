@@ -12,7 +12,10 @@ import type {
 import type { OutputGuard } from "../../guards/output-guard.ts";
 import type { SoftToolRequirementManager } from "../../guards/soft-tool-requirement.ts";
 import type { TextLoopDetector } from "../../guards/text-loop-detector.ts";
-import type { ResolvedExecutionPolicy } from "../../policy/execution-policy.ts";
+import type {
+	ResolvedExecutionPolicy,
+	ToolExecutionEvidence,
+} from "../../policy/execution-policy.ts";
 import type { HarnessInterventionController } from "../../policy/intervention-controller.ts";
 import type { RunBudgetController } from "../../policy/run-budget.ts";
 import type { AgentRunController } from "../../policy/run-controller.ts";
@@ -82,6 +85,7 @@ export interface TurnContext {
 	// Canonical conversation (phases push to / rebind these).
 	messages: Message[];
 	newMessages: Message[];
+	toolEvidence?: ToolExecutionEvidence[];
 
 	// Loop counters.
 	iteration: number;

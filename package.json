@@ -40,6 +40,7 @@
 		"bench:keystroke": "bun packages/log-tui/src/__tests__/benchmark-keystroke.ts",
 		"bench:tool-discovery": "bun packages/log-core/src/__tests__/tools/benchmark-tool-discovery.ts",
 		"bench:harness-soak": "bun packages/log-runtime/src/__tests__/benchmark-harness-soak.ts",
+		"bench:context-strategies": "bun packages/log-runtime/src/__tests__/benchmark-context-strategies.ts",
 		"bench:latency": "tsx packages/log-tui/src/__tests__/benchmark-latency.ts",
 		"eval:smoke": "bun run --filter @logician/log-eval eval:smoke",
 		"eval:live": "bun run --filter @logician/log-eval eval:live",

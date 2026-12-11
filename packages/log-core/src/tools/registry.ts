@@ -48,14 +48,18 @@ function isDeferredByDefault(tool: Tool): boolean {
 	return tool.deferred ?? tool.origin?.kind === "mcp";
 }
 
-function truncateResultMiddle(text: string, maxChars: number): string {
+function truncateResultMiddle(
+	text: string,
+	maxChars: number,
+	retentionNotice: string,
+): string {
 	if (text.length <= maxChars) return text;
 	const half = Math.max(1, Math.floor((maxChars - 64) / 2));
 	return (
 		`${text.slice(0, half)}\n` +
 		`...[tool result truncated: exceeded the ${maxChars}-char registry cap, ${text.length - half * 2} chars elided — ` +
 		`this is separate from any pagination the tool itself supports; ` +
-		`re-run with narrower arguments or a smaller scope]...\n` +
+		`${retentionNotice}]...\n` +
 		`${text.slice(-half)}`
 	);
 }
@@ -86,6 +90,12 @@ export interface PreparedToolCall {
 }
 
 export interface ToolRegistryOptions {
+	retainToolOutput?:
+		| ((
+				content: string,
+				toolName: string,
+		  ) => Promise<import("@logician/wire").ToolResource | undefined>)
+		| undefined;
 	cwd?: string | undefined;
 	allowedPaths?: string[] | undefined;
 	allowAllPaths?: boolean | undefined;
@@ -123,12 +133,14 @@ export class ToolRegistry {
 	private cwd: string;
 	private defaultToolTimeoutMs: number;
 	private maxResultChars: number;
+	private readonly retainToolOutput: ToolRegistryOptions["retainToolOutput"];
 	/** Deferred tool names resolved this session — get full schemas from here on. */
 	private readonly searchIndex = new ToolSearchIndex();
 	private resolvedDeferred = new Set<string>();
 
 	constructor(options?: ToolRegistryOptions) {
 		this.ctx = options || {};
+		this.retainToolOutput = options?.retainToolOutput;
 		this.cwd = options?.cwd ?? process.cwd();
 		this.cache =
 			options && Object.hasOwn(options, "cache")
@@ -402,6 +414,7 @@ export class ToolRegistry {
 						...this.ctx,
 						...context,
 						signal,
+						onCleanup: cleanup => executionScope.addCleanup(cleanup),
 						onUpdate: partial => {
 							if (acceptingUpdates && !signal.aborted) onUpdate?.(partial);
 						},
@@ -411,18 +424,46 @@ export class ToolRegistry {
 				acceptingUpdates = false;
 			}
 			parentSignal?.throwIfAborted();
-			// Normalize the string | ToolResult union to a ToolResult.
+			// Explicit structured status is authoritative. Only legacy string results
+			// beginning with Error: use the compatibility adapter; never scan body text.
 			const result: ToolResult =
-				typeof raw === "string" ? { content: raw } : raw;
+				typeof raw === "string"
+					? { content: raw, ...(/^Error:/i.test(raw) ? { isError: true } : {}) }
+					: { ...raw };
 
 			// Cap result size so a misbehaving tool cannot flood the context.
 			if (
 				this.maxResultChars > 0 &&
 				result.content.length > this.maxResultChars
 			) {
+				const fullContent = result.content;
+				let resource = result.details?.resource;
+				if (!resource && this.retainToolOutput) {
+					try {
+						resource = await this.retainToolOutput(fullContent, call.name);
+					} catch {
+						/* Retention must not turn a successful operation into a failure. */
+					}
+				}
+				result.details = {
+					...result.details,
+					...(resource ? { resource } : {}),
+					truncation: {
+						...(typeof result.details?.truncation === "object" &&
+						result.details.truncation !== null
+							? result.details.truncation
+							: {}),
+						truncated: true,
+						totalChars: fullContent.length,
+						maxChars: this.maxResultChars,
+					},
+				};
 				result.content = truncateResultMiddle(
 					result.content,
 					this.maxResultChars,
+					resource
+						? `Full output: ${resource.uri}. Read with offset/limit.`
+						: "Full output was not retained; rerun with narrower arguments.",
 				);
 			}
 

@@ -62,7 +62,7 @@ describe("settings schema registry", () => {
 	});
 
 	test("nested key sets match the validation surface", () => {
-		expect(getNestedKeys("tools")).toEqual(["xdev"]);
+		expect(getNestedKeys("tools")).toEqual([]);
 		expect(getNestedKeys("compaction")).toEqual([
 			"enabled",
 			"mode",
@@ -218,13 +218,6 @@ describe("validateConfig with registry-derived keys", () => {
 		const cfg = validateConfig({ simpleTools: ["bash"] }, warnings);
 		expect(warnings.filter(w => w.includes("Unknown config key"))).toEqual([]);
 		expect(cfg.simpleTools).toEqual(["bash"]);
-	});
-
-	test("tools.xdev is a known key (no unknown-key warning)", () => {
-		const warnings: string[] = [];
-		const cfg = validateConfig({ tools: { xdev: false } }, warnings);
-		expect(warnings.filter(w => w.includes("Unknown config key"))).toEqual([]);
-		expect(cfg.tools).toEqual({ xdev: false });
 	});
 
 	test("unknown top-level keys still warn", () => {

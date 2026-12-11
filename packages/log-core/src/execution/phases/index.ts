@@ -27,7 +27,7 @@ import {
 // ── Phase sequences ──────────────────────────────────────────────────────────
 
 /** Per-turn sequence: one provider round-trip and everything around it. */
-export const INNER_PHASES: readonly LoopPhase[] = [
+export const TURN_PHASES: readonly LoopPhase[] = [
 	checkProviderBudget,
 	beginTurn,
 	applySoftToolRequirements,
@@ -79,11 +79,9 @@ export {
 export {
 	checkProviderBudget,
 	checkRunAbort,
-	drainPostTurnFollowUps,
-	evaluateStopPolicyPhase,
 	finalizeRun,
 	finishRun,
-	runAcceptanceRepairPhase,
+	settleRun,
 } from "./outcomes.ts";
 export {
 	createSteeringInterruptReason,

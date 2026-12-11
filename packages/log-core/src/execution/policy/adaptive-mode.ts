@@ -14,16 +14,8 @@ export interface AdaptiveModeSignals {
 	objective: string;
 	/** Whether a tool has been called yet this run. */
 	performedToolWork: boolean;
-	/** Tool calls explicitly marked failed or matching a legacy failure pattern, this run. */
+	/** Tool calls explicitly marked failed, this run. */
 	toolFailures: number;
-}
-
-const FAILURE_PATTERN =
-	/(?:\bfailed\b|\bfailure\b|\b[1-9]\d* fails?\b|\berror(?:\s*:|$)|exception|traceback|not ok|exit(?:ed)? (?:code )?[1-9])/i;
-
-/** Whether a tool result reads as a failure, for adaptive-mode failure counting. */
-export function isToolFailureResult(result: string): boolean {
-	return FAILURE_PATTERN.test(result);
 }
 
 export function selectAdaptiveMode(

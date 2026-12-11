@@ -26,7 +26,7 @@ function tools() {
 	const urls = new InternalUrlRouter();
 	return {
 		read: createReadTool(urls),
-		write: createWriteTool(undefined, urls),
+		write: createWriteTool(urls),
 	};
 }
 

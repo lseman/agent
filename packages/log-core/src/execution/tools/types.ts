@@ -4,6 +4,9 @@ import type {
 	Message,
 	ToolCall,
 } from "../../contracts/messages.ts";
+import type { RunBudgetDecision } from "../../contracts/run-budget.ts";
+import type { ToolExecutionEvidence } from "../../policy/execution-policy.ts";
+import type { RunBudgetController } from "../../policy/run-budget.ts";
 import type { PermissionPolicy } from "../../tools/permissions.ts";
 import type { ToolRegistry } from "../../tools/registry.ts";
 
@@ -19,6 +22,8 @@ export type OnPermissionRequest = (
 
 export interface ToolBatchControllerOptions {
 	registry: ToolRegistry;
+	runBudget?: RunBudgetController;
+	onToolEvidence?: (evidence: ToolExecutionEvidence) => void;
 	toolCalls: ToolCall[];
 	rawStopReason: "stop" | "length" | "error";
 	toolExecution?: "parallel" | "sequential" | undefined;
@@ -43,6 +48,7 @@ export interface ToolCallOutcome {
 	terminate: boolean;
 	executed: boolean;
 	toolCallId: string;
+	nested?: ToolBatchResult;
 }
 export const CANCELLED_TOOL_RESULT =
 	"Tool call was not executed because the operation was cancelled.";
@@ -52,4 +58,6 @@ export interface ToolBatchResult {
 	terminated: boolean;
 	executedToolCallIds: string[];
 	permissionDenials: number;
+	failedToolCalls?: number | undefined;
+	budgetDenied?: RunBudgetDecision | undefined;
 }

@@ -7,7 +7,7 @@ import { AgentRuntime } from "../../application/agent-runtime.ts";
 import { read } from "../../tools/read-file.ts";
 import { write } from "../../tools/write-file.ts";
 
-test("runtime discovers a deferred device and invokes its registered target through write", async () => {
+test("runtime discovers a deferred tool and invokes it directly", async () => {
 	const cwd = await mkdtemp(path.join(tmpdir(), "logician-device-execution-"));
 	let executed = false;
 	let calls = 0;
@@ -50,7 +50,7 @@ test("runtime discovers a deferred device and invokes its registered target thro
 		const names = (options?.tools ?? []).map(
 			def => (def.function as { name: string }).name,
 		);
-		expect(names).not.toContain("connected_verify");
+		if (calls === 1) expect(names).not.toContain("connected_verify");
 		expect(names).toContain("search_tools");
 		if (calls === 1)
 			return {
@@ -58,9 +58,10 @@ test("runtime discovers a deferred device and invokes its registered target thro
 				toolCalls: [
 					{
 						id: "discover",
-						name: "read",
+						name: "search_tools",
 						arguments: JSON.stringify({
-							path: "xd://?q=checks+verify&limit=1",
+							query: "checks verify",
+							limit: 1,
 						}),
 					},
 				],
@@ -77,10 +78,9 @@ test("runtime discovers a deferred device and invokes its registered target thro
 				toolCalls: [
 					{
 						id: "invoke",
-						name: "write",
+						name: "connected_verify",
 						arguments: JSON.stringify({
-							path: "xd://connected_verify",
-							content: '{"token":"correct"}',
+							token: "correct",
 						}),
 					},
 				],
@@ -106,7 +106,7 @@ test("runtime discovers a deferred device and invokes its registered target thro
 	}
 });
 
-test("device redirection checks target permissions and cannot hide a remote operation behind write", async () => {
+test("direct tool execution checks remote permissions", async () => {
 	const cwd = await mkdtemp(path.join(tmpdir(), "logician-device-denial-"));
 	let executions = 0;
 	let calls = 0;
@@ -146,11 +146,8 @@ test("device redirection checks target permissions and cannot hide a remote oper
 				toolCalls: [
 					{
 						id: "denied",
-						name: "write",
-						arguments: JSON.stringify({
-							path: "xd://remote_mutation",
-							content: "{}",
-						}),
+						name: "remote_mutation",
+						arguments: JSON.stringify({}),
 					},
 				],
 				stopReason: "stop",

@@ -3,7 +3,6 @@ import { getReasonerMeta } from "../../features/reasoning/registry.ts";
 import type { RuntimeSettingsPatch } from "../types.ts";
 
 export const RUNTIME_TOGGLE_KEYS = [
-	"guardsEnabled",
 	"duplicateGuardEnabled",
 	"failureGuardEnabled",
 	"progressStopEnabled",
@@ -72,16 +71,6 @@ export function parseRuntimeSettingsPatch(raw: unknown): RuntimeSettingsPatch {
 					throw new Error(`${key} must be one of: ${spec.enum?.join(", ")}`);
 			} else throw new Error(`No runtime settings contract for '${key}'`);
 		}
-	}
-	if (
-		values.guardMode !== undefined &&
-		values.guardsEnabled !== undefined &&
-		(values.guardMode === "auto" ||
-			values.guardsEnabled !== (values.guardMode === "on"))
-	) {
-		throw new Error(
-			"guardMode and guardsEnabled conflict; supply one control or matching values",
-		);
 	}
 	return values as RuntimeSettingsPatch;
 }

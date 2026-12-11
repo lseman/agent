@@ -5,7 +5,6 @@ import {
 
 import { checkBudget } from "../../policy/exit-path.ts";
 import { emitMessagePair, stopReasonFor } from "../messages.ts";
-import { isToolFailureResult } from "../policy/adaptive-mode.ts";
 
 import { executeToolBatch } from "../tools/batch.ts";
 import { budgetExhaustedOutcome, recordBudgetExhaustion } from "./outcomes.ts";
@@ -30,6 +29,11 @@ export async function executeToolCalls(
 
 	const batch = await executeToolBatch({
 		registry: ctx.registry,
+		runBudget: ctx.runBudget,
+		onToolEvidence: evidence => {
+			ctx.toolEvidence ??= [];
+			ctx.toolEvidence.push(evidence);
+		},
 		toolCalls,
 		rawStopReason,
 		toolExecution: ctx.settings.toolExecution,
@@ -42,17 +46,16 @@ export async function executeToolCalls(
 		emit: ctx.emit,
 	});
 	ctx.turn.batch = batch;
+	ctx.toolFailures += batch.failedToolCalls ?? 0;
 	for (const toolResult of batch.messages) {
-		if (
-			toolResult.isError ??
-			isToolFailureResult(String(toolResult.content ?? ""))
-		) {
-			ctx.toolFailures++;
-		}
 		ctx.messages.push(toolResult);
 		ctx.newMessages.push(toolResult);
 		await emitMessagePair(ctx.emit, ctx.turn.turnId, toolResult);
 		ctx.hasMoreToolCalls = true;
+	}
+	if (batch.budgetDenied) {
+		await recordBudgetExhaustion(ctx, batch.budgetDenied);
+		return budgetExhaustedOutcome(batch.budgetDenied);
 	}
 	return CONTINUE;
 }
