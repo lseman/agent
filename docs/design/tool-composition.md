@@ -21,29 +21,6 @@ is available in JS eval through the harness. Python remains a computation kernel
 Standalone kernel callers can supply a `callTool` callback explicitly; without
 one the bridge returns an unavailable error.
 
-## run_code: isolated one-shot composition
-
-`run_code` is the second composition surface, for fan-out work that should keep
-no state and touch no host. It runs model-written JavaScript in a QuickJS/WASM
-sandbox — one worker thread per execution — where the only capability is calling
-registered tools through `tools.<name>(args)`. The script has no filesystem,
-network, or Node access of its own; each nested call passes normal harness
-authorization, permissions, hooks, and budgets, and intermediate results stay
-inside the script. Only the script's output and return value reach the model.
-
-Small values persist across runs with `store(key, value)` / `load(key)`;
-everything else is stateless. A 120-second deadline bounds each run, with 30
-seconds of teardown room beyond it. Scripts may not call `run_code`, `eval`,
-`workpool`, `completion`, or `wait`. The tool description lists the callable
-tools and is rebuilt lazily from the current list; contexts without nested-call
-support never register the tool.
-
-Choose by shape, not habit: `eval` for iterative workflows whose state should
-survive across calls, and for Python computation; `run_code` for isolated
-one-shot orchestration — read many files, filter before results reach context,
-aggregate, and return the conclusion in one round trip. Neither surface replaces
-the other; both route nested calls through the same authorization path.
-
 ## Execution and lifecycle
 
 The kernel emits JSON-line requests containing evaluation IDs and nested call
