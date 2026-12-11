@@ -508,9 +508,7 @@ export class LogicianTUI {
 
 		// Setup slash commands
 		const localHandlers = createLocalHandlers(this);
-		this.slashPopup.setCommands(
-			createSlashCommands(this.bridge, localHandlers),
-		);
+		this.slashPopup.setCommands(createSlashCommands(localHandlers));
 		const submitSlashCommand = createSlashSubmitHandler(this);
 		this.slashPopup.setOnSubmit((result, dispatch, command) => {
 			void submitSlashCommand(result, dispatch, command);

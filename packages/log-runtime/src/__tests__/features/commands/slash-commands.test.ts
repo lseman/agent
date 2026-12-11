@@ -1,15 +1,14 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
+	CATEGORY_ORDER,
 	createSlashCommands,
 	filterSlashCommands,
 	formatSlashHelp,
 } from "../../../features/commands/slash-commands.ts";
 
-const bridge = { sendSlash: () => {}, cancel: () => {}, reset: () => {} };
-
 void test("bare slash returns the complete command catalog", () => {
-	const commands = createSlashCommands(bridge, {});
+	const commands = createSlashCommands({});
 	assert.ok(commands.length > 10);
 	assert.equal(filterSlashCommands(commands, "/").length, commands.length);
 });
@@ -45,7 +44,7 @@ void test("command search ranks compact and boundary-aware fuzzy matches", () =>
 });
 
 void test("memory command exposes the persistent memory handlers", () => {
-	const commands = createSlashCommands(bridge, {});
+	const commands = createSlashCommands({});
 	const memory = commands.find(command => command.command === "/memory");
 	assert.ok(memory);
 	assert.equal(memory.dispatch, "local");
@@ -53,7 +52,7 @@ void test("memory command exposes the persistent memory handlers", () => {
 });
 
 void test("steer-now forces the existing steering queue without accepting text", () => {
-	const commands = createSlashCommands(bridge, {});
+	const commands = createSlashCommands({});
 	const command = commands.find(item => item.command === "/steer-now");
 	assert.ok(command);
 	assert.equal(command.dispatch, "bridge");
@@ -61,7 +60,7 @@ void test("steer-now forces the existing steering queue without accepting text",
 });
 
 void test("queue management commands are discoverable", () => {
-	const commands = createSlashCommands(bridge, {});
+	const commands = createSlashCommands({});
 	assert.ok(commands.some(command => command.command === "/queue"));
 	assert.ok(commands.some(command => command.command === "/queue-clear"));
 	const drop = commands.find(command => command.command === "/queue-drop");
@@ -69,7 +68,7 @@ void test("queue management commands are discoverable", () => {
 });
 
 void test("file-backed EoH is discoverable", () => {
-	const commands = createSlashCommands(bridge, {
+	const commands = createSlashCommands({
 		eoh: (args: unknown) => `eoh:${String(args)}`,
 	});
 	const command = commands.find(item => item.command === "/eoh");
@@ -80,7 +79,7 @@ void test("file-backed EoH is discoverable", () => {
 
 void test("ask popup preview is discoverable and invokes its local handler", () => {
 	let opened = false;
-	const commands = createSlashCommands(bridge, {
+	const commands = createSlashCommands({
 		askPreview: () => {
 			opened = true;
 		},
@@ -93,7 +92,7 @@ void test("ask popup preview is discoverable and invokes its local handler", () 
 });
 
 void test("help renders the live registry and supports topics", async () => {
-	const commands = createSlashCommands(bridge, {});
+	const commands = createSlashCommands({});
 	const help = commands.find(command => command.command === "/help");
 	const alias = commands.find(command => command.command === "/?");
 	const full = String((await help?.handler?.("")) ?? "");
@@ -109,4 +108,28 @@ void test("help renders the live registry and supports topics", async () => {
 	assert.match(sessionHelp, /SESSION/);
 	assert.match(sessionHelp, /\/sessions/);
 	assert.doesNotMatch(sessionHelp, /\/rag\s/);
+});
+
+void test("catalog invariants: unique names and category grouping", () => {
+	const commands = createSlashCommands({});
+
+	// Every command name is unique.
+	const names = commands.map(command => command.command);
+	assert.equal(new Set(names).size, names.length);
+
+	// The catalog is grouped by category in CATEGORY_ORDER order: no command
+	// from an earlier category appears after one from a later category.
+	const rank = (category: string) => {
+		const index = CATEGORY_ORDER.indexOf(category as never);
+		return index < 0 ? CATEGORY_ORDER.length : index;
+	};
+	let previousRank = -1;
+	for (const command of commands) {
+		const categoryRank = rank(command.category ?? "misc");
+		assert.ok(
+			categoryRank >= previousRank,
+			`/${command.command} (${command.category}) breaks CATEGORY_ORDER`,
+		);
+		previousRank = categoryRank;
+	}
 });
