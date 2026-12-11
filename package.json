@@ -19,6 +19,7 @@
 		"ignore": "^6.0.2",
 		"knip": "^6.32.3",
 		"puppeteer": "^25.10.0",
+		"quickjs-wasi": "3.6.2",
 		"string-width": "^8.2.2",
 		"tsx": "^4.23.1",
 		"usearch": "^2.26.0",

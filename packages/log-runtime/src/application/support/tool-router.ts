@@ -197,6 +197,7 @@ export class ToolRouter {
 					taskStore: deps.taskStore,
 					memoriam: deps.memoriam,
 					sessionId: this.currentSessionId,
+					getTools: () => this.defaultTools,
 				});
 		if (deps.extraTools?.length) {
 			this.defaultTools = [

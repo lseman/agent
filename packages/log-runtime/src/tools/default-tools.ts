@@ -33,6 +33,7 @@ import { glob } from "./glob.ts";
 import { manage_task } from "./manage-task.ts";
 import { createReadTool } from "./read-file.ts";
 import { OPTIONAL_CAPABILITIES } from "./registry.ts";
+import { createRunCodeTool } from "./run-code.ts";
 import { sandbox } from "./sandbox.ts";
 import { createGrepTool } from "./search.ts";
 import { reject, resolve } from "./support/resolve-tools.ts";
@@ -64,6 +65,8 @@ export interface DefaultToolsOptions {
 	// Memoriam gateway; when enabled, adds the `retain` tool. Requires sessionId.
 	memoriam?: MemoriamGateway;
 	sessionId?: () => string;
+	// Live tool list for the `run_code` sandbox bridge; enables run_code when set.
+	getTools?: () => Tool[];
 }
 
 // ── Core tools (top-level, always advertised to the provider) ────────────────
@@ -92,6 +95,7 @@ const CORE_TOOL_NAMES = new Set<string>([
 	"web_fetch",
 	"web_search",
 	"git",
+	"run_code",
 ]);
 
 /**
@@ -170,6 +174,8 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 					}),
 				]
 			: []),
+		// ── Codemode (model-written JS orchestrating other tools) ────────
+		...(opts.getTools ? [createRunCodeTool({ getTools: opts.getTools })] : []),
 	];
 	return tools;
 }

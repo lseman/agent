@@ -21,6 +21,16 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/log-codemode": {
+      "name": "@logician/log-codemode",
+      "version": "0.1.0",
+      "dependencies": {
+        "quickjs-wasi": "catalog:",
+      },
+      "devDependencies": {
+        "@types/node": "catalog:",
+      },
+    },
     "packages/log-compaction": {
       "name": "@logician/log-compaction",
       "version": "0.2.0",
@@ -88,6 +98,7 @@
       "version": "0.2.0",
       "dependencies": {
         "@logician/log-autoresearch": "workspace:*",
+        "@logician/log-codemode": "workspace:*",
         "@logician/log-core": "workspace:*",
         "@logician/log-eoh": "workspace:*",
         "@logician/log-natives": "workspace:*",
@@ -144,6 +155,7 @@
     "ignore": "^6.0.2",
     "knip": "^6.32.3",
     "puppeteer": "^25.10.0",
+    "quickjs-wasi": "3.6.2",
     "string-width": "^8.2.2",
     "tsx": "^4.23.1",
     "typescript": "^7.0.2",
@@ -316,6 +328,8 @@
     "@inquirer/type": ["@inquirer/type@4.1.1", "", { "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-yJoHYrMnxIsJZCY+0Vb66Dy3he3kL3e2wOBKhoSwWWAzZAY82emlxwgprCtp6yRixvNRNq9ztfRWQYPNr3Go7A=="],
 
     "@logician/log-autoresearch": ["@logician/log-autoresearch@workspace:packages/log-autoresearch"],
+
+    "@logician/log-codemode": ["@logician/log-codemode@workspace:packages/log-codemode"],
 
     "@logician/log-compaction": ["@logician/log-compaction@workspace:packages/log-compaction"],
 
@@ -788,6 +802,8 @@
     "puppeteer": ["puppeteer@25.10.0", "", { "dependencies": { "@puppeteer/browsers": "3.2.2", "chromium-bidi": "17.0.2", "devtools-protocol": "0.0.1666840", "lilconfig": "^3.1.3", "puppeteer-core": "25.10.0", "typed-query-selector": "^2.12.2" }, "bin": { "puppeteer": "lib/puppeteer/node/cli.js" } }, "sha512-9ZfkiaZDQWpGPJp9XTS+Bkn/D78hPvYmtjPfIBeybn05oeY6Jj7aiSbYdfcSQD2UMvC0vE7Yi9PSDo179euRzw=="],
 
     "puppeteer-core": ["puppeteer-core@25.10.0", "", { "dependencies": { "@puppeteer/browsers": "3.2.2", "chromium-bidi": "17.0.2", "devtools-protocol": "0.0.1666840", "typed-query-selector": "^2.12.2", "webdriver-bidi-protocol": "0.4.3", "ws": "^8.21.3" } }, "sha512-Hy5eMQshOEMil4JUUx03h5pw1HYkYCso1RG/gcpPlFSd4cYPOcopxcXEAxpLPOkOPJb9LIJtwxuj66bSdvknFg=="],
+
+    "quickjs-wasi": ["quickjs-wasi@3.6.2", "", {}, "sha512-FCqGtGOrMgzUiIrMNMA2YnsOxCNwo31dzqXvclXUC6xeT35NJLKXQJsvbeCTjvoFAwZgEAPg8U6+KAPDGXn8Mg=="],
 
     "resolve-pkg-maps": ["resolve-pkg-maps@1.0.0", "", {}, "sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw=="],
 

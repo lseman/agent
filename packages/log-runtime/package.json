@@ -32,6 +32,7 @@
 	},
 	"dependencies": {
 		"@logician/log-autoresearch": "workspace:*",
+		"@logician/log-codemode": "workspace:*",
 		"@logician/log-core": "workspace:*",
 		"@logician/log-eoh": "workspace:*",
 		"@logician/log-natives": "workspace:*",
