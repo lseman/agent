@@ -41,13 +41,25 @@ export interface WorkerData extends VmStartData {
 export type ScriptErrorJson = string;
 
 export type WorkerToHostMessage =
-	| { type: "call"; id: number; target: "tool" | "global"; name: string; args: string | undefined }
+	| {
+			type: "call";
+			id: number;
+			target: "tool" | "global";
+			name: string;
+			args: string | undefined;
+	  }
 	| { type: "output"; item: CodemodeOutputItem }
 	/**
 	 * `writes` is a JSON array of `[key, json]` for `store()` and `[key]` for deletions. Deterministic mode: `during`
 	 * is the result the VM was processing when the script finished (0: its first run) and the calls issued by then.
 	 */
-	| { type: "done"; ok: true; value: string | undefined; writes: string; during?: CodemodeDuring }
+	| {
+			type: "done";
+			ok: true;
+			value: string | undefined;
+			writes: string;
+			during?: CodemodeDuring;
+	  }
 	| { type: "done"; ok: false; error: ScriptErrorJson; during?: CodemodeDuring }
 	/** The VM failed outside the script's control, for example a wasm trap. */
 	| { type: "crash"; message: string }
@@ -75,7 +87,9 @@ export type HostToWorkerMessage =
 		properties?: string;
 	};
 
-export function isWorkerToHostMessage(value: unknown): value is WorkerToHostMessage {
+export function isWorkerToHostMessage(
+	value: unknown,
+): value is WorkerToHostMessage {
 	if (typeof value !== "object" || value === null) return false;
 	const type = (value as { type?: unknown }).type;
 	return (
@@ -88,6 +102,12 @@ export function isWorkerToHostMessage(value: unknown): value is WorkerToHostMess
 	);
 }
 
-export function isHostToWorkerMessage(value: unknown): value is HostToWorkerMessage {
-	return typeof value === "object" && value !== null && (value as { type?: unknown }).type === "result";
+export function isHostToWorkerMessage(
+	value: unknown,
+): value is HostToWorkerMessage {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		(value as { type?: unknown }).type === "result"
+	);
 }

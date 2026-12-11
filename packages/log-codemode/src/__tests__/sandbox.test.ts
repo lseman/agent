@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type CodemodeTool, CodemodeSandbox } from "../index.ts";
+import { CodemodeSandbox, type CodemodeTool } from "../index.ts";
 
 function makeSandbox(tools: CodemodeTool[]) {
 	return new CodemodeSandbox({ timeoutMs: 10_000, tools });
@@ -26,7 +26,9 @@ test("script calls an injected tool and returns its value", async () => {
 		if (!result.ok) return;
 		expect(result.value).toBe("CONTENTS OF NOTES.TXT");
 		expect(result.output).toEqual([{ type: "text", text: "got 21" }]);
-		expect(result.calls).toEqual([{ name: "read_file", status: "ok", durationMs: expect.any(Number) }]);
+		expect(result.calls).toEqual([
+			{ name: "read_file", status: "ok", durationMs: expect.any(Number) },
+		]);
 	} finally {
 		await sandbox.close();
 	}
@@ -85,12 +87,16 @@ test("timeout ends the execution with a timeout error", async () => {
 test("store and load round-trip values across executions", async () => {
 	const sandbox = makeSandbox([]);
 	try {
-		const first = await sandbox.execute(`store("seen", [1, 2, 3]); return "stored";`);
+		const first = await sandbox.execute(
+			`store("seen", [1, 2, 3]); return "stored";`,
+		);
 		expect(first.ok).toBe(true);
 		if (!first.ok) return;
 		expect(first.storeWrites.set).toEqual({ seen: [1, 2, 3] });
 
-		const second = await sandbox.execute(`return load("seen");`, { store: { seen: [4, 5] } });
+		const second = await sandbox.execute(`return load("seen");`, {
+			store: { seen: [4, 5] },
+		});
 		expect(second.ok).toBe(true);
 		if (!second.ok) return;
 		expect(second.value).toEqual([4, 5]);

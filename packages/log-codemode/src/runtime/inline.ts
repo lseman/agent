@@ -33,7 +33,11 @@
  */
 import type { CodemodeSandboxBaseOptions } from "../types.ts";
 import type { CodemodeWasmModule } from "../wasm.ts";
-import { CodemodeSandboxBase, errorMessage, type VmLauncher } from "./execution.ts";
+import {
+	CodemodeSandboxBase,
+	errorMessage,
+	type VmLauncher,
+} from "./execution.ts";
 import { startVm } from "./vm.ts";
 
 export const DEFAULT_INTERRUPT_BUDGET = 100_000;
@@ -41,7 +45,8 @@ export const DEFAULT_INTERRUPT_BUDGET = 100_000;
 /** Allows recursion about 1,000 calls deep and trips well before a 1 MB host stack overflows. */
 export const INLINE_MAX_STACK_SIZE = 256 * 1024;
 
-export interface InlineCodemodeSandboxOptions extends CodemodeSandboxBaseOptions {
+export interface InlineCodemodeSandboxOptions
+	extends CodemodeSandboxBaseOptions {
 	/**
 	 * Compiled `quickjs-wasi/quickjs.wasm`. On Cloudflare, import it with Wrangler's `CompiledWasm`
 	 * rule (`@logician/log-codemode/cloudflare` does this); on Node, `loadQuickJSWasm()`.
@@ -80,7 +85,7 @@ export function inlineLauncher(
 				exhausted = true;
 				return true;
 			},
-			post: (message) => {
+			post: message => {
 				const terminal = message.type === "done" || message.type === "crash";
 				// Only the first terminal message counts: a crash caused by interrupting a settled VM is noise.
 				if (terminal && settled) return;
@@ -88,7 +93,10 @@ export function inlineLauncher(
 				queueMicrotask(() => {
 					if (stopped) return;
 					// The interrupt surfaces as a crash or a failed done; report what caused it instead.
-					if (exhausted && (message.type === "done" || message.type === "crash")) {
+					if (
+						exhausted &&
+						(message.type === "done" || message.type === "crash")
+					) {
 						events.failure({
 							kind: "timeout",
 							message: `Execution exceeded its interrupt budget of ${interruptBudget}`,
@@ -100,7 +108,7 @@ export function inlineLauncher(
 			},
 		});
 		return {
-			post: (message) => {
+			post: message => {
 				if (!stopped) session.deliver(message);
 			},
 			stop: async () => {

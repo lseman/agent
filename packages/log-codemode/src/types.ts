@@ -37,7 +37,10 @@ export interface CodemodeTool {
 	 * value must be JSON-serializable; a thrown error surfaces in the script as
 	 * an `Error` with the same message.
 	 */
-	execute(args: unknown, context: CodemodeToolContext): Promise<unknown> | unknown;
+	execute(
+		args: unknown,
+		context: CodemodeToolContext,
+	): Promise<unknown> | unknown;
 }
 
 /**

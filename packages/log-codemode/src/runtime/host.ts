@@ -1,12 +1,19 @@
 import { Worker } from "node:worker_threads";
 import type { CodemodeSandboxOptions } from "../types.ts";
 import { type CodemodeWasmModule, loadQuickJSWasm } from "../wasm.ts";
-import { CodemodeSandboxBase, errorMessage, type VmLauncher } from "./execution.ts";
+import {
+	CodemodeSandboxBase,
+	errorMessage,
+	type VmLauncher,
+} from "./execution.ts";
 import type { WorkerData } from "./protocol.ts";
 
 function defaultWorkerUrl(): URL {
 	// `.ts` when running from source (tests, tsx), `.js` from the published dist.
-	return new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
+	return new URL(
+		import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js",
+		import.meta.url,
+	);
 }
 
 /**
@@ -30,7 +37,9 @@ function workerLauncher(options: CodemodeSandboxOptions): VmLauncher {
 		const releaseWorker = options.acquireWorker?.();
 		let worker: Worker;
 		try {
-			worker = new Worker(options.workerUrl ?? defaultWorkerUrl(), { workerData });
+			worker = new Worker(options.workerUrl ?? defaultWorkerUrl(), {
+				workerData,
+			});
 		} catch (error) {
 			releaseWorker?.();
 			throw new Error(`Failed to start worker: ${errorMessage(error)}`);
@@ -53,8 +62,11 @@ function workerLauncher(options: CodemodeSandboxOptions): VmLauncher {
 				message: errorMessage(error),
 			});
 		});
-		worker.on("exit", (code) => {
-			events.failure({ kind: "sandbox", message: `Worker exited with code ${code} before the script settled` });
+		worker.on("exit", code => {
+			events.failure({
+				kind: "sandbox",
+				message: `Worker exited with code ${code} before the script settled`,
+			});
 		});
 		const stop = async (): Promise<void> => {
 			Atomics.store(new Int32Array(interrupt), 0, 1);
@@ -65,12 +77,14 @@ function workerLauncher(options: CodemodeSandboxOptions): VmLauncher {
 			worker.unref();
 		};
 		try {
-			options.onWorkerStarted?.(new Promise<void>((resolve) => worker.once("exit", () => resolve())));
+			options.onWorkerStarted?.(
+				new Promise<void>(resolve => worker.once("exit", () => resolve())),
+			);
 		} catch (error) {
 			void stop();
 			throw error;
 		}
-		return { post: (message) => worker.postMessage(message), stop };
+		return { post: message => worker.postMessage(message), stop };
 	};
 }
 

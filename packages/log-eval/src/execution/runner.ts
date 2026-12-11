@@ -28,9 +28,7 @@ import { trajectorySummary } from "./trajectory.ts";
 function resolveSettingsPath(env: NodeJS.ProcessEnv): string {
 	const envPath = env.LOGICIAN_CONFIG?.trim();
 	if (envPath) {
-		return path.resolve(
-			envPath.replace(/^~(?=$|\/)/, env.HOME ?? homedir()),
-		);
+		return path.resolve(envPath.replace(/^~(?=$|\/)/, env.HOME ?? homedir()));
 	}
 	return path.join(env.HOME ?? homedir(), ".logician", "settings.json");
 }

@@ -55,7 +55,9 @@ function isSafeInteger(value: unknown): value is number {
 
 function parseOptions(directive: string): CodemodeSourceOptions {
 	if (directive === "") {
-		throw new CodemodeSourceError(`@options must be a JSON object with supported fields ${SUPPORTED_FIELDS_TEXT}`);
+		throw new CodemodeSourceError(
+			`@options must be a JSON object with supported fields ${SUPPORTED_FIELDS_TEXT}`,
+		);
 	}
 	let value: unknown;
 	try {
@@ -66,24 +68,34 @@ function parseOptions(directive: string): CodemodeSourceOptions {
 		);
 	}
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw new CodemodeSourceError(`@options must be a JSON object with supported fields ${SUPPORTED_FIELDS_TEXT}`);
+		throw new CodemodeSourceError(
+			`@options must be a JSON object with supported fields ${SUPPORTED_FIELDS_TEXT}`,
+		);
 	}
 	const fields = value as Record<string, unknown>;
 	for (const key of Object.keys(fields)) {
 		if (!(SUPPORTED_FIELDS as readonly string[]).includes(key)) {
-			throw new CodemodeSourceError(`@options only supports ${SUPPORTED_FIELDS_TEXT}; got \`${key}\``);
+			throw new CodemodeSourceError(
+				`@options only supports ${SUPPORTED_FIELDS_TEXT}; got \`${key}\``,
+			);
 		}
 	}
 	const options: CodemodeSourceOptions = {};
 	const { max_output_tokens, timeout_ms } = fields;
 	if (max_output_tokens !== undefined) {
 		if (!isSafeInteger(max_output_tokens)) {
-			throw new CodemodeSourceError("@options field `max_output_tokens` must be a non-negative safe integer");
+			throw new CodemodeSourceError(
+				"@options field `max_output_tokens` must be a non-negative safe integer",
+			);
 		}
 		options.maxOutputTokens = max_output_tokens;
 	}
 	if (timeout_ms !== undefined) {
-		if (!isSafeInteger(timeout_ms) || timeout_ms === 0 || timeout_ms > MAX_TIMEOUT_MS) {
+		if (
+			!isSafeInteger(timeout_ms) ||
+			timeout_ms === 0 ||
+			timeout_ms > MAX_TIMEOUT_MS
+		) {
 			throw new CodemodeSourceError(
 				`@options field \`timeout_ms\` must be a positive integer up to ${MAX_TIMEOUT_MS}`,
 			);
@@ -106,7 +118,8 @@ export function parseCodemodeSource(input: string): ParsedCodemodeSource {
 	}
 	const lines = input.split("\n");
 	const misplaced = lines.findIndex(
-		(line, index) => index > 0 && line.trimStart().startsWith(CODEMODE_OPTIONS_PREFIX),
+		(line, index) =>
+			index > 0 && line.trimStart().startsWith(CODEMODE_OPTIONS_PREFIX),
 	);
 	if (misplaced !== -1) {
 		throw new CodemodeSourceError(
@@ -116,10 +129,16 @@ export function parseCodemodeSource(input: string): ParsedCodemodeSource {
 	const newline = input.indexOf("\n");
 	const firstLine = lines[0].replace(/\r$/, "");
 	const trimmed = firstLine.trimStart();
-	if (!trimmed.startsWith(CODEMODE_OPTIONS_PREFIX)) return { code: input, options: {} };
+	if (!trimmed.startsWith(CODEMODE_OPTIONS_PREFIX))
+		return { code: input, options: {} };
 	const code = newline === -1 ? "" : input.slice(newline);
 	if (code.trim() === "") {
-		throw new CodemodeSourceError("The @options line must be followed by JavaScript source on subsequent lines");
+		throw new CodemodeSourceError(
+			"The @options line must be followed by JavaScript source on subsequent lines",
+		);
 	}
-	return { code, options: parseOptions(trimmed.slice(CODEMODE_OPTIONS_PREFIX.length).trim()) };
+	return {
+		code,
+		options: parseOptions(trimmed.slice(CODEMODE_OPTIONS_PREFIX.length).trim()),
+	};
 }

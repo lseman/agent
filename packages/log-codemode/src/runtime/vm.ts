@@ -35,10 +35,20 @@
  * The VM reports `started` with its fingerprint before the script runs, and `idle` with the number of calls issued
  * after each drain, so the host can check a replay step by step.
  */
-import { Intrinsics, JSException, type JSValueHandle, MAX_STACK_SIZE, QuickJS } from "quickjs-wasi";
+import {
+	Intrinsics,
+	JSException,
+	type JSValueHandle,
+	MAX_STACK_SIZE,
+	QuickJS,
+} from "quickjs-wasi";
 import type { CodemodeWasmModule } from "../wasm.ts";
 import { PRELUDE_SOURCE } from "./prelude-source.ts";
-import type { HostToWorkerMessage, VmStartData, WorkerToHostMessage } from "./protocol.ts";
+import type {
+	HostToWorkerMessage,
+	VmStartData,
+	WorkerToHostMessage,
+} from "./protocol.ts";
 
 export interface VmSession {
 	deliver(message: HostToWorkerMessage): void;
@@ -104,12 +114,20 @@ function deterministicWasi(clock: VirtualClock) {
 	const random = prng(clock.seed ^ 0x9e3779b9);
 	return (memory: { readonly buffer: ArrayBufferLike }) => ({
 		...discardOutput(memory),
-		clock_time_get(clockId: number, _precision: bigint, resultPtr: number): number {
+		clock_time_get(
+			clockId: number,
+			_precision: bigint,
+			resultPtr: number,
+		): number {
 			let nanoseconds: bigint;
 			// QuickJS seeds Math.random() from this reading in microseconds and turns 0 into 1, so seed s reads s + 1.
-			if (clock.creating) nanoseconds = clockId === 0 ? BigInt(clock.seed + 1) * 1000n : 0n;
-			else if (clockId === 0) nanoseconds = BigInt(Math.round(clock.now)) * 1_000_000n;
-			else nanoseconds = BigInt(Math.round(clock.now - clock.startedAt)) * 1_000_000n;
+			if (clock.creating)
+				nanoseconds = clockId === 0 ? BigInt(clock.seed + 1) * 1000n : 0n;
+			else if (clockId === 0)
+				nanoseconds = BigInt(Math.round(clock.now)) * 1_000_000n;
+			else
+				nanoseconds =
+					BigInt(Math.round(clock.now - clock.startedAt)) * 1_000_000n;
 			new DataView(memory.buffer).setBigUint64(resultPtr, nanoseconds, true);
 			return 0;
 		},
@@ -117,7 +135,8 @@ function deterministicWasi(clock: VirtualClock) {
 			const bytes = new Uint8Array(memory.buffer, bufPtr, bufLen);
 			for (let index = 0; index < bufLen; index += 4) {
 				const value = random();
-				for (let byte = 0; byte < 4 && index + byte < bufLen; byte++) bytes[index + byte] = value >>> (byte * 8);
+				for (let byte = 0; byte < 4 && index + byte < bufLen; byte++)
+					bytes[index + byte] = value >>> (byte * 8);
 			}
 			return 0;
 		},
@@ -132,7 +151,12 @@ function deterministicWasi(clock: VirtualClock) {
  */
 function discardOutput(memory: { readonly buffer: ArrayBufferLike }) {
 	return {
-		fd_write(_fd: number, iovsPtr: number, iovsLen: number, nwrittenPtr: number): number {
+		fd_write(
+			_fd: number,
+			iovsPtr: number,
+			iovsLen: number,
+			nwrittenPtr: number,
+		): number {
 			const view = new DataView(memory.buffer);
 			let written = 0;
 			for (let i = 0; i < iovsLen; i++) {
@@ -147,14 +171,24 @@ function discardOutput(memory: { readonly buffer: ArrayBufferLike }) {
 function describeException(error: JSException): string {
 	const head = error.message ? `${error.name}: ${error.message}` : error.name;
 	const stack = error.stack?.trimEnd();
-	return JSON.stringify({ name: error.name, message: error.message, stack: stack ? `${head}\n${stack}` : head });
+	return JSON.stringify({
+		name: error.name,
+		message: error.message,
+		stack: stack ? `${head}\n${stack}` : head,
+	});
 }
 
 /** Promise jobs run between two `shouldInterrupt` polls while draining the job queue. */
 const JOBS_PER_POLL = 50;
 
 function crashMessage(error: unknown): WorkerToHostMessage {
-	return { type: "crash", message: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
+	return {
+		type: "crash",
+		message:
+			error instanceof Error
+				? `${error.name}: ${error.message}`
+				: String(error),
+	};
 }
 
 export async function startVm(options: StartVmOptions): Promise<VmSession> {
@@ -175,7 +209,9 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 		maxStackSize,
 		interruptHandler: options.shouldInterrupt,
 		wasi: clock ? deterministicWasi(clock) : discardOutput,
-		...(clock ? { timezoneOffset: 0, intrinsics: Intrinsics.ALL & ~Intrinsics.WEAK_REF } : {}),
+		...(clock
+			? { timezoneOffset: 0, intrinsics: Intrinsics.ALL & ~Intrinsics.WEAK_REF }
+			: {}),
 	});
 	if (clock) clock.creating = false;
 	let disposed = false;
@@ -193,8 +229,12 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 				api,
 				vm.newNumber(message.id),
 				message.ok ? vm.true : vm.false,
-				message.payload === undefined ? vm.undefined : vm.newString(message.payload),
-				message.properties === undefined ? vm.undefined : vm.newString(message.properties),
+				message.payload === undefined
+					? vm.undefined
+					: vm.newString(message.payload),
+				message.properties === undefined
+					? vm.undefined
+					: vm.newString(message.properties),
 			);
 		});
 		drain();
@@ -208,14 +248,26 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 					return;
 				}
 				const { seq } = message;
-				if (seq === undefined || !Number.isInteger(seq) || seq < nextSeq || early.has(seq)) {
-					throw new Error(`Result ${message.id} has sequence number ${seq}, expected ${nextSeq} or later, once`);
+				if (
+					seq === undefined ||
+					!Number.isInteger(seq) ||
+					seq < nextSeq ||
+					early.has(seq)
+				) {
+					throw new Error(
+						`Result ${message.id} has sequence number ${seq}, expected ${nextSeq} or later, once`,
+					);
 				}
 				early.set(seq, message);
-				for (let next = early.get(nextSeq); next !== undefined; next = early.get(nextSeq)) {
+				for (
+					let next = early.get(nextSeq);
+					next !== undefined;
+					next = early.get(nextSeq)
+				) {
 					early.delete(nextSeq);
 					// Never backwards: a resumed host's clock may be behind the one that started the run.
-					if (next.now !== undefined && Number.isFinite(next.now)) clock.now = Math.max(clock.now, next.now);
+					if (next.now !== undefined && Number.isFinite(next.now))
+						clock.now = Math.max(clock.now, next.now);
 					current = nextSeq;
 					apply(next);
 					post({ type: "idle", seq: nextSeq, issued });
@@ -243,8 +295,10 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 		let jobs = 0;
 		while (exports.qjs_is_job_pending()) {
 			// A job only fails for uncatchable errors, such as an interrupt.
-			if (exports.qjs_execute_pending_job() < 0) throw new Error("Promise job failed");
-			if (++jobs % JOBS_PER_POLL === 0 && options.shouldInterrupt()) throw new Error("Execution interrupted");
+			if (exports.qjs_execute_pending_job() < 0)
+				throw new Error("Promise job failed");
+			if (++jobs % JOBS_PER_POLL === 0 && options.shouldInterrupt())
+				throw new Error("Execution interrupted");
 		}
 		vm.callFunction(stalled, api).dispose();
 	};
@@ -282,7 +336,8 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 						post({
 							type: "done",
 							ok: true,
-							value: b === undefined || b.isUndefined ? undefined : b.toString(),
+							value:
+								b === undefined || b.isUndefined ? undefined : b.toString(),
 							writes: c.toString(),
 							...during,
 						});
@@ -296,7 +351,7 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 		});
 
 		// These handles live as long as the VM, which the caller disposes as a whole.
-		api = vm.withScope((scope) =>
+		api = vm.withScope(scope =>
 			scope.escape(
 				vm.callFunction(
 					vm.evalCode(PRELUDE_SOURCE, "codemode-prelude.js"),
@@ -324,7 +379,10 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 		// match the script as written.
 		let fn: JSValueHandle;
 		try {
-			fn = vm.evalCode(`(async (tools, console) => {${data.code}\n})`, "codemode.js");
+			fn = vm.evalCode(
+				`(async (tools, console) => {${data.code}\n})`,
+				"codemode.js",
+			);
 		} catch (error) {
 			if (!(error instanceof JSException)) throw error;
 			post({ type: "done", ok: false, error: describeException(error) });
