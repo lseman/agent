@@ -32,18 +32,18 @@ jobs:
         run: rustup show
       - run: bun install --frozen-lockfile
       - name: Build native addon and executable
-        run: make -C packages/log-tui binary
+        run: make -C packages/logician binary
       - name: Test native capabilities
         run: bun test packages/log-natives/smoke.test.ts
       - name: Package and verify isolated installation
         env:
           RELEASE_PLATFORM: ${{ matrix.platform }}
           RELEASE_VERSION: ${{ github.ref_name }}
-        run: bun packages/log-tui/scripts/package-release.ts
+        run: bun packages/logician/scripts/package-release.ts
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            packages/log-tui/dist/logician-*.tar.gz
-            packages/log-tui/dist/logician-*.tar.gz.sha256
+            packages/logician/dist/logician-*.tar.gz
+            packages/logician/dist/logician-*.tar.gz.sha256
           draft: false
           generate_release_notes: true

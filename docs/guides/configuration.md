@@ -9,6 +9,11 @@ Logician resolves configuration once at startup from user settings, trusted
 project settings, and environment overrides. The resolved snapshot is passed to
 the runtime; the harness and subagents do not reread files independently.
 
+An explicit `systemPrompt` replaces the automatically built base prompt, including
+its loaded instruction-file text. Omit it to use the standard coding prompt and
+instruction discovery. Runtime skill, plugin, and session context may still be
+appended; this option does not disable those integrations.
+
 ## Live configuration writes
 
 Interactive `cfg://` writes require approval or an existing session grant.
@@ -208,9 +213,9 @@ The worker starts lazily on the first provider request and exits with Logician.
 Only outbound `messages` are transformed; stored session history remains
 unchanged. `failOpen` defaults to `true`, returning the original messages if
 the worker is unavailable, rejects a request, or exceeds `timeoutMs`.
-Legroom and Memoriam SDK `timeoutMs` values must be integers from 1 to
-2,147,483,647 milliseconds; the default is 30,000 ms. Config loading ignores
-values outside that contract, and direct SDK construction rejects them.
+Legroom SDK and optional memory-extension `timeoutMs` values must be integers from 1 to
+2,147,483,647 milliseconds; the default is 30,000 ms. Legroom config loading ignores
+values outside that contract; direct SDK and memory-extension construction reject them.
 
 ## Environment variables
 
@@ -220,60 +225,43 @@ Logician also loads `~/.logician/.env` at startup. Use it for secrets referenced
 |---|---|---|
 | `LOGICIAN_LLM_URL` | LLM API endpoint | `http://127.0.0.1:8080` |
 | `LOGICIAN_MODEL` | Model name | configured model |
+| `LOGICIAN_API_KEY` | Bearer token for the CLI coding provider | unset |
 | `LOGICIAN_SYSTEM_PROMPT` | System prompt override | configured prompt |
 | `LOGICIAN_CONTEXT_WINDOW` | Context-window token count | provider/config value |
 | `LOGICIAN_HOOKS` | Enable runtime hooks (`0` disables) | config value |
-| `LOGICIAN_REASONER` | Structured pre-reasoner ID | `none` |
 
-## Structured reasoners
+The CLI passes `LOGICIAN_API_KEY` as an `Authorization: Bearer` header. It stays
+in process configuration and is excluded from settings and configuration
+provenance. Supply it through your process environment or private home `.env`;
+it is not a project JSON setting. SDK hosts can provide explicit headers through
+`streamOptions.headers`. Optional workflows that own another endpoint also own
+its authentication.
 
-Reasoners are opt-in and disabled by default. When enabled, the selected reasoner produces advisory analysis before the normal agent loop; the agent still verifies that analysis and can use tools normally.
+## Optional advanced reasoning
 
-```json
-{
-  "reasoner": "reflexion",
-  "reasonerConfig": {
-    "maxTrials": 2
-  }
-}
-```
+Advanced strategies run through the optional `reason` tool. See
+[Plugins](./plugins.md) for the extension factory and explicit backend setup.
+The coding loop does not run a pre-turn reasoning pass or inject advisory text.
+`/reasoner`, its selector/footer, and runtime reasoner settings are removed.
+Move old `reasoner` and `reasonerConfig` values into the extension's `strategy`
+and `config` options. Old settings and `LOGICIAN_REASONER` produce migration
+warnings and do not activate inference.
 
-Available IDs are `ssr`, `tot`, `got`, `reflexion`, `self_consistency`, `best_of_n`, `auto_cot`, `in_context_cot`, and `cover`. Use `none` to disable them. The `/reasoner` command changes and persists the active mode.
+Model-native thinking levels remain available through `/thinking`.
 
-## Persistent memory (memoriam)
+## Optional persistent memory
 
-Persistent memory is provided by the standalone
-[memoriam](https://github.com/lseman/memoriam) engine, embedded as an
-out-of-process JSON-lines SDK worker (the same pattern as Legroom above).
-Enable it with a `memoriam` block:
+Persistent memory is provided by the optional native extension, backed by the
+standalone Memoriam SDK worker. See [Plugins](./plugins.md) for activation and
+worker configuration. The extension owns `retain`, `recall`, `memory_get`,
+`/memory`, and `/obs`; ordinary coding sessions do not construct a memory worker
+or inject retrieved memory into provider requests.
 
-```json
-{
-  "memoriam": {
-    "mode": "sdk",
-    "python": "/path/to/memoriam/.venv/bin/python",
-    "args": ["-m", "memoriam.integration.sdk_worker"],
-    "failOpen": true,
-    "timeoutMs": 30000,
-    "config": { "db_path": "~/.logician/memories.db" }
-  }
-}
-```
-
-Omit the block or set `"mode": "off"` to run without persistent memory.
-`failOpen` (default `true`) keeps the agent turn alive if the worker is
-unreachable or slow; `config.db_path` is the SQLite database path.
-
-Each turn, the worker retrieves a compact memory context and the runtime
-prepends it to the provider payload. `/memory` and `/obs` in the TUI drive the
-worker directly — listing, searching, consolidating, and clearing memories and
-observations. Memory retrieval searches both durable memories and the episodic
-observation store; current-session observations are never reinjected because
-they already exist in the active transcript, so retrieval surfaces prior
-sessions' knowledge instead.
-
-See [Evolving memory](../architecture/evolving-memory.md) for lifecycle,
-validity, and consolidation details.
+The old top-level `memoriam` settings block is no longer accepted as activation.
+Move its worker options into `createMemoryExtension` and remove the block.
+Loading old settings produces migration guidance and leaves stored databases
+untouched. Memory management no longer follows conversation rename or cleanup
+automatically; use the extension's explicit administration commands.
 
 ## Runtime settings
 
@@ -284,7 +272,7 @@ View and modify settings during a session:
 /permissions acceptEdits
 /thinking off
 /mode
-/reasoner reflexion
+/thinking high
 ```
 
 ## Priority

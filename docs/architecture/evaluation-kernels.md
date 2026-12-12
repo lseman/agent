@@ -5,7 +5,8 @@ description: Kernel execution, completion and wait tools, admission, and retaine
 
 # Evaluation Kernels
 
-Evaluation kernels are runtime-owned host execution environments. Their lifecycle
+Coding evaluation kernels are runtime-owned host execution environments. Model
+experiment kernels belong to the [optional completion extension](../guides/plugins.md). Their lifecycle
 is separate from the [sandbox command profile](../guides/terminal-ui.md).
 For executable checks and the limits of scripted evidence, see
 [Agent Evaluation](../guides/agent-evaluation.md).
@@ -20,8 +21,7 @@ substitutes JSON-serialized inputs in one pass so placeholder-like text inside
 those inputs remains data.
 
 Completion-tool evaluations enter through KernelManager.eval with the tool signal
-and a 30-second deadline. They share admission and shutdown with ordinary JS
-evaluations. Cancelling an admitted completion stops that kernel process,
+and a 30-second deadline. They use the extension's separate kernel admission and shutdown, not the coding evaluation kernel. Cancelling an admitted completion stops that kernel process,
 terminates its pending fetch, and permits a fresh kernel on the next evaluation;
 queued cancellation is handled before execution by the manager.
 
@@ -48,14 +48,15 @@ if the host disconnects after consumption.
 
 ## Configuration and program ownership
 
-Default runtime completion tools receive a live configuration getter through
-ToolRouter and the default-tool factory. Each invocation snapshots the current
-endpoint, model, and chat template rather than capturing startup values. An
-explicit completion model still overrides the runtime model. Static factory
-configuration remains supported for standalone callers.
+The default tool factory does not register completion or wait. The optional
+extension configures their endpoint, model, and chat template independently from
+the coding model selector. An explicit completion model overrides that extension's
+default. SessionKernels, shared by both hosts, resets ephemeral state on a
+conversation change. The coding host awaits shutdown; native extension cleanup
+requests shutdown synchronously. Standalone tool factories remain available.
 
 Completion and wait kernel programs, including their literal input serializers,
-live together in `packages/log-runtime/src/features/eval/completion-kernel.ts`.
+live together in `packages/logician/src/features/eval/completion-kernel.ts`.
 The two tool modules retain argument admission, manager invocation, and result
 formatting. Program generation takes validated data and returns source without
 performing I/O; the persistent completion-registry behavior stays with those

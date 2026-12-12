@@ -1,7 +1,18 @@
 # Tool composition
 
-Direct tool calls remain the default. Use `search_tools` to discover enabled tool
-names and schemas. JS `eval` can compose calls when a workflow needs iteration,
+Direct tool calls remain the default. Everyday file, shell, and search tools are
+advertised immediately. Specialized built-ins (AST operations, graph analysis,
+and kernel evaluation) and MCP tools use `search_tools` to load their schemas
+on demand; discovery does not execute the tools. Explicit tool registrations
+can opt into immediate advertisement with `deferred: false`.
+
+Discovery searches tool names, display labels, compact prompt snippets, server
+metadata, descriptions and parameter names. Exact dispatch names rank first.
+Only the requested best matches are promoted; unrelated catalog updates preserve
+discovery for unchanged tools. See [Tool discovery](./tool-discovery.md) for the
+ranking contract and offline measurements.
+
+JS `eval` can compose calls when a workflow needs iteration,
 filtering, or aggregation:
 
 ```js

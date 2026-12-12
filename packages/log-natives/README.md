@@ -1,17 +1,13 @@
 # @logician/log-natives
 
-TypeScript-facing native addon wrapping the `pi-natives` Rust crate
-(`crates/pi-natives`), which ports the N-API bindings for `pi-ast`
-(ast-grep-powered structural search/rewrite), `pi-edit` (the streaming edit
-engine), filesystem search (`pi-walker`-backed glob, regex grep, fuzzy
-find), token counting, and bash output minimization (`pi-minimize`) from
-oh-my-pi's own `pi-natives` crate. See `crates/README.md` for fork
-provenance.
+TypeScript-facing addon built from `crates/log-natives`. It links Logician's
+`log-ast`, `log-edit`, `log-diff`, `log-walker`, `log-minimize` and
+`log-snapcompact` crates. The source was forked from oh-my-pi's `pi-*` crates;
+upstream attribution and license notices are preserved in `crates/README.md`.
 
-The snapcompact frame renderer (`crates/snapcompact`) is linked into the same
-addon but registers its functions itself at load time, so napi's codegen
-doesn't emit typings for them. `@logician/log-snapcompact` declares and wraps
-them (`src/native.ts`); this package's generated typings don't include them.
+The bitmap renderer registers its N-API functions at load time. Its focused
+TypeScript wrapper lives in the application's engine context/compaction module.
+The application imports this package directly for native tools and tokenization.
 
 ## Build
 
@@ -38,6 +34,5 @@ const matches = await astMatch({
 });
 ```
 
-Consumers: `log-core` (token counting), `log-snapcompact` (frame
-rendering), and `log-runtime` (grep/glob/fuzzy tools, the hashline edit
-engine, ast-grep tools, bash output minimization).
+Consumer: `@logician/logician`, for engine tokenization/bitmap compaction and
+coding tools (AST search/edit, grep/glob/fuzzy search, diffs and minimization).

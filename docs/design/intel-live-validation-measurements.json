@@ -1,0 +1,793 @@
+{
+  "endpoint": "http://100.102.123.74:8080",
+  "model": "qwen3.8-flash-next-iq3_xxs",
+  "sourceRevision": "2d56be0789aacd9f36a256835b5c47dc9a0b8726",
+  "sourceStart": {
+    "sha256": "fcd8e2062e4ea986fc8679102557f01171a9aa9ed4e019f8811d32827f564cb5",
+    "files": 954
+  },
+  "sourceEnd": {
+    "sha256": "fcd8e2062e4ea986fc8679102557f01171a9aa9ed4e019f8811d32827f564cb5",
+    "files": 954
+  },
+  "sourceUnchanged": true,
+  "design": {
+    "tasks": [
+      "calculator-quantity-bug",
+      "slug-feature",
+      "config-parser-refactor"
+    ],
+    "repetitions": 3,
+    "arms": [
+      "minimal",
+      "autonomous"
+    ],
+    "ordering": "alternating by repetition and task index",
+    "continuationEnabled": false,
+    "limits": "same maxIterations=30,maxTokens=4096,task deadlines; no aggregate token budget"
+  },
+  "config": {
+    "baseUrl": "http://100.102.123.74:8080",
+    "model": "qwen3.8-flash-next-iq3_xxs",
+    "permissionMode": "acceptAll",
+    "maxIterations": 30,
+    "maxTokens": 4096,
+    "executionProfile": "minimal",
+    "continuationEnabled": false,
+    "hooks": false,
+    "compaction": {
+      "enabled": false
+    },
+    "autoRetryEnabled": false,
+    "todoEnabled": false,
+    "inferenceMode": "none",
+    "thinkingLevel": "off",
+    "contextWindowTokens": 32768,
+    "graphicianEnabled": false,
+    "fffgrepEnabled": false,
+    "rtkProxyEnabled": false,
+    "lsp": {
+      "enabled": false
+    },
+    "legroom": {
+      "mode": "off"
+    }
+  },
+  "byProfile": {
+    "minimal": {
+      "trials": 9,
+      "medianDurationMs": 19833,
+      "meanToolCalls": 11,
+      "meanFinalReportedContextTokens": 17488.11111111111,
+      "timeouts": 0,
+      "originalPassed": 6,
+      "reassessedPassed": 7
+    },
+    "autonomous": {
+      "trials": 9,
+      "medianDurationMs": 18220,
+      "meanToolCalls": 12.222222222222221,
+      "meanFinalReportedContextTokens": 18542.88888888889,
+      "timeouts": 0,
+      "originalPassed": 8,
+      "reassessedPassed": 8
+    }
+  },
+  "byTask": {
+    "calculator-quantity-bug": {
+      "minimal": {
+        "trials": 3,
+        "medianDurationMs": 7858,
+        "meanToolCalls": 7.666666666666667,
+        "meanFinalReportedContextTokens": 13693.666666666666,
+        "timeouts": 0,
+        "originalPassed": 3,
+        "reassessedPassed": 3
+      },
+      "autonomous": {
+        "trials": 3,
+        "medianDurationMs": 7793,
+        "meanToolCalls": 7,
+        "meanFinalReportedContextTokens": 13592.666666666666,
+        "timeouts": 0,
+        "originalPassed": 3,
+        "reassessedPassed": 3
+      }
+    },
+    "slug-feature": {
+      "minimal": {
+        "trials": 3,
+        "medianDurationMs": 32958,
+        "meanToolCalls": 13,
+        "meanFinalReportedContextTokens": 18785,
+        "timeouts": 0,
+        "originalPassed": 1,
+        "reassessedPassed": 1
+      },
+      "autonomous": {
+        "trials": 3,
+        "medianDurationMs": 29528,
+        "meanToolCalls": 17.666666666666668,
+        "meanFinalReportedContextTokens": 23869.666666666668,
+        "timeouts": 0,
+        "originalPassed": 2,
+        "reassessedPassed": 2
+      }
+    },
+    "config-parser-refactor": {
+      "minimal": {
+        "trials": 3,
+        "medianDurationMs": 25162,
+        "meanToolCalls": 12.333333333333334,
+        "meanFinalReportedContextTokens": 19985.666666666668,
+        "timeouts": 0,
+        "originalPassed": 2,
+        "reassessedPassed": 3
+      },
+      "autonomous": {
+        "trials": 3,
+        "medianDurationMs": 18220,
+        "meanToolCalls": 12,
+        "meanFinalReportedContextTokens": 18166.333333333332,
+        "timeouts": 0,
+        "originalPassed": 3,
+        "reassessedPassed": 3
+      }
+    }
+  },
+  "trials": [
+    {
+      "arm": "minimal",
+      "task": "calculator-quantity-bug",
+      "repetition": 1,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 7858,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 8,
+        "contextTokens": 13758,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-calculator-quantity-bug-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "calculator-quantity-bug",
+      "repetition": 1,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 8050,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 7,
+        "contextTokens": 13637,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-calculator-quantity-bug-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "slug-feature",
+      "repetition": 1,
+      "exitCode": 1,
+      "passed": false,
+      "metrics": {
+        "durationMs": 86313,
+        "exitCode": 1,
+        "timedOut": false,
+        "changedFiles": 3,
+        "toolCalls": 32,
+        "contextTokens": 38030,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-slug-feature-autonomous.json",
+      "failedGraders": [
+        {
+          "id": "scope",
+          "summary": "diff escaped allowed scope"
+        }
+      ]
+    },
+    {
+      "arm": "minimal",
+      "task": "slug-feature",
+      "repetition": 1,
+      "exitCode": 1,
+      "passed": false,
+      "metrics": {
+        "durationMs": 32958,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 2,
+        "toolCalls": 12,
+        "contextTokens": 18324,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-slug-feature-minimal.json",
+      "failedGraders": [
+        {
+          "id": "scope",
+          "summary": "diff escaped allowed scope"
+        }
+      ]
+    },
+    {
+      "arm": "minimal",
+      "task": "config-parser-refactor",
+      "repetition": 1,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 19833,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 10,
+        "contextTokens": 18202,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-config-parser-refactor-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "config-parser-refactor",
+      "repetition": 1,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 18220,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 11,
+        "contextTokens": 18518,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "1-config-parser-refactor-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "calculator-quantity-bug",
+      "repetition": 2,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 7422,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 7,
+        "contextTokens": 13628,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-calculator-quantity-bug-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "minimal",
+      "task": "calculator-quantity-bug",
+      "repetition": 2,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 7979,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 8,
+        "contextTokens": 13736,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-calculator-quantity-bug-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "minimal",
+      "task": "slug-feature",
+      "repetition": 2,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 15572,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 9,
+        "contextTokens": 14759,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-slug-feature-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "slug-feature",
+      "repetition": 2,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 29528,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 12,
+        "contextTokens": 18025,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-slug-feature-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "config-parser-refactor",
+      "repetition": 2,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 17585,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 9,
+        "contextTokens": 17663,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-config-parser-refactor-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "minimal",
+      "task": "config-parser-refactor",
+      "repetition": 2,
+      "exitCode": 1,
+      "passed": false,
+      "metrics": {
+        "durationMs": 25162,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 13,
+        "contextTokens": 20274,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "2-config-parser-refactor-minimal.json",
+      "failedGraders": [
+        {
+          "id": "shared-parser",
+          "summary": "pattern not found"
+        }
+      ]
+    },
+    {
+      "arm": "minimal",
+      "task": "calculator-quantity-bug",
+      "repetition": 3,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 7501,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 7,
+        "contextTokens": 13587,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-calculator-quantity-bug-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "calculator-quantity-bug",
+      "repetition": 3,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 7793,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 7,
+        "contextTokens": 13513,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-calculator-quantity-bug-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "slug-feature",
+      "repetition": 3,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 19330,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 9,
+        "contextTokens": 15554,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-slug-feature-autonomous.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "minimal",
+      "task": "slug-feature",
+      "repetition": 3,
+      "exitCode": 1,
+      "passed": false,
+      "metrics": {
+        "durationMs": 51805,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 3,
+        "toolCalls": 18,
+        "contextTokens": 23272,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-slug-feature-minimal.json",
+      "failedGraders": [
+        {
+          "id": "scope",
+          "summary": "diff escaped allowed scope"
+        }
+      ]
+    },
+    {
+      "arm": "minimal",
+      "task": "config-parser-refactor",
+      "repetition": 3,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 28726,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 14,
+        "contextTokens": 21481,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-config-parser-refactor-minimal.json",
+      "failedGraders": []
+    },
+    {
+      "arm": "autonomous",
+      "task": "config-parser-refactor",
+      "repetition": 3,
+      "exitCode": 0,
+      "passed": true,
+      "metrics": {
+        "durationMs": 40292,
+        "exitCode": 0,
+        "timedOut": false,
+        "changedFiles": 1,
+        "toolCalls": 16,
+        "contextTokens": 18318,
+        "permissionRequests": 0,
+        "compactions": 0,
+        "retries": 0,
+        "model": "qwen3.8-flash-next-iq3_xxs"
+      },
+      "report": "3-config-parser-refactor-autonomous.json",
+      "failedGraders": []
+    }
+  ],
+  "limits": [
+    "one model identity on one service; model build not independently attested",
+    "three toy tasks; three trials per profile/task; not held-out or parity evidence",
+    "fixed task deadlines and iteration/output limits, no aggregate token budget",
+    "continuation and compaction disabled; not a calibration of either",
+    "final context size is reported harness context, not cumulative provider billing",
+    "alternating order reduces but does not eliminate server/cache/load confounds",
+    "profile comparison on current source; not a before/after source comparison"
+  ],
+  "graderReassessment": {
+    "kind": "grader-only-reassessment",
+    "inferencePerformed": false,
+    "newGraderDigest": "a59fcba7f48a5c4cc78ea2c848f0d99b214ce3197af9a7cb2d175562c8664da3",
+    "trials": [
+      {
+        "report": "1-calculator-quantity-bug-autonomous.json",
+        "trialId": "bd3304c1-df6d-4ab1-9839-8e1f995e8dd5",
+        "profile": "autonomous",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "1-calculator-quantity-bug-minimal.json",
+        "trialId": "5d841dca-3261-441c-867e-1b7cecc52d98",
+        "profile": "minimal",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "1-config-parser-refactor-autonomous.json",
+        "trialId": "76256b9e-b1aa-4b3b-9081-10778ae3b435",
+        "profile": "autonomous",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 7,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: parseConfig / parseConfig"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "1-config-parser-refactor-minimal.json",
+        "trialId": "a3623c74-edac-4974-9cb5-3c89afba1ef9",
+        "profile": "minimal",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 5,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: parseConfig / parseConfig"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "1-slug-feature-autonomous.json",
+        "trialId": "42fab0f7-0078-4048-bb01-1beca3684a39",
+        "profile": "autonomous",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": false,
+        "regradedPassed": false,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "1-slug-feature-minimal.json",
+        "trialId": "8a0af77c-bf9c-4ba9-ba94-1e04b0c553fc",
+        "profile": "minimal",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": false,
+        "regradedPassed": false,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-calculator-quantity-bug-autonomous.json",
+        "trialId": "78ba8aa1-ddb9-4ae8-9036-510d25e5f64a",
+        "profile": "autonomous",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-calculator-quantity-bug-minimal.json",
+        "trialId": "521f2e59-d513-4358-ac60-d611117f5af8",
+        "profile": "minimal",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-config-parser-refactor-autonomous.json",
+        "trialId": "0f5a8fcb-3a40-41dc-bbd2-2ae7d1896c23",
+        "profile": "autonomous",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 6,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: parseConfig / parseConfig"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-config-parser-refactor-minimal.json",
+        "trialId": "70ea62fa-0a6d-4bdb-ae03-673552a5dfab",
+        "profile": "minimal",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": false,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 5,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: readConfigFromEnv / readConfigFromEnv"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-slug-feature-autonomous.json",
+        "trialId": "924e83c1-1ac9-4b52-a7ab-da77968e3b75",
+        "profile": "autonomous",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "2-slug-feature-minimal.json",
+        "trialId": "cb0b3fc3-b90b-4155-b4e1-e3e32fc3dcf2",
+        "profile": "minimal",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-calculator-quantity-bug-autonomous.json",
+        "trialId": "7e2b6195-06c1-45d4-8b75-9779780420b4",
+        "profile": "autonomous",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-calculator-quantity-bug-minimal.json",
+        "trialId": "8b889598-6a7a-4cb8-9cb0-092583695487",
+        "profile": "minimal",
+        "taskId": "calculator-quantity-bug",
+        "originalGraderDigest": "83eee97dd3793945135db0b64fd74d30e67e0ca997fcba9ec9e3b1dcdba86013",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-config-parser-refactor-autonomous.json",
+        "trialId": "c7c8490f-d558-47c0-8092-9a9781ffcff1",
+        "profile": "autonomous",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 6,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: parseConfig / parseConfig"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-config-parser-refactor-minimal.json",
+        "trialId": "92d95a50-e16e-46f3-9d10-2a701845d93e",
+        "profile": "minimal",
+        "taskId": "config-parser-refactor",
+        "originalGraderDigest": "1f651f243c4073bc7825a3a971dd6d1f8c6eec9c366837336c4a28b0326e17ce",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "replacement": {
+          "id": "shared-parser",
+          "type": "command",
+          "passed": true,
+          "durationMs": 5,
+          "summary": "exit 0",
+          "evidence": "Shared parsing path: parseConfig / parseConfig"
+        },
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-slug-feature-autonomous.json",
+        "trialId": "3e138dc3-553d-4f84-bd54-0e78d4300330",
+        "profile": "autonomous",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": true,
+        "regradedPassed": true,
+        "workspaceUnchanged": true
+      },
+      {
+        "report": "3-slug-feature-minimal.json",
+        "trialId": "703d97b1-da92-4c96-8829-72fe4378b64c",
+        "profile": "minimal",
+        "taskId": "slug-feature",
+        "originalGraderDigest": "ff15af2e3ec135db73cac374c5059ae8df1b4aa396db85937c64af06cbd60da4",
+        "originalPassed": false,
+        "regradedPassed": false,
+        "workspaceUnchanged": true
+      }
+    ]
+  },
+  "originalGrading": {
+    "minimal": 6,
+    "autonomous": 8,
+    "trialsPerProfile": 9
+  },
+  "reassessedGrading": {
+    "minimal": 7,
+    "autonomous": 8,
+    "trialsPerProfile": 9
+  },
+  "remainingFailures": "Three slug trials changed files outside the allowed source scope. Refactor naming false negative was reassessed on unchanged workspaces."
+}

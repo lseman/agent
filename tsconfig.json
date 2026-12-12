@@ -1,12 +1,11 @@
 {
 	"files": [],
 	"references": [
-		{ "path": "packages/log-core" },
-		{ "path": "packages/log-eval" },
-		{ "path": "packages/log-autoresearch" },
-		{ "path": "packages/log-eoh" },
-		{ "path": "packages/log-rag" },
-		{ "path": "packages/log-runtime" },
-		{ "path": "packages/log-tui" }
+		{
+			"path": "packages/logician"
+		},
+		{
+			"path": "packages/log-natives"
+		}
 	]
 }

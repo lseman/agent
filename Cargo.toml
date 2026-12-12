@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-	"crates/pi-ast",
-	"crates/pi-diff",
-	"crates/pi-edit",
-	"crates/pi-natives",
-	"crates/snapcompact",
-	"crates/pi-walker",
-	"crates/pi-minimize",
+	"crates/log-ast",
+	"crates/log-diff",
+	"crates/log-edit",
+	"crates/log-natives",
+	"crates/log-snapcompact",
+	"crates/log-walker",
+	"crates/log-minimize",
 ]
 exclude = ["ecosystem/graphician/graphician-native"]
 
@@ -70,13 +70,13 @@ too_many_lines = "allow"
 
 [workspace.dependencies]
 # ── Internal (this workspace's own crates) ──────────────────────────────────
-pi-ast = { path = "crates/pi-ast" }
-pi-diff = { path = "crates/pi-diff" }
-pi-natives = { path = "crates/pi-natives" }
-pi-edit = { path = "crates/pi-edit" }
-snapcompact = { path = "crates/snapcompact" }
-pi-walker = { path = "crates/pi-walker" }
-pi-minimize = { path = "crates/pi-minimize" }
+log-ast = { path = "crates/log-ast" }
+log-diff = { path = "crates/log-diff" }
+log-natives = { path = "crates/log-natives" }
+log-edit = { path = "crates/log-edit" }
+log-snapcompact = { path = "crates/log-snapcompact" }
+log-walker = { path = "crates/log-walker" }
+log-minimize = { path = "crates/log-minimize" }
 
 # ── Shared third-party deps ──────────────────────────────────────────────────
 anyhow = "1.0"
@@ -122,7 +122,7 @@ windows-sys = { version = "0.61", features = [
 	"Win32_System_IO",
 ] }
 
-# ── AST & Tree-Sitter (pi-ast) ───────────────────────────────────────────────
+# ── AST & Tree-Sitter (log-ast) ───────────────────────────────────────────────
 ast-grep-core = { version = "0.39", default-features = false, features = ["tree-sitter"] }
 tree-sitter = "0.25"
 tree-sitter-astro = { version = "0.1.1", package = "tree-sitter-astro-next" }

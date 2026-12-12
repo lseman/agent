@@ -9,6 +9,10 @@ The Logician TUI is designed for real terminal environments — SSH sessions,
 tmux, and local terminals. Its layout adapts to narrow terminals while keeping
 the transcript, composer, and current execution state visible.
 
+Startup shows a compact summary of the active agent and model, workspace,
+shortcuts, and loaded integrations. Skill commands, integration notices, and
+startup-hook messages appear below the summary when present.
+
 ## Layout
 
 ```text
@@ -17,7 +21,7 @@ the transcript, composer, and current execution state visible.
   RESPONSE
   I found the failing boundary and updated the parser.
 
-  COMMAND  bun test packages/log-core
+  COMMAND  bun test packages/logician
   OUTPUT   42 pass, 0 fail
 
   COMPOSER             / Enter commands · @ files · Enter send · Ctrl+E steer
@@ -53,9 +57,8 @@ completion as you type the token before the cursor.
 | `Ctrl+M` / `Alt+M` | Open the inference-mode selector |
 | `Ctrl+G` | Jump to a file in the current working set |
 | `Ctrl+Shift+T` | Cycle the thinking display mode |
-| `Ctrl+A` | Open the autoresearch dashboard |
 | `/` | Open command palette |
-| `/help` | Show the live command reference |
+| `/help` | Show the live command reference; `/help session` browses a category and `/help /theme` shows command usage, subcommands, and examples |
 
 ## Goals, Auto, and sandbox commands
 
@@ -134,6 +137,13 @@ Works with any VT100-compatible terminal:
 - **Bash** (`$` prefix) — input bar highlights in bash mode color
 - **Python** (`$` with Python prompt) — input bar highlights in Python mode color
 
+Queued steering is checked before each top-level tool starts. Once steering is
+received, active calls finish and unstarted calls return explicit skipped
+results. The next model request receives the updated instruction after those
+results. Nested calls inside a running tool finish with that tool. Follow-ups
+retain their normal idle-time delivery. Immediate steering with `Ctrl+E` still
+uses cancellation.
+
 The input bar uses theme-aware color caching: mode colors, placeholder text, and clipping indicators are re-rendered only when the theme or width changes, reducing flicker during rapid typing.
 
 ## Streaming output
@@ -174,7 +184,7 @@ and retained text size so long sessions do not retain every historical block.
 For visual review of the actual renderers in dark and light palettes:
 
 ```sh
-bun packages/log-tui/src/__tests__/preview-code-surfaces.ts /tmp/logician-code-surfaces.html
+bun packages/logician/src/tui/__tests__/preview-code-surfaces.ts /tmp/logician-code-surfaces.html
 ```
 
 Open the generated HTML in a browser. This fixture renders the same response,

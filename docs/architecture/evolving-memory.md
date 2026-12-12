@@ -1,5 +1,10 @@
 # Evolving memory
 
+This page describes the Memoriam component and its evaluation contracts. The
+coding application does not enable memory or inject it automatically. Activate
+the [optional memory extension](../guides/plugins.md) for explicit retrieval and
+retention tools; SDK outcome receipts and shadow learning require host wiring.
+
 Logician memory evolves from independently checked outcomes, not from an
 agent's confidence or self-critique. The production retriever remains a
 deterministic hybrid: SQLite FTS/BM25 and optional dense retrieval are fused
@@ -8,8 +13,8 @@ budget.
 
 ## Claim lifecycle
 
-Extracted model claims begin `probationary`. Automatic prompt injection accepts
-only `durable` claims. Promotion requires all of:
+Extracted model claims begin `probationary`. The SDK's automatic-injection eligibility policy accepts only `durable` claims;
+the optional coding extension does not install an injection hook. Promotion requires all of:
 
 - verified status and non-untrusted provenance;
 - an evidence certificate recording extractor and schema versions;

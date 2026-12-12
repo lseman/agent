@@ -4941,6 +4941,342 @@ the current configuration when each child starts.
 Every schema key has at least one source reader. That is a name-level check and
 does not establish each key's behavior.
 
+## Autoresearch leaves the default TUI (2026-12-11)
+
+Added `@logician/log-runtime/optional/autoresearch` with extension-owned state,
+three experiment tools, `/autoresearch`, and agent lifecycle subscriptions.
+Native command results can now explicitly request prompt submission; the TUI
+preserves kickoff submission, ordinary command output, and error reporting.
+The default TUI no longer constructs/reloads an experiment session, injects
+research tools, owns turn hooks, or registers the research widget, dashboard,
+or Ctrl+A research shortcut. Removed both unused specialized UI modules and
+the TUI's direct autoresearch dependency. Optional `/autoresearch export`
+retains the standalone HTML dashboard path.
+
+Experiment execution now accepts caller cancellation and a session lifetime
+signal. Cancellation/shutdown kills the benchmark process group, escalates
+after one second, and returns an explicit cancelled result. Checks execution
+receives the same signal; process startup errors reject rather than leaving
+execution unresolved. Git operations, hooks, and export retain existing own
+deadlines and are not claimed to be synchronously drained by extension unload.
+
+Regressions cover explicit kickoff versus notice/error results, absence from
+the default command catalog, optional init/run/log with a real private Git
+commit and disk restore, TERM-resistant benchmark cancellation by both caller
+and owner shutdown, and checks cancellation with verified dead child PIDs.
+A transitive workspace import test proves the default TUI does not load the
+autoresearch engine. Added the package's 30 Node tests to the root CI command.
+Full CI passes; log:
+`/home/seman/.cache/logician-validation/autoresearch-cutover-ci.log`.
+This completes default-activation extraction, not independent packaging or a
+live task-quality comparison. Optional implementations remain in the runtime
+workspace; the broader modernization evidence audit remains active.
+
+## Heuristic evolution becomes optional; remove the coordinator wrapper (2026-12-11)
+
+Added `@logician/log-runtime/optional/eoh` with an explicit endpoint/model factory
+and extension-owned controllers per workspace. `/eoh` is no longer a built-in
+coding command or runtime facade. Unload closes admission, requests engine stop,
+invalidates pending preparation, and suppresses late progress/application.
+Progress callbacks also check engine identity and run ID to reject stale events
+after stop/reset/replacement. In-flight evaluation/inference retains existing
+engine deadlines/stop checks; extension unload is not an awaited process drain.
+
+Removing EoH left AgentCoordinator as a forwarding wrapper, so it was removed.
+AgentRuntime now composes SubagentCoordinator directly. This also exposed a
+pre-existing no-op tool-publication callback: discovered spawn tools never
+entered the runtime router. The callback now registers tools through the router's
+existing publication path. A regression verifies both spawn tools in the
+provider registry after discovery.
+
+Optional EoH activation, command absence from defaults, and unload admission
+checks pass. The import-graph regression now covers EoH alongside memory,
+retrieval, and advanced reasoning. Full CI passes; log:
+`/home/seman/.cache/logician-validation/optional-eoh-ci.log`.
+Autoresearch's TUI session, tools, dashboard, and lifecycle wiring remain to be
+extracted. Optional implementations still ship in the runtime workspace package.
+
+## Remove the built-in pre-turn reasoning pass (2026-12-11)
+
+Removed reasoner state and algorithm imports from AgentCoordinator, the hidden
+pre-turn inference/advisory stage from SessionRunner, and its unused backend
+and coordinator dependencies. Removed runtime reasoner configuration/status,
+`/reasoner`, the selector and handlers, and its footer widget. Model-native
+thinking and sampling controls remain separate. Advanced algorithms now activate
+through the optional explicit `reason` tool.
+
+Old `reasoner`, `reasonerConfig`, and `LOGICIAN_REASONER` values produce extension
+migration guidance without activating inference. A direct environment-layer
+check confirmed unchanged coding configuration, no applied override, and one
+warning for `LOGICIAN_REASONER=tot`. Updated configuration/plugin docs and the
+README to reflect explicit activation.
+
+The direct-turn regression verifies that prompts reach the session without an
+extra backend generation. The import-graph regression now includes advanced
+reasoning alongside memory and retrieval. Removed obsolete reasoner-widget
+tests and its standalone debug script, replacing them with the absent-widget
+contract; optional-tool cancellation/provider tests remain. Full CI passes; log:
+`/home/seman/.cache/logician-validation/reasoning-cutover-ci.log`.
+Research/autoresearch/EoH ownership still needs extraction. This is not a new
+live-model quality or state-of-the-art performance result.
+
+## Explicit advanced-reasoning extension (2026-12-11)
+
+Added `@logician/log-runtime/optional/reasoning` with a
+`createReasoningExtension` factory. It registers one `reason` tool using an
+explicit backend, configured default strategy, and optional strategy settings.
+No inference runs at activation. Calls validate their query/strategy before
+inference and return the reasoning trace as advisory tool output. This path
+does not inject analysis into the coding system prompt. Backend/model selection
+and strategy token usage belong to the extension; they do not inherit session
+model switching or core generation-token accounting.
+
+Native extension tools now receive the execution AbortSignal, and their
+read-only classification is preserved by the adapter. A native-loader adapter
+test covers signal propagation/classification. Scripted HTTP tests exercise
+the actual provider adapter, no-inference invalid inputs, selected-strategy
+results, pre-cancellation, and cancellation after streamed text is observed.
+The active-request cancellation regression passes after correcting its initial
+test assertion ordering (which had waited for rejection before issuing abort).
+
+Full CI passes; log:
+`/home/seman/.cache/logician-validation/optional-reasoning-ci.log`.
+The built-in pre-turn reasoner and controls still require removal. This proves
+the optional explicit-tool path, not completion of reasoning extraction or an
+improvement in live task quality.
+
+## Memory ownership leaves the coding application (2026-12-11)
+
+Removed the Memoriam gateway, public memory facade, cleanup callbacks, resource
+contexts, and memory-session rename/cleanup from AgentRuntime and the TUI.
+Removed the built-in memory toggle from runtime settings, cfg writes, schema,
+and overlay, plus the memory footer widget and startup status fields. The memory
+extension now owns worker activation, tools, and administration commands.
+Conversation deletion/rename no longer implicitly changes memory storage.
+
+The legacy `memoriam` config block is not forwarded, validated as live settings,
+or activated. It produces one actionable extension-migration warning. The plugin
+and configuration guides describe moving worker options into the extension;
+stored databases are preserved. No compatibility facade or inactive core memory
+worker remains. The SDK resource handler is still explicitly available to hosts.
+
+An import-graph regression walks runtime relative imports from AgentRuntime and
+verifies that neither memory nor document retrieval is reachable. Updated settings,
+footer, runtime, and configuration regressions cover the new ownership. Full CI
+passes, including real CLI smoke and real-PTY checks; log:
+`/home/seman/.cache/logician-validation/memory-ownership-final-ci.log`.
+Memory and RAG activation are optional; their implementation still ships in the
+runtime package. Advanced reasoning and research extraction remain open.
+
+## Memory administration commands move into the extension (2026-12-11)
+
+Moved `/memory` and `/obs` from the TUI's built-in handler registry into the
+optional memory extension. Their command handlers now depend on the gateway
+and command context, with plain output rather than a TUI theme dependency.
+Removed their built-in catalog definitions and 238 lines from TUI handlers.
+The extension registers both commands along with its three tools. A real local
+Memoriam worker successfully listed the previously persisted marker through
+the optional `/memory list` handler.
+
+The migration exposed stale native-command context: commands used the extension
+startup session even after conversation changes. Command invocation now accepts
+an explicit context, and AgentRuntime supplies the active conversation ID and
+workspace. A native-loader regression checks two invocation contexts and verifies
+that startup defaults are unchanged. Help regressions now exercise built-in
+thinking/theme commands rather than relying on an optional memory command.
+
+Full CI passes; log:
+`/home/seman/.cache/logician-validation/memory-command-extraction-final-ci.log`.
+Real-PTY command help also passed separately. Legacy runtime settings/status,
+session metadata maintenance, and gateway ownership remain to be removed.
+
+## Remove automatic memory payload injection (2026-12-11)
+
+Removed the Memoriam hook layer from runtime composition and removed its
+provider-payload transformation, context cache, revision counter, and mutation
+invalidation calls from MemoriamGateway. Explicit extension retrieval continues
+to use the gateway's storage/retrieval operations. Enabling legacy memory
+administration no longer injects retrieved text into every provider request.
+Removed four obsolete automatic-injection/cache tests; Legroom cache tests and
+the optional memory tests remain. Updated settings and plugin guidance to match.
+
+Full CI passes, including real CLI smoke and PTY regressions; log:
+`/home/seman/.cache/logician-validation/explicit-memory-context-ci.log`.
+Legacy application commands, settings, and worker ownership still remain to be
+extracted. The explicit-tool extension was verified with a real worker in the
+earlier entry; this pass makes no new live-model quality claim.
+
+## Remove memory registration from coding tools (2026-12-11)
+
+Removed gateway injection and `retain` construction from the default tool factory
+and ToolRouter. ToolRouter no longer owns a Memoriam gateway or a memory toggle;
+legacy runtime memory toggles no longer rebuild coding tools. Caller-provided
+tools remain supported, including an explicit `retain` implementation. Removed
+the memory URL handler from the default resource router and its URL guidance
+from the default prompt; SDK hosts may still register the handler explicitly.
+
+The old router-toggle regressions were replaced with the new ownership contract:
+no memory tools in defaults, and caller tools remain caller-owned. Focused
+runtime/configuration/extension tests and workspace typecheck pass. The real CLI
+smoke matches 10/10 expected outcomes; report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-HTey2I/smoke-report.json`.
+This pass does not claim a new full-CI run. The application-level legacy memory
+commands, settings, payload hook, and gateway lifecycle remain to be removed.
+
+## Explicit memory extension and real-worker validation (2026-12-11)
+
+Added `@logician/log-runtime/optional/memory`, with a configurable
+`createMemoryExtension` factory and extension-owned lazy worker lifetime.
+`retain` stores durable facts using the calling session ID; `recall` retrieves
+explicit queries with a 4,000-token budget; `memory_get` retrieves complete
+records referenced by recall. Unload closes the worker. The extension does not
+register automatic context-injection hooks. Invalid input returns tool errors
+without worker startup; the shared retain implementation now marks invalid
+input as an error too. Native extension schema typing now accepts JSON Schema
+required-property arrays.
+
+Validation: input/startup and session-routing regressions pass. A real local
+Memoriam Python worker stored a marker fact, recalled it, then a fresh worker
+recalled the persisted fact and fetched its full record. The isolated database
+is `/home/seman/.cache/logician-validation/memory-extension/memories.db`.
+Full CI passes; log:
+`/home/seman/.cache/logician-validation/optional-memory-ci.log`.
+
+The legacy runtime memory integration remains and must still be removed or
+migrated; the guide directs extension users to disable that integration to
+avoid duplicate ownership. This entry proves an optional activation path and
+real storage/retrieval, not completion of the memory extraction or model quality.
+
+## Document retrieval becomes an optional extension (2026-12-11)
+
+The user selected a small coding workflow with research, memory, and advanced
+reasoning behind optional extensions. The first extraction removes RAG tools
+and the RAG URL handler from coding defaults and removes RAG instructions from
+the default prompt. Native extension entry
+`@logician/log-runtime/optional/rag` registers all four existing document tools;
+the SDK URL handler remains available for explicit host registration. The
+retrieval engine remains lazy. Loading the extension alone does not download an
+embedding model. Installation and migration are documented in the plugin and
+internal-resource guides. The README quick start no longer includes memory SDK
+configuration as a prerequisite for coding.
+
+The extraction also exposed an extension-wrapper defect: `isError` was dropped
+when adapting native extension results. The wrapper now preserves it. An actual
+ExtensionRunner load of the entry registered all four tools; execution through
+the runtime wrapper returned `isError: true` for missing ingest input, without
+loading a model. Two regressions cover absence from defaults and extension
+registration/input errors. Full CI passes: 2,212 Bun + 71 EoH tests; log:
+`/home/seman/.cache/logician-validation/optional-rag-ci.log`.
+
+This is the first extraction, not completion of the requested optional-feature
+architecture. Memory, advanced reasoning, and research ownership still require
+migration. The RAG implementation/package is still shipped with the runtime;
+this change makes activation optional, not dependency installation.
+
+## Discovery survives between-turn registry refresh (2026-12-11)
+
+Added a real-CLI smoke case that discovers `ast_grep`, executes a structural
+query, repairs the fixture, and runs independent tests and scope grading. The
+first run failed its schema-publication check despite successful execution:
+the between-turn configuration refresh rebuilt the registry and discarded
+discovery state. A scripted provider knowing arguments in advance had concealed
+the missing schema from earlier execution-only coverage.
+
+Registry rebuilds now inherit discovery for identical tool objects only.
+Removed and replaced tools do not inherit it. The smoke case verifies initial
+schema omission, publication on the request immediately after discovery, and
+successful discovery and AST execution. It passed after the fix; the full smoke
+suite now matches 10/10 expected outcomes (four positives, six controls).
+Report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-pJgluW/smoke-report.json`.
+Full `bun run ci` passes; log:
+`/home/seman/.cache/logician-validation/discovery-refresh-ci.log`.
+This establishes the scripted provider handoff, not live-model discovery quality.
+
+## Discover specialized built-in tools on demand (2026-12-11)
+
+AST editing/search, graph analysis, and the four kernel-evaluation tools now use
+the existing deferred-schema discovery path. Everyday tools remain immediately
+advertised. Specialized execution targets remain registered; `search_tools`
+promotes their schemas, and explicit `deferred: false` still overrides the
+default. The system prompt names the discoverable capability families.
+
+A default ToolRouter without optional managers advertised 13 schemas / 17,717
+serialized UTF-8 bytes, compared with 16 / 22,045 when the three present
+specialized tools were made eager as before (19.6% fewer bytes). This comparison
+omits kernel tools because that router had no kernel manager; it is not a token
+count, latency measurement, or live quality score.
+
+Validation: 39 registry/router tests pass, including schema promotion for all
+seven specialized names and preservation of explicit eager registration.
+Workspace typecheck and `git diff --check` pass. Real CLI scripted smoke: 9/9
+expected outcomes, report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-hfL5Qo/smoke-report.json`.
+The local model endpoint still refuses connection, so task-level discovery
+quality remains unverified.
+
+## Compact terminal startup (2026-12-11)
+
+Replaced the decorative two-column startup card with a deterministic five-line
+summary at ordinary terminal widths. Retained active agent/model, workspace,
+theme, input shortcuts, integration counts and state, skill names, and hook
+messages. Hook and MCP errors now wrap below the summary rather than being
+clipped to a narrow card column. Removed the gradient, ASCII mark, card geometry,
+and randomized tips from the formatter.
+
+Validation: compactness/determinism and notice/hook-retention tests pass, along
+with real-PTY startup, settings, and command-help checks. Workspace typecheck,
+scoped Biome, and full `bun run ci` pass. Full log:
+`/home/seman/.cache/logician-validation/compact-startup-ci.log`.
+No live-model performance claim follows from this display change.
+
+## Command help uses existing catalog details (2026-12-11)
+
+`/help <command>` now renders exact command usage, subcommands, and examples
+from the live catalog, without executing its handler. Category queries such as
+`/help session` retain grouped browsing; an explicit slash (`/help /session`)
+selects the command when its name also names a category. General help describes
+both forms. No commands or catalog metadata were removed.
+
+Validation: 25 runtime/TUI command tests pass, including exact lookup,
+case/whitespace normalization, category disambiguation, missing-topic feedback,
+and the absence of handler side effects. A real-PTY regression submits
+`/help /memory` through the actual TUI and verifies visible subcommands and
+examples. Runtime typecheck, scoped Biome, `git diff --check`, and documentation
+source-path checks pass (76 references, 30 pages, 908 source files). This change
+has focused validation; the full CI result below predates it.
+
+## Default prompt simplification (2026-12-11)
+
+Simplified the identity, engineering, and delivery modules. Removed repeated
+completion directives, ornamental personality and formatting instructions, and
+the prohibition on reproducing user-reported failures. The prompt now explicitly
+permits reproduction and verification, preserves compatibility when required by
+the requested contract, and asks for a concise result with observed verification
+and limitations. Workflow, tool schemas, resource routing, permissions, and
+instruction-authority guidance remain in their existing modules.
+
+Validation: all 22 context tests pass, including standalone binary prompt
+bundling, capability-specific guidance, and default/modular prompt equivalence.
+`git diff --check` passes. These checks establish prompt integration, not improved
+model behavior. No live comparison or state-of-the-art performance claim is made
+for this prompt change; live task and continuation calibration remain open.
+
+The subsequent prompt-builder audit reproduced replacement-string expansion
+(`$&`, `$$`, and prefix/suffix substitutions) and recursive placeholder expansion
+inside inserted values. Template replacement now runs once and inserts literal
+values. Default and selectively composed prompts share this implementation,
+removing the duplicate assembly branch. The regression failed before the fix;
+all 23 context tests now pass. Runtime typecheck, scoped Biome checks, and
+`git diff --check` pass. The real CLI scripted smoke matched all 9 expected
+outcomes; report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-RkskZl/smoke-report.json`.
+The local model endpoint refused connection during this audit, so live prompt
+quality remains unverified.
+Full `bun run ci` also passes: 2,204 Bun tests and 71 EoH tests, zero
+failures, with static and documentation gates. Log:
+`/home/seman/.cache/logician-validation/prompt-simplification-ci.log`.
+
 ## run_code composition bridge; evaluation provenance and scope hygiene
 
 The runtime gained a second code-composition surface alongside `eval`. The
@@ -4989,3 +5325,834 @@ state-of-the-art task-performance claim. Continuation was disabled in both arms,
 so this says nothing about Auto continuation calibration; goal-evaluator
 calibration remains unrun against the live endpoint. The reports are local
 artifacts outside Git and may not exist on another machine.
+
+## Help includes optional commands (2026-12-11)
+
+The TUI now supplies its live slash-command catalog to built-in help. Previously,
+help captured only the initial built-ins, omitting subsequently registered
+extension and prompt commands. Both grouped listings and exact command help
+preserve contributed usage strings. A regression checks late additions, removal,
+usage rendering, and that help does not execute the optional workflow.
+
+Full CI passes: 2,224 Bun, 71 EoH, and 30 autoresearch tests (2,325 total).
+The real-terminal startup and command-help regressions also pass. Log:
+`/home/seman/.cache/logician-validation/live-command-help-ci.log`.
+This verifies command discovery behavior, not live-model task quality.
+
+## Project activation of optional workflows (2026-12-11)
+
+A fresh project outside the checkout now exercises the actual ExtensionRegistry
+and native module loader with memory, retrieval, heuristic evolution, and
+autoresearch entry files. The test verifies their ten contributed tools and
+four commands, plus a local evolution status query. An untrusted registry over
+the same directory registers nothing. No inference endpoint, embedding download,
+or memory worker is needed for this activation check; feature execution is
+covered separately. Advanced reasoning is not included in this combined fixture.
+
+The extension guide now explains import resolution for every optional entry and
+lists source paths for checkout users. Independent published packages remain
+unprovided. Full CI passes: 2,225 Bun, 71 EoH, and 30 autoresearch tests (2,326
+total). Log: `/home/seman/.cache/logician-validation/optional-extension-loading-ci.log`.
+
+## Reload refreshes optional command contributions (2026-12-11)
+
+ExtensionRegistry.reload now waits for native loading before reporting completion.
+The TUI reconciles extension and prompt commands when the runtime's reload
+completion event arrives: removed entries disappear, metadata refreshes, and
+built-ins retain precedence on collisions. Prompt entries carry explicit source
+attribution so refresh can remove them without removing built-ins or skill entries.
+
+Tests cover a delayed native module added after initialization, removal on the
+next reload, refreshed contribution metadata, collision precedence, and removal
+of all contributions. This does not verify cache invalidation for edited native
+modules. The first CI run exposed a startup test double without setCommands;
+that double now implements the exercised popup interface, and all seven startup
+lifecycle tests pass. Final full CI: 2,227 Bun, 71 EoH, and 30 autoresearch tests
+(2,328 total), zero failures. Logs: `extension-reload-ci.log` and
+`extension-reload-ci-final.log` under `/home/seman/.cache/logician-validation/`.
+
+## Remove duplicated tool instructions from the default prompt (2026-12-11)
+
+The generic tools section now covers schema discovery and the injected MCP
+workflow only. Archive/SQLite syntax, pagination, and overwrite rules already
+live in the read/write schemas, which remain unchanged. Removed a Logician-only
+centralized-logger requirement from the generic critical policy; it could
+incorrectly constrain programs the agent writes for other projects. Verification,
+user-work preservation, instruction authority, and cancellation policies remain.
+
+The two edited sections decreased from 380 to 136 whitespace-delimited words
+(244 fewer). This is a source-text measurement, not token or latency evidence.
+All eight prompt tests pass. The real CLI scripted smoke matches 10/10 expected
+outcomes (four positives, six controls). Report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-O4Y7ZB/smoke-report.json`.
+Log: `/home/seman/.cache/logician-validation/lean-tool-prompt-smoke.log`.
+No live-model quality claim is made: a bounded endpoint check refused connection.
+
+## Isolate optional extension activation and cleanup failures (2026-12-11)
+
+Native factories are now awaited. If activation throws or rejects, the loader
+invokes its synchronous cleanup and removes its tools, commands, lifecycle
+handlers, and shared-channel subscriptions even when that cleanup throws.
+Each activation has a unique ownership token so two same-named extension files
+cannot remove one another's registrations. Shared-channel subscriptions are
+tracked through an activation-owned facade over the shared bus.
+
+Destroy drains all registered cleanup callbacks, clears runtime registrations
+and bus listeners, then reports aggregated failures. Draining the callback list
+first makes repeated destroy idempotent after an error. This does not await
+extension background operations or establish cancellation of arbitrary external
+resources. Tests use real temporary native modules for asynchronous activation
+failure, throwing cleanup, same-name isolation, subscription rollback, and
+continued cleanup of subsequent extensions.
+
+All six focused activation/context tests pass. Full CI passes: 2,229 Bun,
+71 EoH, and 30 autoresearch tests (2,330 total), zero failures. Log:
+`/home/seman/.cache/logician-validation/extension-failure-isolation-ci.log`.
+
+## CLI help without interactive initialization (2026-12-11)
+
+Top-level --help/-h/help and --version now return before virtual-environment,
+trust, model, or TUI initialization. Exec and doctor expose focused help through
+--help/-h; help exec and help doctor work too. Exec's existing -- delimiter still
+belongs to its prompt parser. Version reads the TUI package metadata rather than
+a separate string. The README now describes optional memory/retrieval consistently
+and documents the CLI help entry points.
+
+Six real CLI subprocess checks from outside a project pass, with zero stderr and
+successful exit status. They cover root help, shorthand help, exec help, help exec,
+doctor help, and version. Full CI passes: 2,236 Bun, 71 EoH, and 30 autoresearch
+(2,337 total). Log: `/home/seman/.cache/logician-validation/cli-help-ci.log`.
+
+## Remove rendering demos from the coding command surface (2026-12-11)
+
+Removed /ask-preview and /spawn-test from the production catalog. Their hard-coded
+questionnaire and sample-task prompt handlers are gone, along with preview-only
+state in command dependencies, input dispatch, question events, and TUI composition.
+Real ask requests, plan approval, /spawn, and spawn_agents continue through their
+existing paths. The cancellation regression now checks matching question IDs
+without a separate preview mode; batch subagent rendering remains covered directly.
+
+The current extension runner already guards pending activation by generation;
+its real-module regression passes alongside this work. All 23 focused command,
+cancellation, subagent-transcript, and extension-cleanup tests pass. Full CI passes
+with 2,236 Bun, 71 EoH, and 30 autoresearch tests (2,337 total), zero failures.
+Log: `/home/seman/.cache/logician-validation/remove-demo-commands-ci.log`.
+
+## Keep connected-tool prompt guidance compact (2026-12-11)
+
+Replaced MCP name/description role inference and repeated tool-name lists with
+one bounded discovery policy. The prompt asks the agent to discover relevant
+capabilities, inspect schemas, prefer appropriate service context, and preserve
+permissions. It no longer guesses that a tool mentioning commands or context is
+a repository executor, or imposes a guessed ordering over local tools.
+
+The policy is absent with no MCP tools. For 1 versus 100 connected tools, the
+assembled generated prompt differs by only two count characters. Tests retain
+project instruction loading separately from generated policy assertions: an
+initial assertion included ancestor instructions that named the fixture tools;
+it now checks the generated section without weakening instruction loading.
+
+All 24 context tests pass. Real CLI smoke matches 10/10 expected outcomes;
+report: `/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-3OEyjf/smoke-report.json`.
+Final full CI passes: 2,238 Bun, 71 EoH, and 30 autoresearch tests (2,339 total).
+Logs: `mcp-guidance-context-tests-final.log`, `mcp-guidance-smoke.log`, and
+`mcp-guidance-ci-final.log` under `/home/seman/.cache/logician-validation/`.
+No live task-quality or latency improvement is established by these checks.
+
+## Align architecture prose with the optional workflow boundary (2026-12-11)
+
+Audited the overview, package inventory, memory component page, and README
+against current runtime composition and package exports. Removed stale ownership
+claims for AgentRuntime.memory, AgentCoordinator, default memory URL routing,
+and per-request memory injection. Diagrams now distinguish default coding runtime
+ownership from explicit extension activation. Package dependencies still include
+optional implementations and are documented as such; activation is not claimed
+to provide independent distribution.
+
+The memory page now distinguishes SDK eligibility, receipts, and shadow learning
+from the optional extension's explicit tools. The README package name matches
+@logician/log-tui. All nine runtime/TUI architecture checks pass. Documentation
+source paths verify 82 references across 30 pages, and the VitePress production
+build renders successfully. Logs: `optional-architecture-checks.log` and
+`optional-architecture-docs-build.log` under
+`/home/seman/.cache/logician-validation/`. The build retains a bundle-size warning;
+this documentation pass does not change runtime performance or model behavior.
+
+## Separate model experiments from coding kernels (2026-12-11)
+
+The default tool factory no longer registers completion and wait or receives the
+coding model configuration. The optional completion extension owns their explicit
+endpoint/model/chat-template configuration and separate lazy kernels. Coding eval,
+workpool, and Python commands remain available. SessionKernels moved into the eval
+feature so both hosts share conversation handoff and cancellation without an
+extension depending on the application layer. Changing conversations discards
+experiment handles; unload closes admission and requests kernel stop. Cleanup is
+synchronous and does not await exit; failures publish completion_cleanup_error.
+
+A real loopback-provider/kernel test checks no requests on activation or invalid
+input, successful completion and consumption, conversation handle isolation, and
+rejection after unload. The coding runtime test checks that changing its selected
+model leaves completion/wait absent and makes no experiment request. Standalone
+completion factories and their tests remain. All 11 focused completion tests pass;
+three session-kernel handoff checks also pass. Full CI: 2,240 Bun, 71 EoH, and
+30 autoresearch tests (2,341 total), zero failures. Final log:
+`/home/seman/.cache/logician-validation/optional-completion-ci-verified.log`.
+
+The first CI attempt caught the moved source path in the package docs; the next
+caught the obsolete default-completion expectation. Both were updated to the new
+ownership contract. Extension and kernel guides describe activation/accounting
+limits. The reasoning guide also no longer recommends removed pre-turn settings.
+
+## Verify the complete optional workflow boundary (2026-12-11)
+
+Expanded the real project-extension loader fixture to activate all six workflows
+together: memory, retrieval, advanced reasoning, heuristic evolution, autoresearch,
+and separate model experiments. It asserts all 13 tools and four commands, and
+that the same untrusted project activates none. Activation needs neither a model
+request nor a memory worker or embedding download. Feature execution continues
+to have separate focused tests; this fixture proves registration and trust gating.
+
+The runtime import-graph guard now also excludes autoresearch and the completion,
+wait, and completion-program modules, alongside memory, retrieval, reasoning,
+and heuristic evolution. The TUI's cross-package autoresearch guard remains.
+All 11 focused loader and architecture checks pass. Current real CLI smoke matches
+10/10 expected outcomes. Report:
+`/home/seman/.cache/logician-validation/prompt-simplification-tmp/logician-harness-smoke-CbMR4J/smoke-report.json`.
+Logs: `all-optional-boundary-tests.log` and `all-optional-boundary-smoke.log` under
+`/home/seman/.cache/logician-validation/`. Production source is unchanged since
+the preceding 2,341-test full CI; this pass changes regression coverage only.
+
+The model endpoint still refuses connections. Live current-source task quality,
+continuation/evaluator calibration, and the broader historical modernization
+verification remain unproven; passing these architectural checks does not replace
+them. Native edited-module reload and independent extension distribution also
+remain distinct from activation/removal coverage.
+
+## Reload edited extension entry files (2026-12-11)
+
+A real-loader regression first reproduced stale entry code after /reload:
+changing a command from original to updated still returned original. Loading an
+entry now uses its content hash as the ESM URL revision and clears the resolved
+entry's require cache, which Bun also uses for source loading. A URL revision
+alone did not fix the reproduced Bun failure. The same test now verifies edits
+and a revert, using a filename with spaces and a # character.
+
+This refreshes the entry file and factory-wrapper configuration; imported helpers
+retain normal module caching and need a restart after edits. ESM revisions may
+remain cached, so this is not a module-cache memory bound or full dependency-graph
+hot reload. The extension guide states those limits.
+
+All nine focused extension tests pass, including failure rollback, state,
+invocation context, pending-activation invalidation, and combined optional activation.
+Full CI passes: 2,241 Bun, 71 EoH, and 30 autoresearch tests (2,342 total), zero
+failures. Logs: `edited-extension-before.log` and `edited-extension-ci.log` under
+`/home/seman/.cache/logician-validation/`.
+
+## Preserve retrieval permissions through extension adapters (2026-12-11)
+
+The RAG extension now preserves its underlying tools' read-only classification:
+search/list are read-only, ingestion/deletion remain mutating. Memory's recall
+and memory_get declare read-only intent, while retain remains mutating. This
+metadata reaches the actual runtime Tool through native loading and adaptation.
+The permission engine continues to apply explicit deny rules before mode policy;
+Ask/Plan can admit read-only retrieval without admitting retention or deletion.
+
+All eight focused memory/retrieval/loading checks pass, including direct factory
+metadata and the combined native loader plus runtime adapter. Full CI remains
+2,241 Bun, 71 EoH, and 30 autoresearch tests (2,342 total), zero failures. Log:
+`/home/seman/.cache/logician-validation/optional-retrieval-policy-ci.log`.
+
+## Cancel optional retrieval before startup and retire blocked memory calls (2026-12-11)
+
+Memory tools now reject pre-aborted calls, close the shared worker generation on
+active cancellation, remove abort listeners on settlement, and reject canceled
+results. The next valid call may start a new worker. Unload disables the gateway
+and rejects retained tool/command references, preventing a removed extension from
+restarting its worker. Retain checks cancellation between batch items, and its
+standalone readOnly flag now correctly declares mutation.
+
+RAG rejects pre-aborted calls before lazy engine initialization and rejects a
+canceled result after execution. Its underlying pipeline does not expose an
+interrupt API, so in-flight operations may complete and ingestion is not rolled
+back. Memory cancellation also does not roll back completed writes. Canceling
+one memory call retires all requests sharing that serial worker; synchronous
+close requests termination without awaiting process exit. These limits are in
+the extension guide.
+
+All eight focused memory/RAG tests pass. A real blocked SDK fixture verifies
+cancellation rejection and a successful request through a fresh generation.
+Other cases verify pre-abort and retained references after unload. Full CI passes:
+2,244 Bun, 71 EoH, and 30 autoresearch tests (2,345 total), zero failures. Log:
+`/home/seman/.cache/logician-validation/optional-memory-cancellation-ci.log`.
+
+## Send optional workflow notifications through runtime events (2026-12-11)
+
+Native extension command and lifecycle contexts now deliver ui.notify through a
+host callback. Runtime composition maps that callback to ordinary Extension
+notice events, including warning-to-warn severity conversion. The existing TUI
+and headless event consumers receive those events without an extension-specific
+presentation path. An activation-owned UI facade suppresses notifications after
+unload or pending-activation invalidation; captured command handlers retain that
+facade instead of using an unrelated invocation UI.
+
+This repairs silent progress notifications from optional controllers such as EoH.
+It adds no interactive confirmation/input/selector implementation: those retain
+headless defaults. Core integration checks command/hook delivery and suppression
+after unload. A real project-extension/runtime-composition fixture checks all
+three notice levels. All four focused tests pass. Full CI passes: 2,246 Bun,
+71 EoH, and 30 autoresearch tests (2,347 total), zero failures. Log:
+`/home/seman/.cache/logician-validation/extension-notices-ci-final.log`.
+
+## Report extension failures without bypassing runtime presentation (2026-12-11)
+
+Factory-load, activation-cleanup, lifecycle-handler, and message-handler failures
+now use the extension host's error notification callback. Standalone runners
+without a notification host keep stderr diagnostics. Invalid default exports
+are reported as activation failures. Synchronous and asynchronous message-handler
+errors take the same route, while later callbacks remain runnable. A broken
+notification callback falls back to diagnostics rather than aborting remaining
+extension loading.
+
+The real project/runtime fixture loads an invalid factory beside a working
+extension, triggers failing lifecycle and synchronous/asynchronous message
+callbacks, verifies notices and continued command/handler execution, and asserts
+no direct console-error writes with a working host. Both notice integration tests
+pass; core failure/cleanup tests remain green. Full CI passes: 2,247 Bun, 71 EoH,
+and 30 autoresearch tests (2,348 total), zero failures. Log:
+`/home/seman/.cache/logician-validation/extension-error-notices-ci.log`.
+
+## Honor the explicit base prompt and refresh sustained runtime evidence (2026-12-11)
+
+The soak initially failed at step 1: its resource helper called standalone bash
+without an artifact owner but asserted an artifact ID. The helper now constructs
+its bash adapter with an explicit fixture-owned artifact store. Reports include
+up to 16 tool failures, with bounded result previews, rather than hiding the cause
+behind a generic terminal-state assertion.
+
+The next preflight completed all 120 steps but correctly failed its compaction
+coverage gate. Its workspace inherited about 219 KB of ancestor instructions,
+causing automatic compaction almost every turn and leaving manual checkpoints
+with no savings. Runtime construction also ignored its systemPrompt option. A
+real provider-request regression reproduced that omission; AgentRuntime now
+honors an explicit base prompt. Omitting it preserves normal prompt/instruction
+loading. Plugin, skill, and session additions remain separate. The soak explicitly
+records its fixture prompt, avoiding location-dependent ancestor instructions.
+The repaired 120-step preflight passes without relaxing compaction assertions.
+
+The subsequent source-pinned mixed run passed 1,000/1,000 turns in 523.821 seconds:
+
+| Observation | Result |
+| --- | --- |
+| Scripted HTTP requests | 2,000 |
+| Disk history restores | Three exact round trips, with provider-confirmed evidence |
+| Manual checkpoint compaction | 6,643 / 7,520 / 0 tokens saved |
+| Retained large output | 200 MiB foreground + about 125 MiB persistent-shell output |
+| Background jobs | 333 |
+| Completed task metadata | At most 64 retained; 77 evictions recorded |
+| Direct-process cancellation | 25 checks; p95 0.68 ms, maximum 1.13 ms |
+| Event-loop lag | p95 0.60 ms, maximum 29.64 ms |
+| Sampled descriptors | 17–21 during work; 14 after shutdown |
+| Sampled JS heap | 9.8–42.8 MiB |
+| Sampled RSS | 117.3–180.0 MiB; 250-turn medians 148.9 → 160.8 → 163.7 → 163.1 MiB |
+
+All resource, tool, recovery, and journal assertions passed. Start/end scoped
+fingerprints match across 952 source/manifest files. Source scope excludes native
+artifacts, external dependency contents, non-src assets, and symlinks. RSS flattened
+late in this finite workload; neither leak freedom nor a universal memory bound
+is proved. A forced-GC post-shutdown diagnostic is labeled separately in the report.
+Disk use was about 329 MiB, largely verified retained output. Turn latency includes
+two fixed 250 ms provider delays and is not live-model performance evidence.
+This run uses an explicit fixture prompt and changed artifact ownership, so it
+cannot establish an improvement over the older fixture's measurements.
+
+Full CI passes: 2,248 Bun, 71 EoH, and 30 autoresearch tests (2,349 total).
+Logs under `/home/seman/.cache/logician-validation/`: `custom-system-prompt-before.log`,
+`custom-system-prompt-ci.log`, `simplified-runtime-soak.log`,
+`simplified-runtime-soak-preflight.log`, `simplified-runtime-soak-preflight-fixed.log`,
+and `simplified-runtime-soak-1000.log`. Final report:
+`prompt-simplification-tmp/logician-harness-soak-bDy3H9/soak-report.json` under that
+directory; derived summary: `simplified-runtime-soak-summary.json`.
+
+## Refresh repeated goal crash recovery on the simplified source (2026-12-11)
+
+The real HTTP goal recovery integration passed 1,000/1,000 repetitions in 219.59
+seconds: 500 orderly interruptions/restores and 500 SIGKILL/fresh-process restores.
+Each case checks admitted-attempt persistence, paused restoration, explicit resume,
+checkpoint evidence reaching the provider, final filesystem contents, achieved
+state with the original objective and attempt count, and upstream disconnect of
+the interrupted request. SIGKILL occurs after the admitted attempt is on disk;
+this does not test power loss, torn atomic rename, or exactly-once external effects.
+
+The source fingerprint from the preceding 1,000-turn soak, an in-run observation,
+and the post-run observation all match:
+`17ae7d239ac1ac6218bd2e8609034c3ec2eb02158fdcdf2ef30d193c3452c645`
+across 952 selected source/manifest files. External dependencies, native artifacts,
+non-src assets, and symlinks are outside that scope. Matching observations do not
+prove the absence of transient reverted edits. No source edits were made in this
+validation pass.
+
+A fresh real CLI smoke run also matches 10/10 expected outcomes. Its report is
+`prompt-simplification-tmp/logician-harness-smoke-gws0dm/smoke-report.json` under
+`/home/seman/.cache/logician-validation/`. Logs there:
+`simplified-goal-recovery-1000.log` and `simplified-current-smoke.log`; scoped
+manifests: `simplified-goal-recovery-source-start.json` (in-run observation) and
+`simplified-goal-recovery-source-end.json`. Latest full CI remains 2,349 tests.
+The local live-model endpoint still refuses connections. Repetition verifies
+these short-fixture invariants, not prolonged goal behavior or evaluator calibration.
+
+## Make real PTY input measurements reproducible from the checkout (2026-12-11)
+
+Moved the previous external PTY probe into portable repository tooling:
+`bun run bench:pty-input -- --output <artifact-directory>`. The Python driver uses
+repository-relative paths and the actual InputBar/TUI frame pipeline. It fixes
+terminal dimensions at 120×40, alternates insert/backspace at 20 ms arrival spacing,
+checks input state at each render-end acknowledgement, and excludes 20 warmup
+keys before recording 100 keys at each of 0, 600, and 2,500 synthetic turns.
+
+The driver bounds traces at 16 MiB per case, requires acknowledgements within
+15 seconds, and gives child shutdown two seconds before SIGKILL. Reports retain
+raw samples, traces, Bun/Python/platform metadata, driver/probe hashes, and a scoped
+source manifest with matching pre/post fingerprints. Driver/probe hashes cover
+the tooling outside the package-source fingerprint. No performance threshold is
+used as a correctness gate.
+
+The final observation measured p95 2.1535 / 2.3048 / 2.3218 ms respectively;
+all 300 measured keys passed state/render checks. The largest transcript contains
+about 16.1 million synthetic content characters. This measures stdin through
+render-write acknowledgement, excluding initial transcript rendering and terminal
+emulator painting; it is not full application/model latency or a controlled
+comparison with the older external probe.
+
+Python Ruff checks and explicit TypeScript Biome checks pass. Full CI passes
+unchanged at 2,349 tests. Report:
+`/home/seman/.cache/logician-validation/simplified-pty-input-final/pty-input-report.json`.
+Logs: `simplified-pty-input-final.log` and `pty-benchmark-command-ci.log` under
+`/home/seman/.cache/logician-validation/`. Source fingerprint:
+`8a58c98f8595050b114f242a5e29f035071f7c357840e590069ac835268750ab`.
+
+## Reconcile simplification acceptance evidence and live-model availability (2026-12-11)
+
+Audited the current default/optional boundary, loader/UI lifecycle tests, prompt
+and startup changes, coding execution/recovery, and PTY measurements against the
+selected small-coding-workflow direction. Modernization Status now maps each to
+its authoritative check and limits. Historical soak references in the summary
+matrix no longer stand in for current-source observations. The major composition
+and input-routing modules were checked by responsibility; line count alone does
+not justify another facade or arbitrary file split.
+
+Read-only global configuration inspection found a second configured endpoint
+origin at 127.0.0.1:8787 for headroom/legroom, in addition to 127.0.0.1:8080.
+Bounded model-catalog requests to both failed to connect. Only origin/model
+metadata was printed, not credential values. A working base URL/model has been
+requested for the remaining live task comparison and evaluator calibration.
+These remain unproved, and this audit does not mark the full goal complete.
+No runtime source changed; latest full CI remains 2,349 passing tests.
+
+## Close native contribution admission at unload (2026-12-11)
+
+A real native-module regression reproduced retained tool references executing
+after destroy and a later activation. The runner now wraps registered tools and
+commands with the activation's existing generation/lifetime guard. Stale tool
+calls return an error result; stale commands return an unloaded message. Fresh
+contributions remain usable. Tool admission also rejects a pre-aborted signal
+before extension code runs. Active operations still require feature-owned
+cancellation/cleanup; this does not add awaited extension shutdown.
+
+The regression uses an execution counter across old and fresh activation
+references, so notification suppression alone cannot satisfy it. All 13 focused
+extension, runtime-notice, and project-loader tests pass. The earlier adapter
+signal test now expects pre-canceled work to reject rather than enter the tool.
+
+The first full CI attempt caught a missing test-side undefined guard. The next
+passed all 2,249 Bun tests but was terminated by SIGTERM before Node suites ran;
+its process handle was subsequently absent. A fresh full run with extension test
+state isolated under the validation cache completed successfully: 2,249 Bun,
+71 EoH, and 30 autoresearch tests (2,350 total). Logs under
+`/home/seman/.cache/logician-validation/`: `extension-admission-before.log`,
+`native-extension-admission-focused.log`, `native-extension-admission-ci-final.log`,
+and `native-extension-admission-ci-complete.log`. The earlier soak/recovery/PTY
+measurements retain their recorded source fingerprints; this gate does not
+retroactively rerun them after the admission change.
+
+## Live-validation blocker audit (2026-12-11)
+
+After the completed 2,350-test native-admission CI run, re-resolved both global
+and project model configuration and made bounded model-catalog requests. Both
+still resolve to the same unavailable origins, 127.0.0.1:8080 and 127.0.0.1:8787.
+No alternate project endpoint was found. The working base URL/model request is
+still pending. No live inference or endpoint provisioning was performed.
+
+The implementation, extension boundary, major composition/input ownership,
+architecture prose, scripted reliability, repeated recovery, and reproducible
+PTY checks have concrete evidence. Current-source task comparison, representative
+live latency/recovery, continuation calibration, and evaluator calibration remain
+unproved. The same external prerequisite has persisted across multiple goal
+continuations. Further scripted repetition or unrelated code changes cannot
+establish those remaining live outcomes. Record the goal as blocked rather than
+complete, retaining the full objective and the existing worktree for resumption.
+
+## Apply queued steering before admitting more tools (2026-12-12)
+
+Previously, steering submitted during tool execution waited for the entire
+assistant-requested batch to execute. Tool admission now polls the existing
+steering hook serially before starting each top-level call. Once input is
+captured, remaining unstarted calls receive explicit skipped results. Active
+parallel calls and their nested composition finish normally. Preflight hooks and
+permission checks still occur before batch execution; this change does not make
+them interruptible by queued steering.
+
+Results remain paired and ordered for every assistant call. Steering is recorded
+after those results, before the next request, so cancellation or an iteration
+limit cannot silently discard captured input. A captured instruction takes
+precedence over tool termination, and the next queue message retains one-at-a-time
+delivery. Skipped calls do not consume execution evidence or increment the tool
+failure counter. Immediate steering cancellation and idle follow-ups keep their
+existing mechanisms.
+
+Seven new regression checks cover sequential and bounded parallel execution,
+nested composition, cancellation, the iteration limit, termination and a real
+loopback HTTP session. The HTTP check uses the public AgentSession queue and real
+provider adapter, inspects the next requests, and requires a completed terminal
+event and idle session. Disabling the new phase wiring reproduces the failures.
+These are deterministic harness checks, not live-model task-quality evidence.
+
+Final full CI passes: 2,259 Bun tests, 71 EoH tests and 30 autoresearch tests
+(2,360 total), with package types, lint/formatting, dependency/cycle checks and
+documented source paths. Log: `/tmp/logician-steering-ci-final.log`.
+
+## Bound discovery selection and retain default-tool identity (2026-12-12)
+
+Tool search now includes display labels and compact prompt snippets, gives exact
+dispatch names priority, and passes the requested limit into ranked selection.
+A bounded heap avoids sorting and materializing every result when only a few are
+needed. Score accumulation remains proportional to matching postings. Unlimited
+search retains full ordering. ToolRouter now projects default visibility once
+per tool, preserving identities and discovery across unrelated catalog changes
+without mutating caller-owned metadata. The new refresh regression failed before
+that fix.
+
+The offline default-catalog profile is reproducible with
+`bun run bench:default-tools`; scaled synthetic retrieval remains available with
+`bun run bench:tool-discovery`. Three isolated runs per query implementation,
+source fingerprints, default schema sizes and scope limitations are recorded in
+`docs/design/tool-discovery-measurements.json` and explained in
+`docs/design/tool-discovery.md`. This measures lexical retrieval and registry
+payloads, not live-model quality or provider-token savings.
+
+Full CI passes with 2,265 Bun, 71 EoH and 30 autoresearch tests (2,366 total),
+including workspace type checks, lint/formatting, dependency/cycle gates and
+documented source paths. Log: `/tmp/logician-discovery-ci.log`. The broader
+improvement goal remains active; these checks do not establish completion of
+startup, library organization, context efficiency or real-task quality work.
+
+## Separate tool-library imports and defer idle process storage (2026-12-12)
+
+Default ask/todo assembly now has its own coding-tool module; delegation's default
+factory lives with the delegation feature. The old builtin-blocks entry point
+remains a compatibility facade. A focused core cancellation export and direct
+configuration-contract imports stop tool-library consumers from loading the
+whole agent engine through utility, transport and hook-adapter imports.
+
+The static workspace closure of default-tools drops from 263 modules to 121,
+including a reduction from 115 core modules to three. Fresh-process import-only
+measurements, limitations, source fingerprints and the reproducible
+`bun run bench:module-loading` command are documented in
+`docs/design/module-loading.md` and `docs/design/module-loading-measurements.json`.
+This is a library-import result, not a full TUI startup speedup. The default-tool
+catalog and serialized definition sizes remain unchanged in the offline profile.
+
+An isolated subprocess test exposed eager background-task storage as well as hub
+storage creation. Both managers now defer directory creation until first use;
+ToolRouter reserves its unique hub path in memory. Tests verify no idle process
+storage, actual first-use logs and private directory modes, pre-launch validation
+and cancellation, explicit background log paths, independent runtime ownership
+and shutdown. Five new tests pass. Full CI passes with 2,270 Bun, 71 EoH and 30
+autoresearch tests (2,371 total), including types, lint/formatting, dependency/cycle
+gates and documented source paths. Log: `/tmp/logician-module-loading-ci.log`.
+The broader harness improvement goal remains active.
+
+## Correct grep request semantics and use engine-provided context (2026-12-12)
+
+Grep now preserves prepared ignoreCase, applies case precedence to resource
+searches, honors resource skip/context, advertises limit, and validates numeric
+and boolean options before resource work. File ranges filter before pagination;
+streaming rg stops admitting buffered extra matches at the page limit while
+retaining the selected page's following context. Argument/schema handling,
+native adaptation, rg process ownership and pure rendering now have separate
+modules behind the existing public search entry point. Cached path metadata
+replaces per-match stat calls, and context rendering no longer reads/splits
+entire source files.
+
+Oversized-file tests exposed a native metadata gap: successful prefix reads were
+not included in skippedOversized. A rebuild confirmed the behavior rather than
+fixing it. The additive prefixLimited field now identifies partial reads. The
+runtime uses streaming rg for explicit oversized files and retries incomplete
+native directory results when the requested match budget remains unfilled.
+Tests require finding the only match beyond the native prefix in both modes.
+
+The reproducible `bun run bench:grep` fixture verifies 100 matches in a
+3,244,200-byte file. Five paired retained samples after warmups show median
+native context-search latency of 3.66 → 1.56 ms and multi-path latency of
+9.76 → 8.82 ms. Individual samples, scope, source/binding fingerprints and the
+updated default-catalog profile are in `docs/design/grep-measurements.json`;
+`docs/design/grep-tools.md` documents contracts and remaining limits. These are
+local tool measurements, not live agent quality or process-wide memory bounds.
+
+Seven new runtime regressions pass. Full CI passes with 2,277 Bun, 71 EoH and
+30 autoresearch tests (2,378 total), including type/lint/formatting, architecture
+and documentation gates. All 143 native unit tests also pass after rebuilding
+the bindings. Logs: `/tmp/logician-grep-ci.log` and
+`/tmp/logician-native-prefix-tests.log`. The broader goal remains active.
+
+## Bound rg records before JSON parsing while retaining long-line previews (2026-12-12)
+
+The rg adapter no longer hands arbitrary-length readline records to JSON.parse.
+An incremental preview decoder retains short text/base64 line prefixes, discards
+unused submatch arrays and caps reconstructed metadata at 65,536 UTF-16 units.
+Paths and line numbers remain intact. A size-checked fast path handles complete
+small frames; the streaming path carries UTF-8 and JSON escape state across
+chunks. Decode/metadata failures terminate the owned process and return failed
+tool results instead of successful empty searches. Page completion stops decoding
+buffered records as well as further input.
+
+Seven decoder checks and two real-tool regressions cover the behavior, including
+a 12 MiB matching line with a similarly large submatch and a malformed-output
+subprocess. The line still returns its labeled truncated preview and following
+context. Ordinary-search latency is rechecked with `bun run bench:grep`; results,
+source fingerprints and scope are recorded in
+`docs/design/grep-json-measurements.json` and `docs/design/grep-json-records.md`.
+These bound record reconstruction, not total RSS or external process memory.
+
+Full CI passes with 2,286 Bun, 71 EoH and 30 autoresearch tests (2,387 total), plus
+types, lint/formatting, dependency/cycle, architecture and documentation gates.
+Log: `/tmp/logician-grep-json-ci.log`. The broader improvement goal remains active.
+
+## Package consolidation (2026-12-12)
+
+Reduced the workspace from ten packages to six by keeping package boundaries for
+an embeddable engine, application composition, terminal executable, native build,
+heavy retrieval dependencies, and evaluation tooling. Compaction and bitmap
+compaction now belong to core's context module; research workflows belong beside
+their runtime extensions. No compatibility packages or forwarding barrels remain.
+
+The compaction move removes the surrogate message/provider contracts and the
+backend double cast. Canonical core contracts now cross context/provider/session
+boundaries directly. Core's only workspace dependency is the native binding.
+Autoresearch tool wrappers now live with their workflow, removing a feature/tools
+cycle exposed by the existing architecture checks. Dashboard assets and all 101
+Node workflow tests moved with the workflows. Root CI retains both Node suites.
+The unused root tsconfig.base.json and four package configurations were retired.
+Default startup import checks follow feature paths rather than old package names.
+
+Untracked or local files from retired package directories were preserved intact
+under /tmp/logician-retired-compaction-6jdyguq6 and
+/tmp/logician-retired-workflows-2bng631l. Historical benchmark snapshots above
+retain their original package names; they describe the source measured then.
+
+Validation: full `bun run ci` passed after consolidation: workspace type checks,
+lint and warning ratchet, formatting, dead-code/dependency checks, documented
+source paths, 2,286 Bun tests and 101 Node workflow tests (2,387 total). Focused
+core/runtime architecture and optional startup checks also passed (16 tests).
+Full CI output: `/tmp/logician-architecture-ci-final.log`.
+
+## Explicit package interfaces and legacy removal (2026-12-12)
+
+Core and runtime no longer export arbitrary source files through wildcard
+subpaths. Core's package interface is 18 explicit entries, including focused
+configuration, model, cancellation, acceptance, and context-compaction modules.
+The root interface owns shared public contracts and the registry. Removed the
+unused flattened aliases rather than adding compatibility wrappers. Updated all
+workspace consumers, including literal dynamic imports, types and benchmarks.
+A workspace contract test checks these consumers against explicit exports.
+White-box extension integration tests use explicit relative implementation paths;
+they do not cause private helpers to become package entry points.
+
+Removing wildcard entry points made the dead-code checker report previously
+hidden source. The unused legacy EohSession, dashboard, session persistence,
+compaction helpers, assets and their old JSONL-only types have been retired.
+Their 48 tests were removed with that implementation; the active file-based EoH
+controller and evolution engine retain their tests. Remaining Node workflow
+suites contain 53 tests. Retired files are preserved in
+`/tmp/logician-retired-eoh-legacy-0yo3njvl`.
+
+The documented SDK RAG URL handler is a real opt-in interface, so it moved into
+`features/rag/protocol.ts` and gained the explicit
+`@logician/log-runtime/optional/rag-protocol` export. It retains lazy retrieval
+loading and remains absent from default startup. Internal tool execution now
+receives its nested batch executor from the batch module, removing the
+batch/execution circular module import while preserving recursive tool behavior.
+Nine existing nested-accounting and steering tests pass after the change.
+
+Import verification still proves truncation/transport avoid the engine barrel
+and default tools avoid compaction, providers, persistence and delegation. A
+fresh-process import measurement (15 measured samples after two warmups) found
+truncation reaches 3 workspace modules (p50 3.977ms), and default tools reach 126
+(p50 34.441ms). These are current observations, not a speedup claim. Raw results:
+`/tmp/logician-explicit-exports-imports.json`.
+
+Final verification after legacy removal: `bun run ci` passed with 2,287 Bun tests
+and 53 Node workflow tests (2,340 total), all workspace type checks, lint/ratchet,
+formatting, dead-code/dependency/cycle checks, architecture contracts, and source
+path checks. Log: `/tmp/logician-exports-ci-verified.log`. `git diff --check` also
+passed. This supersedes the pre-retirement test count; the 48 removed tests
+belonged exclusively to the retired implementation.
+
+## Tool registration lifecycle correctness (2026-12-12)
+
+The in-place registration path previously retained discovery promotion and
+cache entries when a different tool replaced an existing name. It also allowed
+retired in-flight calls to overwrite results cached by the replacement. The
+registry now resets promotion and invalidates only that tool's cache entries on
+replacement/removal. Private registration identities fence late cache writes,
+including removal followed by reuse of the exact same object. Running calls
+retain their original result; they simply cannot update the current cache.
+Unchanged object registration preserves discovery/cache state and skips index
+reconstruction.
+
+Cache invalidation matches stored tool names exactly rather than using a key
+prefix; it cannot accidentally invalidate a similarly prefixed tool. Removal
+uses the existing byte-accounting path and does not count as LRU eviction.
+Regression coverage exercises replacement schema visibility, cached results,
+unchanged registration, old/new execution overlap, object reuse after removal,
+exact-name invalidation, unrelated results, and released retained bytes.
+
+Validation: full `bun run ci` passed with 2,291 Bun tests plus 53 Node workflow
+tests (2,344 total), including type, lint/ratchet, formatting, dependency/cycle,
+source-path and architecture checks. Focused registry/cache/search tests: 43 pass.
+Default-tool benchmark still resolves AST grep, AST edit, sandbox and file diff
+to the intended first result. Logs: `/tmp/logician-tool-lifecycle-ci.log` and
+`/tmp/logician-tool-lifecycle-defaults.json`. `git diff --check` passed.
+
+## Unified grep targets and page ownership (2026-12-12)
+
+Removed the duplicate internal-resource resolution branches from the public grep
+factory. They previously treated an entire semicolon list beginning with a URL
+as one resource, returned early at the first virtual source, and applied one URL
+label to unrelated file results. Targets now resolve once, before search, with
+per-target labels, authoritative filesystem kinds, independent repeated-file
+ranges and proper relative session-cwd resolution.
+
+Native content/filesystem and ripgrep adapters now return bounded raw pages,
+including consumed skip count. Backend errors propagate to one failed-tool-result
+handler. A coordinator owns the global skip/limit and one output rendering pass.
+Mixed targets retain input order; distinct filesystem-only targets preserve the
+one-process ripgrep path. No temporary files, subprocess per virtual resource,
+new dependency, or new public export was introduced.
+
+Nine behavior regressions cover mixed order, global pagination/context, local and
+backed labels, directory-backed children, repeated selectors, invalid later
+targets, relative default cwd, and shared output truncation. Existing search,
+range/context, oversized-prefix fallback and bounded JSON decoder tests continue
+to pass. Offline grep benchmark still verifies 100 matches in each native and
+multi-path profile; raw measurements: `/tmp/logician-multi-search-bench.json`.
+These measurements do not claim a task-quality or end-to-end latency gain.
+
+Final validation: full `bun run ci` passed with 2,300 Bun tests and 53 Node
+workflow tests (2,353 total), including type checks, lint/ratchet, formatting,
+dependency/cycle checks, documented paths and architecture contracts. Final log:
+`/tmp/logician-multi-search-ci-final.log`. `git diff --check` passed.
+
+## Current-source acceptance and endpoint audit (2026-12-12)
+
+Reviewed the full objective against the harness comparison's acceptance criteria
+and updated Modernization Status with the package consolidation, explicit
+interfaces, current tool/discovery/search ownership, request-level steering,
+latest full CI and measurement limits. Removed stale current-suite counts and
+kept earlier soak/recovery/PTY runs explicitly tied to their historical source
+fingerprints rather than relabeling them as current measurements.
+
+A fresh real CLI scripted evaluation matched 10/10 expected outcomes (four
+positive scenarios and six negative controls), report
+`/tmp/logician-harness-smoke-o7vuFu/smoke-report.json`, command log
+`/tmp/logician-current-harness-smoke.log`. These are controlled provider responses,
+not live-model quality evidence. Current production source retains the completed
+2,353-test CI gate from `/tmp/logician-multi-search-ci-final.log`.
+
+Re-resolved global and project configuration through the real config loader:
+default-model uses origin http://127.0.0.1:8080; headroom and legroom use
+http://127.0.0.1:8787. No model/base-URL environment override was present.
+Bounded requests to both /v1/models endpoints failed with ECONNREFUSED. Printed
+only model/origin metadata, not credentials. Requested a working base URL/model
+for current-source matched task trials, continuation/evaluator calibration, and
+representative live latency/recovery. These outcomes remain unverified, and the
+full objective remains active. This is the first fresh blocker audit after the
+completed architecture/tool improvements; no blocked status was set here.
+
+## Restore live validation through Intel Strata (2026-12-12)
+
+The user supplied Intel's Tailscale address and bearer credential. The service
+at http://100.102.123.74:8080 authenticated /v1/models and advertised
+qwen3.8-flash-next-iq3_xxs. A tiny inference returned OK in 255 ms. The public
+CLI lacked bearer configuration despite the backend supporting custom headers;
+added process-only LOGICIAN_API_KEY translation through existing streamOptions.
+The value is not a persisted config key and is excluded from settings/source
+and provenance. Unit coverage verifies this behavior. Documentation describes
+CLI and explicit SDK header ownership; no credential was written to the repo.
+
+A real CLI calculator smoke passed both graders in 8.463 seconds. Then 18 live
+trials compared Minimal and Auto over three pinned tasks, three repetitions per
+profile/task, fresh workspaces and alternating order. The 954-file source and
+manifest fingerprint matched at start/end. Both profiles used the same explicit
+iteration/output/context/time budgets, with continuation and compaction off.
+No aggregate token budget or independent model-build attestation was enforced.
+
+Original grades: Minimal 6/9, Auto 8/9. The refactor naming grader required the
+literal text `function parse`, rejecting a valid shared helper named
+readConfigFromEnv. Replaced that requirement with task-specific delegation
+inspection, accepting ordinary/arrow wrappers or delegation to an existing
+exported reader. Six controls accept valid shapes and reject unused declarations,
+distinct helpers and recursion. This is not general program equivalence.
+
+All 18 saved workspace snapshots were checked against original provenance. The
+six refactor workspaces were reassessed with the corrected rule; no model rerun
+or workspace/report mutation occurred. Reassessed counts are Minimal 7/9 and
+Auto 8/9. The remaining three slug failures modified tests/README outside allowed
+scope, so they remain failed despite passing resulting test commands. Median
+trial durations were 19.833 s and 18.220 s respectively, with zero timeouts.
+These small trials do not establish a reliable profile advantage or parity.
+
+Portable evidence: docs/design/intel-live-validation-measurements.json and
+intel-live-validation-2026-12.md. Raw original runs, transcripts, snapshots,
+original/corrected corpus and explicit regrading metadata are retained under
+outputs/intel-live-2026-12-12/; the smoke is in
+outputs/intel-live-smoke-2026-12-12/. Exact-key scans found no retained credential
+in the run artifacts. Live continuation/evaluator calibration, eager/deferred
+outcome comparisons, sustained live recovery and held-out tasks remain open.
+
+Final Intel/auth/grader gate: full `bun run ci` passed 2,307 Bun and 53 Node
+workflow tests (2,360 total), all types/lint/ratchet/format/dependency/cycle and
+architecture/source-path checks. Log: `/tmp/logician-intel-ci-final.log`.
+`git diff --check` also passed.
+
+## Consolidate the product and rename maintained native crates (2026-12-12)
+
+Combined core, runtime, TUI, retrieval and evaluation into @logician/logician.
+Only @logician/log-natives remains a separate workspace package because it owns
+an independent Rust/N-API build. Retrieval's heavy dependencies are optional;
+evaluation lives under tools/evaluation. CLI/headless ownership was moved out of
+presentation into src/cli. Internal imports, assets, build/release scripts,
+workflows, tests and current documentation follow the unified layout. No old
+package forwarding wrappers or compatibility aliases were introduced.
+
+Module-layer/cycle and presentation/import checks replace package-name
+assumptions. The stricter engine/evaluation compiler rules remain a scoped
+overlay. All seven maintained native crates now use log-* names, including
+Cargo/lockfile/Rust references and Bazel labels; upstream attribution/licenses
+and original fixture content remain. Full Cargo tests passed: 1,353 tests.
+The native addon rebuilt and loaded successfully. Full TypeScript CI passed
+2,308 Bun plus 53 Node workflow tests (2,361 total), alongside static checks.
+
+Standalone Linux x86-64 build and isolated release-archive verification passed.
+The scripted CLI harness passed 10/10 serially after native compilation. An
+initial overlapping build/smoke attempt had two transient native-binding load
+failures and was retained as diagnostic evidence. Direct CLI entry, corpus
+validation, frozen-lock installation, current import/catalog benchmarks and
+source-path checks passed. A stale checkout-owned local command symlink was
+repaired to point at the new verified executable.
+
+A real Intel calculator smoke also passed independent test/scope graders in
+7.835 seconds. Its scoped source hashes matched start/end, and the supplied key
+was absent from retained artifacts. This one task does not replace the earlier
+matched profile study or establish a speedup. Detailed rationale, checks,
+measurement provenance and preserved original-state locations are in
+architecture-consolidation-2026-12.md and consolidated-layout-measurements.json.

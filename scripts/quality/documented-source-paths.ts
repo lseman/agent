@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 const root = resolve(process.argv[2] ?? resolve(import.meta.dir, "../.."));
 const suffixes = new Set<string>();
 let sources = 0;
-for await (const source of new Bun.Glob("packages/*/src/**/*.{ts,tsx}").scan(
+for await (const source of new Bun.Glob("packages/*/{src,tools,scripts}/**/*.{ts,tsx}").scan(
 	root,
 )) {
 	const parts = source.split("/");

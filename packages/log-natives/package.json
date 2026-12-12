@@ -2,14 +2,14 @@
 	"name": "@logician/log-natives",
 	"version": "0.1.0",
 	"private": true,
-	"description": "Native N-API bindings for pi-ast/pi-edit (forked from oh-my-pi's pi-natives)",
+	"description": "Logician native N-API AST, editing, search, tokenization and bitmap engines; forked from oh-my-pi",
 	"type": "module",
 	"main": "./index.js",
 	"types": "./index.d.ts",
 	"scripts": {
 		"build:if-needed": "bun scripts/build-if-needed.ts",
-		"build": "napi build --manifest-path ../../crates/pi-natives/Cargo.toml --package-json-path package.json --output-dir . --platform --release -- --locked",
-		"build:debug": "napi build --manifest-path ../../crates/pi-natives/Cargo.toml --package-json-path package.json --output-dir . --platform",
+		"build": "napi build --manifest-path ../../crates/log-natives/Cargo.toml --package-json-path package.json --output-dir . --platform --release -- --locked",
+		"build:debug": "napi build --manifest-path ../../crates/log-natives/Cargo.toml --package-json-path package.json --output-dir . --platform",
 		"typecheck": "tsc --noEmit"
 	},
 	"napi": {
@@ -23,6 +23,9 @@
 		]
 	},
 	"devDependencies": {
-		"@napi-rs/cli": "^3"
+		"@napi-rs/cli": "^3",
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
 	}
 }

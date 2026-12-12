@@ -6,7 +6,7 @@ description: Continuation tracking, the thread ledger, file checkpoints, and run
 # Durability & Recovery
 
 Logician does not keep a single monolithic execution ledger. Durability is
-split across a few focused, purpose-built mechanisms inside `log-core`,
+split across a few focused, purpose-built mechanisms inside the `engine/` module,
 each owning one kind of state.
 
 ::: tip Renamed from "Run Kernel"
@@ -38,7 +38,7 @@ durable store itself.
 ## Runtime shutdown
 
 Runtime shutdown is coordinated by
-`packages/log-runtime/src/application/lifecycle/runtime-lifecycle.ts`. It first cancels work
+`packages/logician/src/application/lifecycle/runtime-lifecycle.ts`. It first cancels work
 and ends plugin hooks, then attempts each registered resource cleanup in order,
 awaiting asynchronous operations including goal checkpoint flushing and kernel
 shutdown. One cleanup failure cannot skip later resources or turn-state reset.
@@ -46,7 +46,7 @@ The shared shutdown promise rejects with the original error, or an
 `AggregateError` containing all failures when more than one operation fails.
 
 Detached children registered by shell tools are owned by an asynchronous process
-scope (`packages/log-runtime/src/utilities/process-scope.ts`). Runtime turns, goal turns,
+scope (`packages/logician/src/utilities/process-scope.ts`). Runtime turns, goal turns,
 direct shell commands, and sandbox commands enter their runtime's scope. Stopping
 that runtime kills its registered children; it does not use process-wide cleanup.
 Inherited asynchronous work that registers a child after scope closure kills
@@ -100,7 +100,7 @@ then simply not captured for that frame.
 ## Compaction checkpoints
 
 When a transcript has been compacted repeatedly and keeps re-growing,
-`packages/log-compaction/src/context/checkpoint.ts` resets it to a small, structured
+`packages/logician/src/engine/context/compaction/history/checkpoint.ts` resets it to a small, structured
 handoff instead of compacting again. The current run's request is anchored before
 compaction and retained verbatim, including images. Ordinary compaction also
 re-inserts that request when its summary omitted it. Structured resets keep it
@@ -174,11 +174,11 @@ execution while mutations retain barriers.
 
 ## Sandbox ownership
 
-`packages/log-runtime/src/tools/sandbox.ts` owns tool arguments, user-selected
+`packages/logician/src/tools/sandbox.ts` owns tool arguments, user-selected
 defaults, timeout admission, and model-visible result formatting. Its internal
-modules keep isolation policy separate from execution: `packages/log-runtime/src/tools/sandbox/isolation.ts`
+modules keep isolation policy separate from execution: `packages/logician/src/tools/sandbox/isolation.ts`
 owns profile validation, Bubblewrap mount/namespace arguments, and the inherited
-environment allowlist; `packages/log-runtime/src/tools/sandbox/execution.ts`
+environment allowlist; `packages/logician/src/tools/sandbox/execution.ts`
 owns host versus isolated dispatch, temporary home lifetime, and cleanup.
 Detection and child-process collection retain their existing owners. The public
 tool module reexports existing profile, command-builder, and result contracts.
@@ -186,7 +186,7 @@ Ordinary host tools retain their own execution policies.
 
 ## Bash output ownership
 
-`packages/log-runtime/src/tools/bash/output.ts` owns completed capture flushing,
+`packages/logician/src/tools/bash/output.ts` owns completed capture flushing,
 output minimization, original-output artifact retention, truncation references,
 and exit-status formatting. The bash tool supplies its completed accumulator
 and process outcome through one preparation call. Process tracking, background

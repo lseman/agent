@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description"
-        content="How Logician is built: the package layout, the log-core harness loop, and how the TUI, log-runtime capabilities, and core engine fit together." />
+        content="Logician architecture: one application package, a separate native build, and clear engine, application, CLI and terminal modules." />
     <title>Architecture — Logician</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -55,365 +55,49 @@
         </div>
     </nav>
 
-    <!-- ══════════════════════════
-     HEADER
-══════════════════════════ -->
     <header class="arch-hero">
         <div class="container">
-            <div class="reveal">
-                <div class="hero-kicker">System design</div>
-                <h1 class="arch-title">How <span class="grad">Logician</span> is built</h1>
-                <p class="section-copy arch-lede">
-                    A TypeScript monorepo arranged as a fan-in: <code>log-core</code> — a lean agent engine
-                    with the client protocol built in — sits alone at the bottom with zero internal
-                    dependencies, four capability packages under <code>packages/</code> sit above it,
-                    <code>log-runtime</code> composes them all with every optional capability, and the
-                    terminal UI pulls it into one running process.
-                </p>
-            </div>
+            <div class="hero-kicker">System design</div>
+            <h1 class="arch-title">One application. <span class="grad">Clear modules.</span></h1>
+            <p class="section-copy arch-lede">Logician uses two workspace packages: the TypeScript application
+                and its native Rust build. Execution, product composition and presentation remain separate modules.</p>
         </div>
     </header>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     DIAGRAM
-══════════════════════════ -->
     <section class="section">
         <div class="container">
-            <div class="reveal">
-                <div class="section-tag">01 — Package map</div>
-                <h2 class="section-title">Seven packages, <span class="grad">one process</span></h2>
-                <p class="section-copy">Everything runs locally in a single Node process. No services to
-                    orchestrate — packages are TypeScript workspaces, not network boundaries. Four of them —
-                    <code>log-autoresearch</code>, <code>log-eoh</code>, <code>log-memory</code>, and
-                    <code>log-rag</code> — live together under <code>packages/</code>, one folder per
-                    capability package.</p>
-            </div>
-
-            <div class="diagram-frame reveal reveal-d1">
-                <img src="logician-architecture.svg"
-                    alt="Logician architecture: seven TypeScript packages in one Node.js process, four of them under packages, a detailed log-core harness loop, and a gated tool bus connecting external systems." />
+            <h2>Workspace packages</h2>
+            <div class="pkg-grid">
+                <article class="pkg-card" style="--accent:#38bdf8">
+                    <h3><code>@logician/logician</code></h3>
+                    <p>The engine, application, coding tools, integrations, CLI/TUI and evaluation tooling share one package.</p>
+                    <p>Retrieval libraries are optional dependencies. Memory, reasoning and research workflows activate explicitly.</p>
+                </article>
+                <article class="pkg-card" style="--accent:#fbbf24">
+                    <h3><code>@logician/log-natives</code></h3>
+                    <p>Rust N-API engines have a separate compiler and platform-specific binary artifact.</p>
+                    <p>The maintained crates use <code>log-*</code> names and retain upstream attribution and licenses.</p>
+                </article>
             </div>
         </div>
     </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     LAYERING / DEPENDENCY SHAPE
-══════════════════════════ -->
     <section class="section">
         <div class="container">
-            <div class="reveal">
-                <div class="section-tag">02 — Dependency shape</div>
-                <h2 class="section-title">A <span class="grad">fan-in</span>, not a stack</h2>
-                <p class="section-copy">Package dependencies converge on <code>log-runtime</code>, which is
-                    the only package that depends on every other feature package. <code>log-core</code> is
-                    the single dependency-free foundation underneath it:</p>
-            </div>
-
-            <div class="dep-graph reveal reveal-d1">
-                <div class="dep-row dep-row-top">
-                    <div class="dep-node dep-tui">tui</div>
-                </div>
-                <div class="dep-row dep-row-mid">
-                    <div class="dep-node dep-cap">log-runtime</div>
-                </div>
-                <div class="dep-row dep-row-mid">
-                    <div class="dep-node dep-coding">blocks/log-autoresearch</div>
-                    <div class="dep-node dep-coding">blocks/log-eoh</div>
-                    <div class="dep-node dep-coding">blocks/log-memory</div>
-                    <div class="dep-node dep-coding">blocks/log-rag</div>
-                </div>
-                <div class="dep-row dep-row-bottom">
-                    <div class="dep-node dep-core">log-core</div>
-                </div>
-            </div>
-
-            <ul class="dep-list reveal reveal-d2">
-                <li><code>log-core</code> is the sole foundation — zero dependencies on anything else in
-                    the workspace. It's the loop, harness, hooks, compaction, and tool registry, and now
-                    also carries the versioned client protocol (<code>system/types/types-protocol</code>)
-                    that every runtime and client speaks, since <code>log-protocol</code> merged into it.</li>
-                <li><code>packages/log-autoresearch</code> and <code>packages/log-eoh</code>
-                    each depend only on <code>log-core</code>, to drive their own experiment/evolution loops.</li>
-                <li><code>packages/log-memory</code>, <code>packages/log-rag</code>, and
-                    <code>log-eval</code> stand alone — no internal <code>@logician/*</code> dependencies of
-                    their own.</li>
-                <li><code>log-runtime</code> is the composition point: it depends on <code>log-core</code>
-                    and all four <code>packages/*</code> packages (<code>log-autoresearch</code>,
-                    <code>log-eoh</code>, <code>log-memory</code>, <code>log-rag</code>), and hosts every
-                    optional capability (reasoning, delegation, tasks, ask, RAG tools, and more) as one
-                    folder each under <code>capabilities/</code>.</li>
-                <li><code>tui</code> sits on top of everything it needs directly:
-                    <code>log-core</code>, <code>log-runtime</code>, <code>blocks/log-autoresearch</code>,
-                    and <code>blocks/log-memory</code> — reaching <code>blocks/log-rag</code> and
-                    <code>blocks/log-eoh</code> indirectly through <code>log-runtime</code>.</li>
+            <h2>Module ownership</h2>
+            <ul class="dep-list">
+                <li><code>src/engine/</code> owns the provider loop, sessions, contracts, policies and context.</li>
+                <li><code>src/application/</code>, <code>src/tools/</code> and <code>src/features/</code>
+                    compose the coding product and its integrations.</li>
+                <li><code>src/cli/</code> owns bootstrap and headless commands; <code>src/tui/</code>
+                    owns terminal presentation and UI coordination.</li>
+                <li><code>src/retrieval/</code> loads only when requested. <code>tools/evaluation/</code>
+                    contains developer runners, graders, corpora and fixtures.</li>
             </ul>
+            <p>Architecture checks enforce engine layers, module cycles, presentation ownership and lazy default loading.
+                Package names no longer stand in for these responsibilities.</p>
+            <p><a href="https://github.com/lseman/logician/blob/main/docs/architecture/packages.md">Read the package and module guide</a>.</p>
         </div>
     </section>
 
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     PACKAGE DETAIL CARDS
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">03 — Package detail</div>
-                <h2 class="section-title">What each <span class="grad">package</span> owns</h2>
-            </div>
-
-            <div class="pkg-grid reveal reveal-d1">
-
-                <div class="pkg-card pkg-card-wide" style="--accent:#58a6ff">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-core</code>
-                    </div>
-                    <div class="pkg-desc">Lean agent engine: loop, harness, hooks, compaction, tool
-                        registry — plus the versioned client protocol, since <code>log-protocol</code>
-                        merged into this package. Zero internal dependencies — the sole foundation.</div>
-                    <ul class="pkg-facts pkg-facts-cols">
-                        <li><code>runtime/harness</code> and <code>runtime/execution</code> drive the turn
-                            loop: intake → model call → tool execution → hooks → next turn.</li>
-                        <li><code>runtime/hooks</code> — pre/post-tool hook chains, budget tracking, hook
-                            metrics.</li>
-                        <li><code>runtime/compaction</code> — context compaction, run checkpoints, and
-                            recovery when a session approaches its token budget.</li>
-                        <li><code>capabilities/session</code> — the append-only thread ledger, file
-                            checkpoints, and cloud-sync exclusion markers.</li>
-                        <li><code>capabilities/tools</code> — permissions, tool-call parsing, the tool
-                            registry.</li>
-                        <li><code>control/</code> — guards and policy that enforce the loop; <code>system/types</code>
-                            holds the pure vocabulary (budgets, task ledger, acceptance config) both sides
-                            share without a circular dependency.</li>
-                        <li><code>system/types/types-protocol</code> — the versioned, UI-ready notification
-                            envelopes every runtime and client speaks; internal provider, hook, and tool
-                            events are translated before crossing this seam.</li>
-                        <li>Backend abstraction over any OpenAI-compatible API, with typed, retryable
-                            errors.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card pkg-card-wide" style="--accent:#22d3ee">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-runtime</code>
-                    </div>
-                    <div class="pkg-desc">Composes <code>log-core</code> into a running agent and hosts
-                        every optional capability, one folder per capability under <code>capabilities/</code>.
-                        The only package that depends on every other feature package, including all four
-                        under <code>packages/</code>.</div>
-                    <ul class="pkg-facts pkg-facts-cols">
-                        <li><code>capabilities/reasoning/</code> — SSR, Tree of Thoughts, Graph of Thoughts,
-                            Reflexion, Best-of-N, Self-Consistency, Auto-CoT, In-Context CoT, plus a shared
-                            base and registry.</li>
-                        <li><code>capabilities/delegation/</code> — subagent spawning and definitions.</li>
-                        <li><code>capabilities/tasks/</code> — todo tracking with status transitions.</li>
-                        <li><code>capabilities/ask/</code> — structured prompts back to the user
-                            mid-turn.</li>
-                        <li><code>capabilities/rag/</code> — retrieval-backed tools, the one place this
-                            package depends on <code>@logician/log-rag</code>.</li>
-                        <li><code>capabilities/tools/</code> — the built-in tool registry, assembling tools
-                            from every capability above.</li>
-                        <li><code>capabilities/memory/</code>, <code>lsp/</code>, <code>mcp/</code>,
-                            <code>skills/</code>, <code>interactions/</code>, <code>extensions/</code> — the
-                            remaining capability seams.</li>
-                        <li><code>runtime/</code> — the orchestration layer on top: agent bridge, tool
-                            router, session/transcript handling, configuration.</li>
-                        <li>Wires in <code>@logician/log-eoh</code> as one more opt-in capability.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card" style="--accent:#fbbf24">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-eoh</code>
-                        <span class="pkg-path">(<code>packages/log-eoh</code>)</span>
-                    </div>
-                    <div class="pkg-desc">Evolution of Heuristics (arXiv 2401.02051) — a standalone
-                        evolutionary optimization engine.</div>
-                    <ul class="pkg-facts">
-                        <li>Population management, evaluator, and compaction for evolving heuristics across
-                            generations.</li>
-                        <li>Own session logic, persistence, and dashboard.</li>
-                        <li>Depends only on <code>log-core</code>; wired in by <code>log-runtime</code> as
-                            one more capability. Opt-in, not on the critical path.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card" style="--accent:#f472b6">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-autoresearch</code>
-                        <span class="pkg-path">(<code>packages/log-autoresearch</code>)</span>
-                    </div>
-                    <div class="pkg-desc">Measured experiment loops: run, evaluate, keep or discard against
-                        a baseline.</div>
-                    <ul class="pkg-facts">
-                        <li>Depends only on <code>log-core</code> to drive experiment trials.</li>
-                        <li>Ported from <code>pi-autoresearch</code>; used for reproducible improvement
-                            loops rather than one-off runs.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card" style="--accent:#f59e0b">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-memory</code>
-                        <span class="pkg-path">(<code>packages/log-memory</code>)</span>
-                    </div>
-                    <div class="pkg-desc">Persistent, SQLite-backed memory. Stands alone — no internal
-                        <code>@logician/*</code> dependencies.</div>
-                    <ul class="pkg-facts">
-                        <li>Observation capture, consolidation, and lexical + semantic retrieval.</li>
-                        <li>Context injection back into the agent loop.</li>
-                        <li>Exposed to any MCP client via <code>@logician/log-memory-mcp</code>
-                            (<code>apps/log-memory-mcp</code>), independent of the TUI.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card" style="--accent:#38bdf8">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-rag</code>
-                        <span class="pkg-path">(<code>packages/log-rag</code>)</span>
-                    </div>
-                    <div class="pkg-desc">Hybrid retrieval. Stands alone — consumed by
-                        <code>log-runtime</code>, not the other way around.</div>
-                    <ul class="pkg-facts">
-                        <li>Dense + BM25 hybrid search with structural chunking and cross-encoder
-                            reranking.</li>
-                        <li>Query rewriting, source attribution, and context budgeting.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card" style="--accent:#fb7185">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/log-eval</code>
-                    </div>
-                    <div class="pkg-desc">Outcome-grounded evaluation runner for agent trials. Stands
-                        alone.</div>
-                    <ul class="pkg-facts">
-                        <li>Treats repository state and executable checks as authoritative.</li>
-                        <li>An agent's own completion claim is retained only as diagnostic evidence, never
-                            as the pass/fail signal.</li>
-                    </ul>
-                </div>
-
-                <div class="pkg-card pkg-card-wide" style="--accent:#8b5cf6">
-                    <div class="pkg-head">
-                        <span class="pkg-dot"></span>
-                        <code class="pkg-name">@logician/tui</code>
-                        <span class="pkg-path">(<code>apps/tui</code>)</span>
-                    </div>
-                    <div class="pkg-desc">The terminal UI. Streams model output, tool traces, and reasoning
-                        live to any VT100-compatible terminal — local, SSH, or tmux. Depends directly on
-                        <code>log-core</code>, <code>log-runtime</code>, <code>blocks/log-autoresearch</code>,
-                        and <code>blocks/log-memory</code>.</div>
-                    <ul class="pkg-facts">
-                        <li><code>layers/presentation</code> — rendering pipeline.</li>
-                        <li><code>layers/input</code> — keybindings, input bar, steering queue.</li>
-                        <li><code>layers/theme</code> — theme system, theme selector.</li>
-                        <li><code>layers/events</code> / <code>layers/core</code> — event plumbing, TUI core
-                            state machine.</li>
-                        <li><code>components/</code> — status bar, transcript display, MCP manager, reasoner
-                            selector, EOH panel, popups/overlays.</li>
-                        <li>Entry point handles <code>exec</code> and <code>doctor</code> CLI modes before
-                            booting the interactive TUI.</li>
-                    </ul>
-                </div>
-
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     HARNESS LOOP DETAIL
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">04 — The turn loop</div>
-                <h2 class="section-title">Inside the <span class="grad">harness</span></h2>
-                <p class="section-copy">Every turn moves through the same pipeline, whether it's a plain
-                    chat message, a tool call, or a subagent delegating back to its parent.</p>
-            </div>
-
-            <div class="diagram-frame reveal reveal-d1">
-                <img src="logician-harness-detail.svg" alt="Logician log-core harness detail: task-scoped initialization; steering and follow-up queues; context transformation; provider request, payload, and response hooks; streaming model generation with retry and compaction recovery; ordered tool batches with per-call permissions and hooks; context accounting; continuation, acceptance, reflection, and structured run outcomes." />
-            </div>
-
-            <ul class="dep-list reveal reveal-d2">
-                <li><strong>Task scope and intake</strong> — initializes the registry, result cache, system
-                    prompt, and task status, then drains steering at turn boundaries and follow-ups when the
-                    agent would otherwise become idle.</li>
-                <li><strong>Provider pipeline</strong> — context transforms run before transport conversion;
-                    request and payload hooks can modify provider options, and thinking, text, and tool-call
-                    deltas stream as ordered events.</li>
-                <li><strong>Recovery and compaction</strong> — retryable provider failures use bounded retry;
-                    context-full failures compact to a target budget and retry. Proactive compaction also runs
-                    while preparing a later turn.</li>
-                <li><strong>Tool batches</strong> — each call is prepared and permission-checked before
-                    internal and user hooks run. Parallel-safe calls execute concurrently around sequential
-                    barriers, while result messages retain the model's original order.</li>
-                <li><strong>Loop or finish</strong> — context accounting, diagnostics, refreshed configuration,
-                    and queued messages can continue the loop. Stop policies, acceptance verification,
-                    optional reflection, and structured task status determine the final run outcome.</li>
-            </ul>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     TOOL BUS / EXTERNAL SURFACES
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">05 — Outside the process</div>
-                <h2 class="section-title">The <span class="grad">tool bus</span></h2>
-                <p class="section-copy">Everything the agent can touch outside its own process goes through a
-                    typed tool call — visible, loggable, and gated by the permission mode.</p>
-            </div>
-
-            <div class="ext-grid reveal reveal-d1">
-                <div class="ext-card">
-                    <div class="ext-title">LLM backend</div>
-                    <div class="ext-sub">Any OpenAI-compatible API — local (llama.cpp) or hosted, swappable
-                        with a single config change.</div>
-                </div>
-                <div class="ext-card">
-                    <div class="ext-title">MCP servers</div>
-                    <div class="ext-sub">stdio and streamable-HTTP transports via <code>log-runtime/capabilities/mcp</code>.
-                    </div>
-                </div>
-                <div class="ext-card">
-                    <div class="ext-title">SearXNG</div>
-                    <div class="ext-sub"><code>web_search</code> / <code>web_fetch</code> against a local or
-                        remote SearXNG instance.</div>
-                </div>
-                <div class="ext-card">
-                    <div class="ext-title">Filesystem · Git</div>
-                    <div class="ext-sub"><code>bash</code>, ripgrep-backed <code>grep</code>, fd/find-backed
-                        <code>find</code>, and <code>git</code> status/diff/log.</div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     FOOTER
-══════════════════════════ -->
     <footer>
         <div class="footer-inner">
             <div>

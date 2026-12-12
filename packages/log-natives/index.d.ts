@@ -703,6 +703,8 @@ export interface GrepResult {
   limitReached?: boolean
   /** Number of files skipped because they exceed the size limit. */
   skippedOversized?: number
+  /** Whether any searched file was limited to its leading byte window. */
+  prefixLimited?: boolean
 }
 
 /** A single match in the content. */

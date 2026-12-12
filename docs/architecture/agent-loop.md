@@ -20,10 +20,10 @@ still follows the configured verification and allowed-failure policy.
 
 ## Session composition
 
-Applications use `AgentSession` from `@logician/log-core/session`. It owns the interactive lifecycle and invokes the lower-level functional harness for each prepared turn. The harness has no session state or reverse dependency. Applications can assemble reusable capability bundles with `defineHarnessModule()` instead of wrapping or subclassing the session:
+Applications use `AgentSession` from `@logician/logician/engine/session`. It owns the interactive lifecycle and invokes the lower-level functional harness for each prepared turn. The harness has no session state or reverse dependency. Applications can assemble reusable capability bundles with `defineHarnessModule()` instead of wrapping or subclassing the session:
 
 ```ts
-import { AgentSession, defineHarnessModule } from "@logician/log-core/session";
+import { AgentSession, defineHarnessModule } from "@logician/logician/engine/session";
 
 const diagnostics = defineHarnessModule({
   name: "diagnostics",

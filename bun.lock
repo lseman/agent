@@ -7,65 +7,9 @@
       "devDependencies": {
         "@biomejs/biome": "catalog:",
         "@types/bun": "catalog:",
-        "bun-types": "catalog:",
         "knip": "catalog:",
         "tsx": "catalog:",
         "typescript": "catalog:",
-      },
-    },
-    "packages/log-autoresearch": {
-      "name": "@logician/log-autoresearch",
-      "version": "0.2.0",
-      "devDependencies": {
-        "@types/node": "^22.0.0",
-        "typescript": "^7.0.2",
-      },
-    },
-    "packages/log-compaction": {
-      "name": "@logician/log-compaction",
-      "version": "0.2.0",
-      "dependencies": {
-        "@logician/log-snapcompact": "workspace:*",
-      },
-      "devDependencies": {
-        "@types/node": "catalog:",
-        "bun-types": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/log-core": {
-      "name": "@logician/log-core",
-      "version": "0.2.0",
-      "dependencies": {
-        "@logician/log-compaction": "workspace:*",
-        "@logician/log-natives": "workspace:*",
-        "ignore": "catalog:",
-        "yaml": "catalog:",
-      },
-      "devDependencies": {
-        "@types/node": "catalog:",
-        "bun-types": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/log-eoh": {
-      "name": "@logician/log-eoh",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@types/node": "^22.0.0",
-        "typescript": "^7.0.2",
-      },
-    },
-    "packages/log-eval": {
-      "name": "@logician/log-eval",
-      "version": "0.1.0",
-      "bin": {
-        "logician-eval": "src/cli.ts",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.3.14",
-        "@types/node": "^22.0.0",
-        "typescript": "^7.0.2",
       },
     },
     "packages/log-natives": {
@@ -73,63 +17,37 @@
       "version": "0.1.0",
       "devDependencies": {
         "@napi-rs/cli": "^3",
+        "@types/node": "catalog:",
+        "bun-types": "catalog:",
+        "typescript": "catalog:",
       },
     },
-    "packages/log-rag": {
-      "name": "@logician/log-rag",
+    "packages/logician": {
+      "name": "@logician/logician",
       "version": "0.2.0",
-      "dependencies": {
-        "@huggingface/transformers": "catalog:",
-        "usearch": "catalog:",
+      "bin": {
+        "logician": "./src/cli/index.ts",
+        "logician-eval": "./tools/evaluation/cli.ts",
       },
-    },
-    "packages/log-runtime": {
-      "name": "@logician/log-runtime",
-      "version": "0.2.0",
       "dependencies": {
-        "@logician/log-autoresearch": "workspace:*",
-        "@logician/log-core": "workspace:*",
-        "@logician/log-eoh": "workspace:*",
         "@logician/log-natives": "workspace:*",
-        "@logician/log-rag": "workspace:*",
-        "@logician/log-snapcompact": "workspace:*",
         "adm-zip": "catalog:",
         "emphasize": "catalog:",
         "ignore": "catalog:",
         "puppeteer": "catalog:",
-        "tar-stream": "^3.2.2",
-      },
-      "devDependencies": {
-        "@types/node": "catalog:",
-        "bun-types": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/log-snapcompact": {
-      "name": "@logician/log-snapcompact",
-      "version": "0.1.0",
-      "dependencies": {
-        "@logician/log-natives": "workspace:*",
-      },
-      "devDependencies": {
-        "@types/node": "catalog:",
-        "bun-types": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/log-tui": {
-      "name": "@logician/log-tui",
-      "version": "0.2.0",
-      "dependencies": {
-        "@logician/log-autoresearch": "workspace:*",
-        "@logician/log-core": "workspace:*",
-        "@logician/log-runtime": "workspace:*",
         "string-width": "catalog:",
+        "tar-stream": "^3.2.2",
+        "yaml": "catalog:",
       },
       "devDependencies": {
+        "@types/bun": "catalog:",
         "@types/node": "catalog:",
-        "tsx": "catalog:",
+        "bun-types": "catalog:",
         "typescript": "catalog:",
+      },
+      "optionalDependencies": {
+        "@huggingface/transformers": "catalog:",
+        "usearch": "catalog:",
       },
     },
   },
@@ -315,25 +233,9 @@
 
     "@inquirer/type": ["@inquirer/type@4.1.1", "", { "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-yJoHYrMnxIsJZCY+0Vb66Dy3he3kL3e2wOBKhoSwWWAzZAY82emlxwgprCtp6yRixvNRNq9ztfRWQYPNr3Go7A=="],
 
-    "@logician/log-autoresearch": ["@logician/log-autoresearch@workspace:packages/log-autoresearch"],
-
-    "@logician/log-compaction": ["@logician/log-compaction@workspace:packages/log-compaction"],
-
-    "@logician/log-core": ["@logician/log-core@workspace:packages/log-core"],
-
-    "@logician/log-eoh": ["@logician/log-eoh@workspace:packages/log-eoh"],
-
-    "@logician/log-eval": ["@logician/log-eval@workspace:packages/log-eval"],
-
     "@logician/log-natives": ["@logician/log-natives@workspace:packages/log-natives"],
 
-    "@logician/log-rag": ["@logician/log-rag@workspace:packages/log-rag"],
-
-    "@logician/log-runtime": ["@logician/log-runtime@workspace:packages/log-runtime"],
-
-    "@logician/log-snapcompact": ["@logician/log-snapcompact@workspace:packages/log-snapcompact"],
-
-    "@logician/log-tui": ["@logician/log-tui@workspace:packages/log-tui"],
+    "@logician/logician": ["@logician/logician@workspace:packages/logician"],
 
     "@napi-rs/cli": ["@napi-rs/cli@3.9.1", "", { "dependencies": { "@inquirer/prompts": "^8.5.2", "@napi-rs/cross-toolchain": "^1.0.3", "@napi-rs/wasm-tools": "^1.1.0", "@octokit/rest": "^22.0.1", "clipanion": "^4.0.0-rc.4", "colorette": "^2.0.20", "es-toolkit": "^1.47.0", "js-yaml": "^5.0.0", "obug": "^2.1.2", "semver": "^7.8.2", "typanion": "^3.14.0", "typescript": "^6.0.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || ^2.0.0-alpha.4", "@emnapi/runtime": "^1.7.1 || ^2.0.0-alpha.4", "emnapi": "^1.7.1 || ^2.0.0-alpha.4" }, "optionalPeers": ["@emnapi/core", "@emnapi/runtime", "emnapi"], "bin": { "napi": "dist/cli.js", "napi-raw": "cli.mjs" } }, "sha512-2DYBrM2j4n00L+O7fKAS38q19rVQK2HXz5RxSuJgFyZrd9TrdVQFmHOfqvqqsRIRBTZmqiMqBd/yzn4X1a23DQ=="],
 

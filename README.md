@@ -20,7 +20,7 @@ Streaming, extensible, SSH-ready, and designed to turn instructions into verifie
 
 ---
 
-Logician is an agentic coding environment for OpenAI-compatible model backends. It combines a responsive terminal interface with code-aware tools, persistent sessions, memory, RAG, plugins, skills, MCP servers, and observable agent execution.
+Logician is a terminal coding agent for OpenAI-compatible model backends. The default workflow combines code tools, persistent sessions, skills, plugins, and MCP servers. Memory, document retrieval, and research workflows activate through optional extensions.
 
 It works equally well at a local workstation, inside `tmux`, or over SSH—and it also exposes a structured JSONL mode for automation.
 
@@ -31,18 +31,18 @@ It works equally well at a local workstation, inside `tmux`, or over SSH—and i
 | ⚡ | **Streaming-first TUI** | Live responses, thinking modes, tool cards, overlays, and steering without leaving the terminal |
 | 🛠️ | **Code-aware execution** | Hashline edits, AST-aware structural rewrites, LSP diagnostics, fuzzy matching, and post-edit verification |
 | 🌐 | **Browser automation** | Full Puppeteer-driven browser with tab lifecycle, navigation, interaction, screenshots, and accessibility snapshots |
-| 🧠 | **Persistent memory** | Workspace-scoped observations and durable lessons with lexical + semantic retrieval via Memoriam |
-| 📚 | **Hybrid RAG** | Dense and BM25 retrieval, structural chunking, reranking, source attribution, and context budgeting |
+| 🧠 | **Optional memory extension** | Workspace-scoped observations and durable lessons with lexical + semantic retrieval via Memoriam |
+| 📚 | **Optional retrieval extension** | Dense and BM25 retrieval, structural chunking, reranking, source attribution, and context budgeting |
 | 🔌 | **Extensibility** | `SKILL.md` capabilities, plugins, lifecycle hooks, custom events, and MCP tools |
 | 🌿 | **Parallel agents** | `spawn_agent` and `spawn_agents` with scoped tool sets, concurrency limits, budget enforcement, and peer coordination |
 | 🛡️ | **Controlled autonomy** | Permission modes, sandbox profiles, workspace trust, loop guards, and cancellation |
 | 💾 | **Durable sessions** | Append-only JSONL journals, bookmarks, branching, rewind, recovery, and compaction |
-| 🧪 | **Autoresearch** | Run measured experiment loops and keep improvements that beat the baseline |
-| 🧮 | **Reasoning strategies** | ToT, Reflexion, SSR, Auto-CoT, Best-of-N, Self-Consistency, GoT, Cover — selectable per session |
+| 🧪 | **Optional autoresearch extension** | Run measured experiment loops and keep improvements that beat the baseline |
+| 🧮 | **Optional reasoning extension** | Explicit `reason` tool for ToT, Reflexion, SSR, Auto-CoT, Best-of-N, Self-Consistency, GoT, and Cover |
 | 📈 | **Context compression** | Legroom SDK integration for pre-provider payload compression, reducing context window usage |
 | 🗺️ | **Repository map** | Query-ranked file/symbol/import index with hard token budget, scoped to source files |
 | 🎯 | **Goal tracking** | Set completion conditions; the agent loops until the goal is met or budget is exhausted |
-| 🧬 | **EOH** | Evolution of Heuristics — evolve self-evaluating Python heuristics with generations, status, and best selection |
+| 🧬 | **Optional EOH extension** | Evolve self-evaluating Python heuristics with generations, status, and best selection |
 | 📋 | **~30 slash commands** | Categorized, fuzzy-searchable commands for sessions, agent control, context, skills, reasoning, display, permissions, and more |
 | 🤖 | **Headless operation** | Versioned JSONL events for scripts, CI, editors, and other agent systems |
 
@@ -51,13 +51,13 @@ It works equally well at a local workstation, inside `tmux`, or over SSH—and i
 ### Prebuilt binary
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lseman/logician/main/packages/log-tui/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lseman/logician/main/packages/logician/install.sh | bash
 ```
 
 The installer supports Linux and macOS on `x86_64` and `arm64`. To install a specific release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lseman/logician/main/packages/log-tui/install.sh | bash -s -- 0.3.0
+curl -fsSL https://raw.githubusercontent.com/lseman/logician/main/packages/logician/install.sh | bash -s -- 0.3.0
 ```
 
 ### From source
@@ -88,13 +88,7 @@ Logician defaults to an OpenAI-compatible endpoint at `http://127.0.0.1:8080`. C
   "baseUrl": "http://127.0.0.1:8080",
   "model": "your-model",
   "permissionMode": "acceptEdits",
-  "executionProfile": "autonomous",
-  "memoriam": {
-    "mode": "sdk",
-    "python": "/path/to/memoriam/.venv/bin/python",
-    "args": ["-m", "memoriam.integration.sdk_worker"],
-    "config": { "db_path": "~/.logician/memories.db" }
-  }
+  "executionProfile": "autonomous"
 }
 ```
 
@@ -136,6 +130,9 @@ added as a rebuildable cache without changing the durable format.
 
 ### Headless automation
 
+Use `bun start -- --help` for entry points, `bun start -- exec --help` for
+headless usage, and `bun start -- --version` for the installed version.
+
 ```bash
 bun start -- exec --jsonl "fix the failing test"
 ```
@@ -174,7 +171,6 @@ bun start -- doctor --json
 | `Ctrl+Enter` | Send immediate steering or flush queued steering |
 | `Ctrl+M` / `Alt+M` | Open the inference-mode selector |
 | `Ctrl+I` | Toggle autonomous and minimal execution |
-| `Ctrl+A` | Open the autoresearch dashboard |
 Type `/help` for the live command list. Common entry points include `/sessions`, `/context`, `/compact`, `/agents`, `/plugins`, `/mcp`, `/permissions`, and `/settings`.
 
 ## Architecture
@@ -189,20 +185,20 @@ flowchart LR
     Core --> TUI
     Core --> Model[OpenAI-compatible model]
     Core --> Tools[Built-in and MCP tools]
-    Core --> Memory[Memory and RAG]
-    Core --> Capabilities[Capabilities and subagents]
-    Capabilities --> Research[Autoresearch]
+    Runtime --> Subagents[Subagents]
+    Extensions[Explicit extension activation] -.-> Runtime
+    Extensions -.-> Optional[Memory, retrieval, reasoning, research]
 ```
 
-| Package | Responsibility |
+| Workspace package | Responsibility |
 |---|---|
-| `@logician/tui` | Terminal rendering, input, overlays, transcript display, and headless execution |
-| `@logician/log-core` | Provider loop, harness, context engine, thread ledger, hooks, queues, guards, compaction, tools, sessions, and versioned client protocol |
-| `memoriam` (`ecosystem/memoriam`) | Standalone Python memory engine — SQLite-backed observations, semantic episodes, consolidation, task-aware recall; embedded via its JSON-lines SDK worker |
-| `@logician/log-rag` | Document ingestion, chunking, hybrid retrieval, reranking, and context assembly |
-| `@logician/log-autoresearch` | Bounded experiment loops with measurement and keep-or-discard decisions |
-| `@logician/log-eoh` | Evolution of Heuristics (arXiv:2401.02051) — standalone heuristic-evolution engine |
-| `@logician/log-eval` | Versioned coding-task corpora, independent graders, trials, and quality reports |
+| `@logician/logician` | Agent engine, application composition, tools, CLI/TUI, optional workflows, retrieval and evaluation tooling |
+| `@logician/log-natives` | Rust N-API search, edits, tokenization and bitmap rendering |
+
+The application uses internal modules for responsibilities rather than a package
+for each layer. Transformers/vector storage remain optional dependencies, and
+specialized workflows load explicitly. Memoriam under `ecosystem/memoriam` is a
+separate Python process integration, outside the Bun workspace.
 
 The core flow is deliberately simple:
 
@@ -210,7 +206,7 @@ The core flow is deliberately simple:
 input → provider → streamed events → tool calls → results → next turn → settled
 ```
 
-Hooks, plugins, memory, guardrails, and UI projections observe or transform that lifecycle through explicit event seams rather than owning separate agent loops.
+Hooks, plugins, optional extensions, guardrails, and UI projections observe or transform that lifecycle through explicit event seams rather than owning separate agent loops.
 
 Read the [architecture overview](docs/architecture/overview.md), [agent loop](docs/architecture/agent-loop.md), [hook system](docs/architecture/hooks.md), and [session model](docs/architecture/sessions.md) for the deeper design.
 
@@ -228,8 +224,8 @@ This separation lets you use an autonomous agent with strict permissions or embe
 ## Development
 
 Workspace packages live under `packages/`. The terminal application is in
-`packages/log-tui`, runtime integration is in `packages/log-runtime`, and the
-reusable engine is in `packages/log-core`. Other hosts can consume the same
+`packages/logician`, runtime integration is in `packages/logician`, and the
+reusable engine is in `packages/logician`. Other hosts can consume the same
 engine and integration modules.
 
 ```bash

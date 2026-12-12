@@ -10,7 +10,7 @@ description: Lifecycle hooks — when they fire, what they receive, and how to u
 Runtime event subscribers, transcript-change listeners, goal-state observers,
 and task-progress listeners report state without returning
 execution decisions. They share notifyObserver in
-`packages/log-core/src/lifecycle/observers.ts`: synchronous exceptions and async
+`packages/logician/src/engine/lifecycle/observers.ts`: synchronous exceptions and async
 rejections are isolated, while callback invocation remains synchronous and is
 not awaited. An observer still owns its own ongoing work and cancellation.
 Active hooks below retain their documented decision and error contracts.

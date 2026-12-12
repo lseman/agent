@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-12",
+  "platform": "Linux-7.3.8-x86_64-with-glibc2.44",
+  "scope": "bounded rg JSON record reconstruction and ordinary search latency; no measured peak RSS or process-wide memory claim",
+  "ordinarySearchProfile": {
+    "runtime": "1.4.5",
+    "fixtureBytes": 3244200,
+    "fixtureLines": 50000,
+    "scope": "offline context search; 100 verified matches; warm filesystem and native backend; fresh worker per sample",
+    "warmups": 2,
+    "repetitions": 5,
+    "profiles": [
+      {
+        "mode": "native",
+        "medianMs": 1.6905649999999994,
+        "minMs": 1.404159,
+        "maxMs": 1.870477000000001,
+        "samples": [
+          {
+            "ms": 1.870477000000001,
+            "heapUsed": 1197652,
+            "rss": 65703936,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 1.6905649999999994,
+            "heapUsed": 1202692,
+            "rss": 65380352,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 1.404159,
+            "heapUsed": 1198212,
+            "rss": 65896448,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 1.7717109999999998,
+            "heapUsed": 1202468,
+            "rss": 64876544,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 1.6706160000000008,
+            "heapUsed": 1198548,
+            "rss": 65187840,
+            "matches": 100,
+            "outputBytes": 18805
+          }
+        ]
+      },
+      {
+        "mode": "multi",
+        "medianMs": 9.286436000000002,
+        "minMs": 8.892574999999999,
+        "maxMs": 9.946112,
+        "samples": [
+          {
+            "ms": 8.921344,
+            "heapUsed": 1198995,
+            "rss": 69861376,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 9.946112,
+            "heapUsed": 1197539,
+            "rss": 69234688,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 9.286436000000002,
+            "heapUsed": 1202355,
+            "rss": 69808128,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 9.39378,
+            "heapUsed": 1202579,
+            "rss": 70139904,
+            "matches": 100,
+            "outputBytes": 18805
+          },
+          {
+            "ms": 8.892574999999999,
+            "heapUsed": 1193507,
+            "rss": 69435392,
+            "matches": 100,
+            "outputBytes": 18805
+          }
+        ]
+      }
+    ]
+  },
+  "verification": {
+    "previewUnitTests": 7,
+    "realToolRegressionsAdded": 2,
+    "largeLineTextBytes": 12582912,
+    "metadataCapUtf16CodeUnits": 65536,
+    "textPreviewCodeUnits": 501,
+    "base64PreviewCharacters": 2672,
+    "fullCiTests": 2387
+  },
+  "sourceSha256": {
+    "packages/log-runtime/src/tools/search/json-preview.ts": "7199e8e3d106e4dc9be823207785dcfdb488643b7ef9663f4bc03f20029bf026",
+    "packages/log-runtime/src/tools/search/ripgrep.ts": "b733e732404e96d60d54f7458fff4b7c62dac618042f1168892946702ce788a7",
+    "packages/log-runtime/src/__tests__/resources/grep-json-preview.test.ts": "91b8930bb5566fb17bb9fe3cc2b83faf56696304a217551fa3b2841a72cf9e24",
+    "packages/log-runtime/src/__tests__/resources/search-regressions.test.ts": "cd95464a4be0ec3fa2aa9ac204f467d322a6de8dc233785ad804f7ef078e9961"
+  }
+}

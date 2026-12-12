@@ -21,9 +21,12 @@ Retrieval-Augmented Generation operations on the document vector store:
 | `write rag://ingest` | Ingest a document — pass JSON `{"path":"...", "docId?:string"}` |
 | `write rag://delete` | Remove a document — pass JSON `{"docId":"..."}` |
 
-`rag://` also has corresponding core tools (`rag_search`, `rag_ingest`,
-`rag_list`, `rag_delete`) available for direct invocation. The URL form is
-generally preferred when working from the agent prompt.
+`rag://` is an SDK opt-in handler and is not registered by the default coding
+runtime. Hosts can explicitly register `RagProtocolHandler` from
+`@logician/logician/optional/rag-protocol` when needed.
+For interactive use, load the optional document-retrieval extension described
+in [Plugins](./plugins.md). It contributes `rag_search`, `rag_ingest`,
+`rag_list`, and `rag_delete`; it does not register URL handlers.
 
 ## GitHub — `pr://` and `issue://`
 
@@ -115,6 +118,11 @@ name; invalid names are rejected. Extra paths, queries, and fragments are not
 supported.
 
 ## `memory://`
+
+This is an optional SDK handler, excluded from the default coding router.
+Hosts may explicitly register `MemoryProtocolHandler` with a memory context.
+Interactive users can load the [optional memory extension](./plugins.md), which
+provides explicit `retain`, `recall`, and `memory_get` tools instead of URLs.
 
 | URL | Action |
 |---|---|

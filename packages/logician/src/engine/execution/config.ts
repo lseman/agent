@@ -1,0 +1,85 @@
+import type { compactToFit } from "../context/compaction/engine/index.ts";
+import type { AcceptanceConfig } from "../contracts/acceptance.ts";
+import type { AgentConfig } from "../contracts/config.ts";
+import type { Message } from "../contracts/messages.ts";
+import type { OutputGuard } from "../guards/output-guard.ts";
+import type { HarnessInterventionController } from "../policy/intervention-controller.ts";
+import type { AgentRunController } from "../policy/run-controller.ts";
+import type { LLMBackend } from "../providers/backend.ts";
+import type { TtsrManager } from "../rules/ttsr-manager.ts";
+
+/** Configuration understood by the agent execution mechanism. */
+type AgentLoopOptions = Pick<
+	AgentConfig,
+	| "acceptance"
+	| "allowAllPaths"
+	| "allowedPaths"
+	| "cacheSize"
+	| "cacheTtlMs"
+	| "contextWindowTokens"
+	| "convertToLlm"
+	| "cwd"
+	| "executionProfile"
+	| "hookSessionId"
+	| "hooks"
+	| "inferenceMode"
+	| "maxIterations"
+	| "maxParallelTools"
+	| "maxRetries"
+	| "maxTokens"
+	| "maxTotalTokens"
+	| "model"
+	| "models"
+	| "onPermissionRequest"
+	| "onQuestionRequest"
+	| "permissions"
+	| "runBudget"
+	| "retainToolOutput"
+	| "streamOptions"
+	| "stopPolicies"
+	| "systemPrompt"
+	| "taskLedger"
+	| "temperature"
+	| "thinkingLevel"
+	| "toolExecution"
+	| "tools"
+	| "truncation"
+	| "turnTimeoutMs"
+	| "verifiedStopEnabled"
+>;
+
+/** Host compaction may cooperate with the run's cancellation signal. */
+export type ContextCompactor = (
+	messages: Parameters<typeof compactToFit>[0],
+	options: Parameters<typeof compactToFit>[1],
+	signal?: AbortSignal,
+) => ReturnType<typeof compactToFit>;
+
+export interface AgentLoopConfig extends AgentLoopOptions {
+	backend: LLMBackend;
+	/** Host-owned compaction policy and lifecycle shared by all loop paths. */
+	compactContext?: ContextCompactor | undefined;
+	signal?: AbortSignal | undefined;
+	onContextCompacted?: (messages: Message[]) => Promise<void> | void;
+	/** Final canonical history, including persistent prepareNextTurn replacements. */
+	onContextUpdated?: (messages: Message[]) => Promise<void> | void;
+	/** Refresh wiring between turns; cancellation discards late returned settings. */
+	refreshNextTurnConfig?: (
+		signal?: AbortSignal,
+	) => Partial<AgentLoopConfig> | Promise<Partial<AgentLoopConfig>>;
+	outputGuard?: OutputGuard | null;
+	ttsrManager?: TtsrManager | null;
+	getAcceptanceConfig?: () => AcceptanceConfig | undefined;
+	interventionController?: HarnessInterventionController;
+	runController?: AgentRunController;
+	durableBudgetState?: {
+		providerCalls: number;
+		toolCalls: number;
+		tokens: number;
+		startedAt?: number | undefined;
+	};
+	onBudgetConsumed?: (
+		resource: "provider_call" | "tool_call" | "token",
+		amount: number,
+	) => void;
+}

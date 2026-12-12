@@ -6,7 +6,7 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 	RegisteredCommand,
-} from "../../packages/log-core/src/index.ts";
+} from "../../packages/logician/src/engine/index.ts";
 import * as phase from "./src/phase.ts";
 
 const GSD_COMMANDS: RegisteredCommand[] = [

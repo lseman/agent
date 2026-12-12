@@ -18,13 +18,13 @@ Logician is a local-first coding agent built on a modular architecture. This pag
 
 ```mermaid
 graph TB
-  subgraph TUI["packages/log-tui"]
+  subgraph TUI["packages/logician"]
     A[Terminal UI]
   end
-  subgraph Core["log-core"]
+  subgraph Core["engine module"]
     C[Agent loop / harness]
   end
-  subgraph Runtime["log-runtime"]
+  subgraph Runtime["application modules"]
     D[Capabilities: reasoning, delegation,<br/>tasks, ask, rag, tools, memory,<br/>lsp, mcp, skills]
   end
   subgraph Evolution
@@ -49,18 +49,14 @@ graph TB
   C --> K
 ```
 
-### Core packages
+### Packages and modules
 
-| Package | Responsibility |
-|---|---|
-| `log-core` | Agent loop, harness, context, configuration, sessions, hooks, compaction, tools, and versioned client notifications |
-| `log-runtime` | Runtime composition: capabilities (reasoning, delegation, tasks, ask, RAG tools, built-in tools, memory wiring, LSP, MCP, skills) plus orchestration (bridge, session, transcript) |
-| `log-eoh` | Evolution of Heuristics — standalone optimization engine, wired into `log-runtime`'s capabilities |
-| `memoriam` | Standalone Python memory engine (`ecosystem/memoriam`): SQLite-backed observation capture, consolidation, retrieval; embedded via its JSON-lines SDK worker |
-| `log-rag` | Hybrid dense + BM25 retrieval, chunking, reranking, context budgets |
-| `log-autoresearch` | Measured experiment loops — run, evaluate, keep or discard |
-| `log-eval` | Outcome-grounded evaluation runner for agent trials |
-| `tui` | Terminal UI components, engine, layers, state management (`packages/log-tui`) |
+The Bun workspace contains `@logician/logician` and `@logician/log-natives`.
+Inside the application, `src/engine/` owns the provider/session loop;
+`src/application/`, `src/tools/` and `src/features/` compose the product;
+`src/cli/` and `src/tui/` own executable and terminal behavior. Retrieval remains
+an optional module, and `tools/evaluation/` owns developer trials and graders.
+See [Packages and modules](./architecture/packages.md) for dependency rules.
 
 ### Key concepts
 

@@ -5,13 +5,14 @@ description: Provider defaults, thinking levels, inference presets, and structur
 
 # Reasoning and Inference
 
-Logician exposes three separate controls. Keeping them distinct makes configuration predictable.
+The coding session exposes inference presets and model-native thinking. Advanced
+reasoning strategies are available through an optional explicit-tool extension.
 
 | Control | Purpose | Default |
 |---|---|---|
 | Inference mode | Sampling parameters sent to the provider | `none` (**Provider**) |
 | Thinking level | Provider-specific reasoning effort | `off` |
-| Structured reasoner | Optional advisory pre-reasoning strategy | `none` |
+| Advanced reasoning | Optional `reason` tool using a separate backend | Extension absent |
 
 ## Inference modes
 
@@ -27,18 +28,16 @@ Use `/thinking <level>` or the settings overlay. Thinking level is independent o
 
 ## Structured reasoners
 
-Reasoners run before the ordinary tool-capable agent loop and provide advisory analysis. Available IDs are `ssr`, `tot`, `got`, `reflexion`, `self_consistency`, `best_of_n`, `auto_cot`, `in_context_cot`, and `cover`.
+Reasoners execute only when the optional `reason` tool is called, using the
+extension's configured backend. They do not run before ordinary coding turns.
+Available strategy IDs include `ssr`, `tot`, `got`, `reflexion`, `self_consistency`,
+`best_of_n`, `auto_cot`, `in_context_cot`, and `cover`.
 
-```json
-{
-  "reasoner": "reflexion",
-  "reasonerConfig": {
-    "maxTrials": 2
-  }
-}
-```
-
-Use `/reasoner <mode>` to select and persist a reasoner, or `/reasoner none` to disable it. Reasoners do not replace verification: the main loop still owns tools, edits, and completion.
+Configure `createReasoningExtension` as described in the
+[extension guide](./plugins.md). Its backend is independent of the coding model
+selector and token accounting. Old `reasoner`/`reasonerConfig` settings and
+`/reasoner` controls no longer activate strategies. Native thinking levels and
+sampling presets remain available without an extension.
 
 ## A practical starting point
 

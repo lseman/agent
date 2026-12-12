@@ -1,4 +1,10 @@
-# crates/
+# Native crates
+
+Local crate identities now use the `log-*` prefix: `log-ast`, `log-diff`,
+`log-edit`, `log-minimize`, `log-natives`, `log-snapcompact` and `log-walker`.
+The upstream names below describe provenance, not current Cargo package names.
+License and copyright notices remain intact.
+
 
 Rust crates vendored from [oh-my-pi](https://github.com/can1357/oh-my-pi)
 (`crates/pi-ast`, `crates/pi-walker`, `crates/pi-edit`),
@@ -14,9 +20,9 @@ A few extras came along because the requested crates depend on them:
 - `pi-minimize` — vendored from upstream `crates/pi-minimize` on
   `origin/main` (8360f48, 2026-09-20), i.e. later than the fork snapshot
   above. It is a pure-Rust library (no napi dependency); `pi-natives`
-  exposes it through logician-written bindings in `pi-natives/src/minimize.rs`
+  exposes it through logician-written bindings in `log-natives/src/minimize.rs`
   (not vendored), and the JS wrapper lives at
-  `packages/log-runtime/src/shared/minimize.ts`.
+  `packages/logician/src/utilities/minimize.ts`.
   The bash tool runs it over chatty command output before settlement
   (`LOGICIAN_MINIMIZER=0` disables it). Its full test suite runs in CI via
   `cargo test --locked --workspace`.

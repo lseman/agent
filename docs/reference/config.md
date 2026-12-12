@@ -138,6 +138,10 @@ Environment overrides exist for selected deployment-sensitive settings:
 
 Logician reads `~/.logician/.env` before resolving MCP servers. It is intended for secrets referenced as `${VARIABLE}` in MCP `headers` or `env` maps.
 
+`LOGICIAN_API_KEY` is a separate process-only credential for the CLI coding
+provider. It supplies the bearer header without adding a persisted configuration
+key or provenance value. Programmatic hosts can use `streamOptions.headers`.
+
 ### Tool concurrency
 
 `maxParallelTools` limits active calls within a parallel tool stage (default 8).

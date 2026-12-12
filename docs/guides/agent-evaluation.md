@@ -5,7 +5,7 @@ description: Run executable harness checks and independently graded coding-task 
 
 # Agent evaluation
 
-`@logician/log-eval` separates an agent's completion claim from the resulting
+`@logician/logician/evaluation` separates an agent's completion claim from the resulting
 workspace state. A trial passes only when the process succeeds without a timeout
 or artifact-capture failure and every independent grader passes.
 
@@ -19,8 +19,11 @@ This command launches a scripted loopback provider and the real headless
 Logician CLI. It exercises provider streaming, tools, file edits, verification,
 and JSONL receipts in isolated workspaces. It makes no live-model API calls.
 
-Three positive scenarios cover calculator repair, slug implementation, and
-recovery after a failed verification command. Three negative controls claim
+Four positive scenarios cover calculator repair, slug implementation,
+recovery after a failed verification command, and AST-tool discovery followed
+by repair. The discovery case checks that the initial request omits the AST
+schema, the next request includes it after `search_tools`, and execution succeeds.
+Three negative controls claim
 completion while leaving a bug, adding an out-of-scope file, or changing the
 fixture's tests. A fourth control hits the core turn limit and must emit a non-success
 receipt. Two more controls check that length-truncated responses continue in
@@ -33,11 +36,11 @@ counts, verification results, and complete terminal artifacts.
 The command prints the temporary report location. To choose one:
 
 ```sh
-bun packages/log-eval/src/smoke/run.ts /tmp/logician-harness-evaluation
+bun packages/logician/tools/evaluation/smoke/run.ts /tmp/logician-harness-evaluation
 ```
 
 The report labels these results `scripted-harness-reliability`. Positive trials
-and negative controls are reported separately. A nine-of-nine result means nine
+and negative controls are reported separately. A ten-of-ten result means ten
 expected harness behaviors matched; it is not a model capability score.
 
 ## Contract-check coverage and external comparison
@@ -50,8 +53,8 @@ output, with positive controls to reject vacuous passes. Only the abstract was
 reviewed; its benchmark was not reproduced, and its scores do not evaluate
 Logician.
 
-A source audit of `packages/log-eval/src/smoke/suite.ts` and
-`packages/log-eval/src/smoke/scenarios.ts` maps our current coverage as follows:
+A source audit of `packages/logician/tools/evaluation/smoke/suite.ts` and
+`packages/logician/tools/evaluation/smoke/scenarios.ts` maps our current coverage as follows:
 
 | Observable channel | Current smoke checks | Limit |
 | --- | --- | --- |
@@ -62,7 +65,7 @@ A source audit of `packages/log-eval/src/smoke/suite.ts` and
 | Isolation | Fresh fixture workspace and scoped runtime settings | Host processes; not per-case container isolation or a frozen harness artifact |
 
 The fixture-specific validator in
-`packages/log-eval/src/smoke/request-contract.ts` contributes a requestContract
+`packages/logician/tools/evaluation/smoke/request-contract.ts` contributes a requestContract
 check and requestErrors diagnostics to each scenario. It permits parallel tool
 results in either order, requires matching results for every call, and accepts
 omitted content on tool-only assistant messages. It does not validate all content
@@ -79,7 +82,7 @@ not behavior automatically provided by this protocol.
 ## Goal recovery integration
 
 ```sh
-bun test packages/log-runtime/src/__tests__/application/goal-http-recovery.test.ts
+bun test packages/logician/src/__tests__/application/goal-http-recovery.test.ts
 ```
 
 These isolated subprocess tests use the real configured HTTP provider adapter
@@ -98,15 +101,18 @@ sustained-duration reliability.
 ### Repeated recovery check
 
 ```sh
-bun test --rerun-each 50 packages/log-runtime/src/__tests__/application/goal-http-recovery.test.ts
+bun test --rerun-each 500 packages/logician/src/__tests__/application/goal-http-recovery.test.ts
 ```
 
-The latest 2026-11-10 run passed 100/100 cases in 19.27 seconds: 50 orderly interruption
-and disk-restore cases plus 50 fresh-process SIGKILL recovery cases. Its log is
-`/home/seman/.cache/logician-validation/goal-recovery-repeat-current.log`. Assertions
-cover admitted attempt counts, the restored checkpoint reaching the scripted
-provider, final workspace files, persisted achieved state, and blocked-request
-cancellation. The local log is `/tmp/goal-recovery-repeat.log`.
+The 2026-12-11 current-source run passed 1,000/1,000 cases in 219.59 seconds:
+500 orderly interruption/disk-restore cases and 500 fresh-process SIGKILL cases.
+Its log is `/home/seman/.cache/logician-validation/simplified-goal-recovery-1000.log`.
+Assertions cover admitted attempt counts, restored checkpoints reaching the
+scripted provider, final workspace files, persisted achieved state, and upstream
+blocked-request cancellation. Scoped fingerprints from the preceding soak,
+in-run observation, and post-run observation match across 952 source/manifest
+files. They exclude native artifacts, external dependencies, non-src assets, and
+symlinks; matching observations do not exclude a transient reverted edit.
 
 This is repeated short-fixture evidence, not a sustained-duration or power-loss
 experiment, live evaluator calibration, or a general guarantee against crashes.
@@ -145,6 +151,12 @@ performance thresholds. Scripted delays do not measure model latency or quality;
 a passing bounded run does not establish long-term memory stability or goal
 recovery under prolonged use.
 
+The soak sets an explicit fixture base prompt to avoid inheriting unrelated
+ancestor instruction files from the temporary directory location. Plugin/session
+context follows the fixture options recorded in the report. Resource commands
+use an explicit fixture-owned artifact store. This is not a measurement of the
+default coding prompt or its live-model quality.
+
 The soak uses a scripted provider and the Minimal execution profile, with Auto
 inference, todo policy, and optional capability services disabled. It exercises
 normal HTTP/tool execution, compaction, orderly runtime recreation, and history
@@ -171,6 +183,36 @@ manifest matched at start and end. Report:
 evidence, with the limitations above; it is not a controlled performance
 comparison with older runs.
 
+## Real PTY input responsiveness
+
+On a POSIX host with Python 3 and Bun installed:
+
+```sh
+bun run bench:pty-input -- --output /path/to/new-report-directory
+```
+
+Omit `--output` to create a new temporary directory (honoring `TMPDIR`). This
+runs the real TUI stdin/InputBar, frame scheduling, layout, and render writes
+inside a 120×40 pseudo-terminal. It measures acknowledgement receipt after each
+render write using 20 warmup and 100 measured keys at 20 ms arrival spacing for
+0, 600, and 2,500 synthetic transcript turns. Initial transcript rendering and
+terminal-emulator painting are excluded. This is a component-level real-terminal
+path, not a full application/model latency benchmark.
+
+The report contains raw timing samples, Bun/Python/platform versions, driver and
+probe hashes, and a scoped package-source/manifest fingerprint checked before
+and after the run. Traces and `source-manifest.json` sit beside the JSON report.
+Source scope excludes native artifacts, external dependency contents, non-src
+assets, and symlinks; the driver/probe have separate hashes. Child shutdown has a
+two-second grace period before SIGKILL. A missing acknowledgement, unexpected
+input state, render crash, oversized trace, or changed source fails the run.
+There is no universal latency threshold.
+
+The 2026-12-11 observation measured p95 2.15 / 2.30 / 2.32 ms at
+0 / 600 / 2,500 turns. All 300 measured keys passed state and render checks.
+This is one local observation, not a controlled speedup over older measurements.
+Report: `/home/seman/.cache/logician-validation/simplified-pty-input-final/pty-input-report.json`.
+
 ## Live model trials
 
 Agent and command-grader `timeoutMs`, and trial `limits.wallTimeMs`, must be
@@ -188,8 +230,8 @@ bun run eval:live
 For a task selection, repeated trials, and explicit artifact paths:
 
 ```sh
-bun packages/log-eval/src/cli.ts run \
-  packages/log-eval/corpus/baseline.json \
+bun packages/logician/tools/evaluation/cli.ts run \
+  packages/logician/tools/evaluation/corpus/baseline.json \
   --trials 3 \
   --work-root /tmp/logician-live-workspaces \
   --output outputs/agent-eval-baseline.json
@@ -260,7 +302,7 @@ not evidence that a hosted-service performance result transfers to Logician.
 Validate corpus structure without executing an agent:
 
 ```sh
-bun packages/log-eval/src/cli.ts validate packages/log-eval/corpus/baseline.json
+bun packages/logician/tools/evaluation/cli.ts validate packages/logician/tools/evaluation/corpus/baseline.json
 ```
 
 Fixture paths are relative to the corpus file. Every CLI trial gets a fresh

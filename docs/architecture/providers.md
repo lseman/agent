@@ -47,7 +47,7 @@ completed events reset the framing budget. This is not a whole-response/RSS boun
 ## Attempt cancellation
 
 Provider attempts own a CancellationScope in
-`packages/log-core/src/execution/provider/turn.ts`. The composed caller/rule
+`packages/logician/src/engine/execution/provider/turn.ts`. The composed caller/rule
 signal cancels the harness wait even when a custom backend ignores its signal.
 Streaming callbacks stop publishing and invoking rule processing once their
 attempt is aborted or settled. This does not forcibly terminate arbitrary

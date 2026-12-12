@@ -1144,7 +1144,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-ast"
+name = "log-ast"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1214,18 +1214,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-diff"
+name = "log-diff"
 version = "0.1.0"
 
 [[package]]
-name = "pi-edit"
+name = "log-edit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "parking_lot",
- "pi-ast",
- "pi-diff",
- "pi-walker",
+ "log-ast",
+ "log-diff",
+ "log-walker",
  "regex",
  "serde",
  "serde_json",
@@ -1237,7 +1237,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-minimize"
+name = "log-minimize"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1250,7 +1250,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-natives"
+name = "log-natives"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1270,17 +1270,17 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "parking_lot",
- "pi-ast",
- "pi-diff",
- "pi-edit",
- "pi-minimize",
- "pi-walker",
+ "log-ast",
+ "log-diff",
+ "log-edit",
+ "log-minimize",
+ "log-walker",
  "rayon",
  "regex",
  "serde",
  "serde_json",
  "smallvec",
- "snapcompact",
+ "log-snapcompact",
  "tiktoken-rs",
  "tokio",
  "xutf",
@@ -1288,7 +1288,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-walker"
+name = "log-walker"
 version = "0.1.0"
 dependencies = [
  "dashmap",
@@ -1596,7 +1596,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "snapcompact"
+name = "log-snapcompact"
 version = "0.1.0"
 dependencies = [
  "anyhow",

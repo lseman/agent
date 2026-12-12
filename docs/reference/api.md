@@ -17,7 +17,7 @@ point. Launch it as a script; it reads its config from `.logician.json`
 (see [Config Schema](/reference/config)):
 
 ```sh
-tsx packages/log-tui/src/index.ts
+tsx packages/logician/src/cli/index.ts
 ```
 
 ### Memory MCP server
@@ -37,12 +37,12 @@ full tool list and MCP client configuration.
 
 ### Headless (programmatic)
 
-The headless entry point is `AgentRuntime` from `@logician/log-runtime`'s
+The headless entry point is `AgentRuntime` from `@logician/logician`'s
 `application` export — the same bridge the TUI itself drives. It is
 event-driven: subscribe through `bridge.events`, then call `sendMessage()`.
 
 ```typescript
-import { AgentRuntime } from '@logician/log-runtime/application'
+import { AgentRuntime } from '@logician/logician'
 
 const bridge = new AgentRuntime({
   baseUrl: 'http://127.0.0.1:8080',
@@ -84,8 +84,8 @@ type ErrorCallback = (err: Error) => void
 ```
 
 `RuntimeEvent` is a discriminated union keyed on `type`, exported from
-`@logician/log-core/events`; `AgentProtocolNotification` is exported from
-`@logician/log-core/protocol`. Subscribe through `bridge.events` to receive an
+`@logician/logician/engine/events`; `AgentProtocolNotification` is exported from
+`@logician/logician/engine/protocol`. Subscribe through `bridge.events` to receive an
 ordered envelope containing `protocolVersion`, `sequence`, `timestamp`,
 optional `correlation`, and `event`. Correlation identifies the session, run,
 turn, and tool call when available and is preserved during replay. Event
@@ -107,7 +107,7 @@ type RuntimeEventType =
 ```
 
 Each variant has its own payload shape (see
-`packages/log-core/src/contracts/events.ts` for the full interfaces).
+`packages/logician/src/engine/contracts/events.ts` for the full interfaces).
 Most core events pass through `mapAgentEvent()`; bridge-owned features also
 emit UI-facing events such as `todos`, `steered`, `notice`, and
 `memory_update`. The [headless JSONL stream](/tutorials/headless) is a separate,

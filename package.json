@@ -1,12 +1,13 @@
 {
-	"name": "@logician/logician-tui",
+	"name": "logician-workspace",
 	"version": "0.2.0",
-	"description": "Terminal TUI for Logician — SSH-ready, streaming-first, thinking-visible, pi-style input",
+	"description": "Terminal TUI for Logician \u2014 SSH-ready, streaming-first, thinking-visible, pi-style input",
 	"type": "module",
 	"private": true,
 	"packageManager": "bun@1.3.14",
 	"workspaces": [
-		"packages/*"
+		"packages/logician",
+		"packages/log-natives"
 	],
 	"catalog": {
 		"@biomejs/biome": "^2.5.7",
@@ -26,8 +27,8 @@
 		"typescript": "^7.0.2"
 	},
 	"scripts": {
-		"dev": "bun packages/log-tui/src/index.ts",
-		"start": "bun packages/log-tui/src/index.ts",
+		"dev": "bun packages/logician/src/cli/index.ts",
+		"start": "bun packages/logician/src/cli/index.ts",
 		"graphician:check": "cd ecosystem/graphician && python -m pytest",
 		"lint": "biome check packages/",
 		"lint:ratchet": "bun scripts/quality/biome-warning-ratchet.ts",
@@ -37,14 +38,18 @@
 		"deadcode:check": "knip --include files,dependencies,unlisted,unresolved,cycles --no-config-hints",
 		"format": "biome format --write packages/",
 		"format:check": "biome check --linter-enabled=false packages/",
-		"bench:keystroke": "bun packages/log-tui/src/__tests__/benchmark-keystroke.ts",
-		"bench:tool-discovery": "bun packages/log-core/src/__tests__/tools/benchmark-tool-discovery.ts",
-		"bench:harness-soak": "bun packages/log-runtime/src/__tests__/benchmark-harness-soak.ts",
-		"bench:context-strategies": "bun packages/log-runtime/src/__tests__/benchmark-context-strategies.ts",
-		"bench:latency": "tsx packages/log-tui/src/__tests__/benchmark-latency.ts",
-		"eval:smoke": "bun run --filter @logician/log-eval eval:smoke",
-		"eval:live": "bun run --filter @logician/log-eval eval:live",
-		"test": "bun test packages/*/src && bun run --filter @logician/log-eoh test",
+		"bench:pty-input": "python3 scripts/benchmarks/pty-input.py",
+		"bench:keystroke": "bun packages/logician/src/tui/__tests__/benchmark-keystroke.ts",
+		"bench:tool-discovery": "bun packages/logician/src/engine/__tests__/tools/benchmark-tool-discovery.ts",
+		"bench:default-tools": "bun packages/logician/src/__tests__/benchmark-default-tools.ts",
+		"bench:module-loading": "bun packages/logician/src/__tests__/benchmark-module-loading.ts",
+		"bench:grep": "bun packages/logician/src/__tests__/benchmark-grep.ts",
+		"bench:harness-soak": "bun packages/logician/src/__tests__/benchmark-harness-soak.ts",
+		"bench:context-strategies": "bun packages/logician/src/__tests__/benchmark-context-strategies.ts",
+		"bench:latency": "tsx packages/logician/src/tui/__tests__/benchmark-latency.ts",
+		"eval:smoke": "bun run --filter @logician/logician eval:smoke",
+		"eval:live": "bun run --filter @logician/logician eval:live",
+		"test": "bun run --filter @logician/logician test",
 		"typecheck": "bun run --workspaces --if-present typecheck",
 		"ci": "bun run typecheck && bun run lint && bun run lint:ratchet && bun run format:check && bun run deadcode:check && bun run docs:check-source-paths && bun run test"
 	},
@@ -55,7 +60,6 @@
 	"devDependencies": {
 		"@biomejs/biome": "catalog:",
 		"@types/bun": "catalog:",
-		"bun-types": "catalog:",
 		"knip": "catalog:",
 		"tsx": "catalog:",
 		"typescript": "catalog:"
