@@ -5,6 +5,7 @@ const help = {
 	root: `Usage: logician [--session <id>]
        logician exec [--jsonl] <prompt>
        logician doctor [--json]
+       logician hooks [list|example|recipes|init|doctor|compatibility|test]
 
 Start an interactive coding session, run one prompt, or inspect installation health.
 
@@ -13,7 +14,7 @@ Options:
   -h, --help     Show help
   --version      Show version
 
-Use logician exec --help or logician doctor --help for command details.
+Use logician exec --help, logician doctor --help, or logician hooks --help for command details.
 In a session, use /help to browse commands and activated extensions.`,
 	exec: `Usage: logician exec [--jsonl] <prompt>
 
@@ -52,6 +53,11 @@ export async function main(
 		(args[1] === "--help" || args[1] === "-h")
 	) {
 		process.stdout.write(`${help[command]}\n`);
+		return;
+	}
+	if (command === "hooks") {
+		const { runHooks } = await import("./commands/hooks.ts");
+		await runHooks(args, cwd);
 		return;
 	}
 	activateProjectVirtualEnv(cwd);

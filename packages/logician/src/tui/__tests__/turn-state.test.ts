@@ -214,3 +214,32 @@ void test("duplicate provider and execution starts count one running tool", () =
 	assert.equal(ended.runningTools, 0);
 	assert.equal(ended.phase, "thinking");
 });
+
+void test("a failed tool keeps the run active while the model can recover", () => {
+	let state = reduceTurnState(
+		INITIAL_TURN_STATE,
+		event({ type: "turn_start", turnId: "turn" }),
+	);
+	state = reduceTurnState(
+		state,
+		event({
+			type: "tool_execution_start",
+			toolName: "read",
+			toolCallId: "call",
+			args: { path: "missing" },
+		}),
+	);
+	state = reduceTurnState(
+		state,
+		event({
+			type: "tool_execution_end",
+			toolName: "read",
+			toolCallId: "call",
+			result: "not found",
+			isError: true,
+		}),
+	);
+	assert.equal(state.phase, "thinking");
+	assert.equal(state.runningTools, 0);
+	assert.equal(state.settledAt, undefined);
+});

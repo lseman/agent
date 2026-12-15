@@ -5,7 +5,10 @@ description: Lifecycle hooks, plugin architecture, and extensibility.
 
 # Plugins & Hooks
 
-Logician uses a hook-based plugin system inspired by Claude Code's lifecycle hooks. Hooks run at key points in the agent loop.
+Logician supports native extension factories and configured compatibility hooks.
+Use [Hooks](./hooks.md) for tool interception, configuration, failure policies,
+and fixture tests. Use [Embedding](./embedding.md) to drive the shared harness
+from your own client.
 
 ## Hook lifecycle
 
@@ -38,6 +41,7 @@ stateDiagram-v2
 | `afterToolCall` | After tool completes | `{ toolCall, result, isError, iteration }` |
 | `prepareNextTurn` | Before next turn | `{ messages, iteration, hadToolCalls }` |
 | `shouldStopAfterTurn` | After each turn | `{ messages, iteration, hadToolCalls }` |
+| `getToolChoice` | Before provider tool selection | `{ messages, iteration, availableTools }` |
 | `beforeCompact` | Before compaction | `{ messages, tokensBefore, reason }` |
 | `getSteeringMessages` | Building steering | `{ messages, iteration }` |
 | `getFollowUpMessages` | Building follow-up | `{ messages, iteration, assistantText }` |
@@ -50,30 +54,27 @@ commands:
 
 ```typescript
 // my-extension.ts
-import type { ExtensionAPI } from '@logician/logician/engine/extensions'
+import type { ExtensionAPI } from '@logician/logician/hooks'
 
 export default (api: ExtensionAPI) => {
-  api.on('tool_execution_start', ({ toolName, args }) => {
-    console.log(`[my-extension] About to call ${toolName}`)
-  })
-
-  api.on('tool_execution_end', ({ toolName, result, isError }) => {
-    if (isError) console.error(`[my-extension] ${toolName} failed:`, result)
-  })
+  api.on('tool_call', event => {
+    if (event.toolName === 'write') {
+      return { block: true, reason: 'Write disabled by this extension' }
+    }
+    return undefined
+  }, { id: 'write-policy', timeoutMs: 2000, failurePolicy: 'block' })
 }
 ```
 
-`api.on()` subscribes to the typed extension event vocabulary (see
-[API Reference](/reference/api) for the full event list) and returns an
-unsubscribe function. Some events — like `tool_execution_start` — let a
-handler short-circuit behavior by returning a result (e.g. `{ content }`
-skips execution and uses that content instead).
+`api.on()` uses native extension event names. `tool_call` can rewrite or block;
+`tool_result` can patch the model-facing result. Execution notifications
+(`tool_execution_start`, `tool_execution_update`, `tool_execution_end`) are
+passive observations. Their return values do not control tool execution.
 
-This is a different, narrower surface than the in-process `AgentHooks` /
-`HookBus` API described in the [Hook API](/reference/hooks) reference: hooks
-compose deterministically and can rewrite arguments, thread transformed
-messages, etc.; extension events are primarily for observing lifecycle and
-building tools/commands.
+The camelCase hook names above belong to `AgentHooks`, supplied by an embedded
+host or composed with `HookBus`. They are not names to pass to `api.on()`.
+See the [Hook API](../reference/hooks.md) for host composition and the
+[Hooks guide](./hooks.md) for native event schemas and compatibility limits.
 
 ## Loading extensions
 

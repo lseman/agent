@@ -79,3 +79,43 @@ void test("SteerQueue footer has action hints", () => {
 	assert.match(rendered, /Ctrl\+E/);
 	assert.match(rendered, /Ctrl\+Q/);
 });
+
+void test("overflow summary and footer have distinct mouse targets", () => {
+	const actions: unknown[] = [];
+	const queue = new SteerQueue();
+	queue.setCallbacks({ onAction: a => actions.push(a) });
+	queue.setItems(["a", "b", "c", "d", "e", "f", "g"]);
+	const lines = queue.render(70);
+	assert.equal(queue.handleMouse(2, lines.length - 2), false);
+	assert.equal(queue.handleMouse(2, lines.length - 1), true);
+	assert.deepEqual(actions, [{ type: "openManager" }]);
+	assert.equal(queue.handleMouse(2, 3), true);
+	assert.deepEqual(actions[1], { type: "steerNow", message: "b", index: 1 });
+	queue.setItems([]);
+	queue.render(70);
+	assert.equal(queue.handleMouse(2, 2), false);
+});
+
+void test("long steering retains its action and terminal controls cannot escape the row", () => {
+	const queue = new SteerQueue();
+	queue.setItems([`${"long ".repeat(80)}\x1b[2Junsafe`]);
+	const lines = queue.render(52);
+	assert.match(plain(lines[2]), /steer now$/);
+	assert.ok(!lines.join("\n").includes("\x1b[2J"));
+	assert.ok(lines.every(line => visibleWidth(line) <= 52));
+	assert.equal(queue.render(52), lines);
+});
+
+void test("queue colors refresh when switching themes without resizing", () => {
+	const queue = new SteerQueue();
+	queue.setItems(["message"]);
+	const dark = queue.render(80);
+	try {
+		initTheme("light");
+		const light = queue.render(80);
+		assert.notDeepEqual(light, dark);
+		assert.equal(plain(light.join("\n")), plain(dark.join("\n")));
+	} finally {
+		initTheme("dark");
+	}
+});

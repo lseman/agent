@@ -116,11 +116,9 @@ export function reduceTurnState(
 				: state.runningToolIds;
 			return {
 				...state,
-				phase: event.isError
-					? "failed"
-					: runningTools > 0
-						? state.phase
-						: "thinking",
+				// A failed tool result goes back to the model for recovery. Only
+				// terminal run events should put the whole interface in FAILED.
+				phase: runningTools > 0 ? state.phase : "thinking",
 				runningTools,
 				runningToolIds,
 			};

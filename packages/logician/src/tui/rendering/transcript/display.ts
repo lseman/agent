@@ -22,9 +22,11 @@ import type { ScrollView } from "../scroll-view.ts";
 import { wrapText } from "./layout.ts";
 import { truncateText } from "./render/content.ts";
 import { renderMarkdownLines } from "./render/markdown-table.ts";
+import { renderRuleReminder } from "./render/rule-reminder.ts";
 import { renderThinkingChunk } from "./render/thinking.ts";
 import {
 	getSanitizationMetrics,
+	hasToolFrame,
 	type RenderCtx,
 	renderTool,
 	type SanitizedToolCache,
@@ -214,6 +216,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 	setToolsExpanded(expanded: boolean): void {
 		if (this.toolsExpanded === expanded) return;
 		this.toolsExpanded = expanded;
+		this.expandedToolKeys.clear();
 		this.invalidate();
 	}
 
@@ -268,6 +271,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 			candidate => row >= candidate.start && row < candidate.end,
 		);
 		if (!region) return false;
+		this.focusedToolKey = region.key;
 		this.toggleHitRegionKey(region.key);
 		return true;
 	}
@@ -313,7 +317,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 		if (childMatch) {
 			return this.isChildToolExpanded(childMatch[1], childMatch[2]);
 		}
-		return this.expandedToolKeys.has(key);
+		return this.toolsExpanded !== this.expandedToolKeys.has(key);
 	}
 
 	/** Move keyboard focus between rendered tool cards and reveal the target. */
@@ -589,34 +593,31 @@ export class TranscriptDisplay implements Component, RenderCtx {
 		const workspace = this.emptyState?.workspace || "workspace";
 		const branch = this.emptyState?.branch;
 		const location = branch ? `${workspace}  ·  ${branch}` : workspace;
-		if (frameWidth < 48) {
-			return [
-				padToWidth(""),
-				padToWidth(`${theme.fg("accent", "◆")} ${BOLD}LOGICIAN${RESET}`),
-				padToWidth(theme.fg("muted", location)),
-				padToWidth(""),
-				padToWidth(
-					`${theme.fg("text", "Start typing")} ${theme.fg("dim", "or use / commands")}`,
-				),
-			];
-		}
-		return [
+		const lines = [
+			padToWidth(
+				`${theme.fg("accent", "◆")} ${theme.fg("header", `${BOLD}Logician`)}`,
+			),
+			padToWidth(`  ${theme.fg("muted", location)}`),
 			padToWidth(""),
-			padToWidth(`${theme.fg("accent", "◆")} ${BOLD}LOGICIAN${RESET}`),
-			padToWidth(theme.fg("muted", "Your workspace, ready to reason.")),
-			padToWidth(theme.fg("dim", location)),
-			padToWidth(""),
-			padToWidth(`${theme.fg("header", `${BOLD}QUICK START${RESET}`)}`),
-			padToWidth(
-				`${theme.fg("accent", "/")}  ${theme.fg("text", "Browse commands")}     ${theme.fg("accent", "@")}  ${theme.fg("text", "Attach a file")}`,
-			),
-			padToWidth(
-				`${theme.fg("accent", "/sessions")}  ${theme.fg("muted", "Resume previous work")}`,
-			),
-			padToWidth(
-				`${theme.fg("accent", "/help")}      ${theme.fg("muted", "See keys and capabilities")}`,
-			),
 		];
+		const shortcuts = [
+			["/", "Commands"],
+			["@", "Files"],
+			["/sessions", "Resume"],
+			["/help", "Keys"],
+		];
+		const columns = frameWidth >= 44 ? 2 : 1;
+		for (let i = 0; i < shortcuts.length; i += columns) {
+			const cells = shortcuts.slice(i, i + columns).map(([key, label]) => {
+				const keyWidth = key.length === 1 ? 2 : 10;
+				return (
+					theme.fg("accent", key.padEnd(keyWidth)) + theme.fg("muted", label)
+				);
+			});
+			const gap = " ".repeat(Math.max(2, 22 - visibleWidth(cells[0])));
+			lines.push(padToWidth(`  ${cells.join(gap)}`));
+		}
+		return lines;
 	}
 
 	setTurns(turns: Turn[]): void {
@@ -748,30 +749,24 @@ export class TranscriptDisplay implements Component, RenderCtx {
 			const w = visibleWidth(clipped);
 			return clipped + " ".repeat(Math.max(0, frameWidth - w));
 		};
-		// Right-aligns a line within frameWidth — chat-style, so YOU reads as
-		// the opposite side of the conversation from LOGICIAN's left-aligned lines.
-		const padRight = (line: string): string => {
-			const clipped = clampLineToWidth(line, frameWidth);
-			const w = visibleWidth(clipped);
-			return " ".repeat(Math.max(0, frameWidth - w)) + clipped;
-		};
-
-		// Renders a "YOU"-slot message: plain user text, a "[System] " banner,
-		// or a "[continuation-nudge:...]" follow-up — the latter two render as
-		// SYSTEM/NOTICE blocks instead of a YOU bubble. Shared by turn.userMessage
-		// (a fresh turn's opening message) and steered `type: "user"` chunks
-		// (a follow-up message injected mid-turn, e.g. the continuation-nudge
-		// hook or a user steering message) since both carry the same content
-		// shapes and must render identically regardless of which path produced them.
+		// Both the opening prompt and mid-turn steering use this renderer.
 		const renderUserOrNoticeContent = (content: string): void => {
+			const reminder = renderRuleReminder(content, frameWidth);
+			if (reminder) {
+				for (const line of reminder) lines.push(padToWidth(line));
+				return;
+			}
 			if (content.startsWith("[Banner]\n")) {
 				// Pre-rendered startup summary carries its own ANSI styling.
-				for (const bannerLine of content.slice("[Banner]\n".length).split("\n"))
+				for (const bannerLine of wrapText(
+					content.slice("[Banner]\n".length),
+					frameWidth,
+				))
 					lines.push(padToWidth(bannerLine));
 				return;
 			}
 			if (content.startsWith("[System] ")) {
-				lines.push(padToWidth(`${theme.fgRaw("systemText")}◇ SYSTEM${RESET}`));
+				lines.push(padToWidth(`${theme.fgRaw("systemText")}◇ System${RESET}`));
 				const sysLines = renderMarkdownLines(
 					content.slice(9),
 					contentWidth - 2,
@@ -853,19 +848,16 @@ export class TranscriptDisplay implements Component, RenderCtx {
 					}
 				}
 			} else {
-				// Regular user message
-				lines.push(
-					padRight(
-						`${theme.fgRaw("userLabel")}${BOLD}YOU${RESET} ${theme.fgRaw("separator")}‹${RESET}`,
-					),
-				);
-				const colored =
-					theme.fgRaw("userText") +
-					truncateText(content, this.maxMessageLength) +
-					RESET;
-				for (const rawLine of colored.split("\n")) {
-					for (const line of wrapText(rawLine, Math.max(1, contentWidth)))
-						lines.push(padRight(`${line}  `));
+				// A single gutter keeps wrapped prompts, pasted code and replies aligned.
+				const prompt = truncateText(content, this.maxMessageLength);
+				const rows = wrapText(prompt, Math.max(1, frameWidth - 3));
+				for (const [index, row] of rows.entries()) {
+					const mark =
+						index === 0
+							? theme.fg("userLabel", `${BOLD}›`)
+							: theme.fg("separator", "│");
+					const line = padToWidth(`${mark} ${theme.fg("userText", row)}`);
+					lines.push(theme.bg("toolBlockBg", line));
 				}
 			}
 		};
@@ -880,9 +872,13 @@ export class TranscriptDisplay implements Component, RenderCtx {
 			const msg = turn.assistantMessage;
 			const chunks = msg.chunks;
 			const streaming = !msg.isComplete || hasStreamingChunk(chunks);
+			if (lines.length) lines.push(padToWidth(""));
 			lines.push(
-				padToWidth(`${theme.fgRaw("assistantText")}◆ ${BOLD}LOGICIAN${RESET}`),
+				padToWidth(
+					`${theme.fg("responseLabel", "◆")} ${theme.fg("assistantText", `${BOLD}Logician`)}`,
+				),
 			);
+			const answerStart = lines.length;
 
 			// Buffer consecutive content chunks so block-level markdown
 			// (tables, code fences) that spans chunk boundaries renders whole.
@@ -894,7 +890,10 @@ export class TranscriptDisplay implements Component, RenderCtx {
 				}
 				const answer = stripThinkTags(contentBuffer).trim();
 				contentBuffer = "";
-				if (lines.length === 0 || lines[lines.length - 1].trim() !== "") {
+				if (
+					lines.length > answerStart &&
+					lines[lines.length - 1].trim() !== ""
+				) {
 					lines.push(padToWidth(""));
 				}
 				if (answer) {
@@ -926,7 +925,10 @@ export class TranscriptDisplay implements Component, RenderCtx {
 					for (const line of thinkLines) lines.push(padToWidth(`  ${line}`));
 				} else if (chunk.type === "tool" && chunk.tool) {
 					// Blank line before tool boxes to separate from preceding text.
-					if (lines.length > 0 && lines[lines.length - 1].trim() !== "") {
+					if (
+						lines.length > answerStart &&
+						lines[lines.length - 1].trim() !== ""
+					) {
 						lines.push(padToWidth(""));
 					}
 					const toolKey = chunk.tool.tool_call_id ?? `${turn.id}:${chunk.seq}`;
@@ -935,17 +937,24 @@ export class TranscriptDisplay implements Component, RenderCtx {
 					// renderer starts from an empty list instead of inheriting
 					// (and then wiping) the previous tool's regions.
 					this._taskHitRegions = [];
+					const expanded =
+						this.toolsExpanded !== this.expandedToolKeys.has(toolKey);
 					const toolLines = renderTool(
 						this,
 						chunk.tool,
 						contentWidth,
-						this.toolsExpanded || this.expandedToolKeys.has(toolKey),
+						expanded,
 					);
+					const headerRow = hasToolFrame(
+						chunk.tool.tool_name,
+						expanded,
+						this.simpleTools,
+					)
+						? 1
+						: 0;
 					for (let lineIndex = 0; lineIndex < toolLines.length; lineIndex++) {
-						// toolLines[0] is always the box's top border — the focus
-						// cursor should point at the header row just below it.
 						const prefix =
-							lineIndex === 1 && toolKey === this.focusedToolKey
+							lineIndex === headerRow && toolKey === this.focusedToolKey
 								? `${theme.fg("selected", "›")} `
 								: "  ";
 						lines.push(padToWidth(`${prefix}${toolLines[lineIndex]}`));
@@ -973,11 +982,19 @@ export class TranscriptDisplay implements Component, RenderCtx {
 						});
 					}
 					// Blank line after tool boxes to separate from following text.
-					if (lines.length > 0 && lines[lines.length - 1].trim() !== "") {
+					if (
+						lines.length > answerStart &&
+						lines[lines.length - 1].trim() !== ""
+					) {
 						lines.push(padToWidth(""));
 					}
 				} else if (chunk.type === "notice" && chunk.notice) {
 					const n = chunk.notice;
+					const reminder = renderRuleReminder(n.text, frameWidth);
+					if (reminder) {
+						for (const line of reminder) lines.push(padToWidth(line));
+						continue;
+					}
 					if (n.label === "Skills" && n.level === "info") {
 						lines.push(
 							padToWidth(

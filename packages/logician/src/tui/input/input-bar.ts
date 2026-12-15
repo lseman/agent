@@ -6,6 +6,7 @@ import {
 	BOLD,
 	type Component,
 	CURSOR_MARKER,
+	clampLineToWidth,
 	type Focusable,
 	RESET,
 	visibleWidth,
@@ -741,7 +742,8 @@ export class InputBar implements Component, Focusable {
 		const prompt = this._promptResolved;
 		const promptWidth = visibleWidth(prompt);
 		const contentWidth = Math.max(1, width - promptWidth - 2);
-		const displayText = this.value || this._placeholder;
+		const displayText =
+			this.value || clampLineToWidth(this._placeholder, contentWidth);
 		const isPlaceholder = !this.value;
 		const logicalLines = displayText.split("\n");
 		if (!isPlaceholder && logicalLines.length > 1) {
@@ -795,7 +797,22 @@ export class InputBar implements Component, Focusable {
 		// Calculate visible width (strip CURSOR_MARKER for measurement)
 		const cleanLine = rawLine.replace(CURSOR_MARKER, "");
 		const lineWidth = visibleWidth(cleanLine);
-		const finalLine = rawLine + " ".repeat(Math.max(0, width - lineWidth));
+		// Inline hints disappear on the first keystroke. Keep custom prompts clear.
+		const available = width - lineWidth - 2;
+		const hint =
+			isPlaceholder &&
+			this._placeholder === "Ask Logician…" &&
+			!this._prompt &&
+			available >= 22
+				? theme.fg("inputPlaceholder", "↑ history   Enter send")
+				: "";
+		const finalLine =
+			rawLine +
+			" ".repeat(
+				Math.max(0, width - lineWidth - visibleWidth(hint) - (hint ? 2 : 0)),
+			) +
+			hint +
+			(hint ? "  " : "");
 
 		this.cachedLines = [finalLine];
 		return this.cachedLines;

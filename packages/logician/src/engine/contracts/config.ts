@@ -291,7 +291,7 @@ export interface AgentHarnessStreamOptions {
 export interface AgentModelConfig {
 	/** Display name for the model. */
 	name: string;
-	/** Model identifier sent to the API. */
+	/** Explicit API identifier, or "auto" to discover the endpoint's served model. */
 	model: string;
 	/** Optional per-model baseUrl override for cycling between endpoints. */
 	url?: string;

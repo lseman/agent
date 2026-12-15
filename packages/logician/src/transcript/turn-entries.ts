@@ -33,3 +33,57 @@ export function loadTurns(session: SessionStore): Turn[] {
 		.filter(isTurnEntry)
 		.map(entry => entry.data);
 }
+
+export interface TuiSessionTreeNode {
+	id: string;
+	parentId?: string;
+	label: string;
+	preview: string;
+	timestamp: number;
+	isCurrent: boolean;
+	hasChildren: boolean;
+}
+
+/** Project persisted turns into depth-first branch order without reading storage. */
+export function buildTurnTree(
+	entries: readonly SessionEntry[],
+	leafEntryId: string | undefined,
+): TuiSessionTreeNode[] {
+	const byId = new Map(entries.map(entry => [entry.id, entry]));
+	const turnsTyped = entries.filter(isTurnEntry);
+	const turnIds = new Set(turnsTyped.map(entry => entry.id));
+	const nearestTurn = (start?: string): string | undefined => {
+		let id = start;
+		while (id) {
+			if (turnIds.has(id)) return id;
+			id = byId.get(id)?.parentId;
+		}
+		return undefined;
+	};
+	const children = new Map<string | undefined, typeof turnsTyped>();
+	for (const entry of turnsTyped) {
+		const parentId = nearestTurn(entry.parentId);
+		const siblings = children.get(parentId) ?? [];
+		siblings.push(entry);
+		children.set(parentId, siblings);
+	}
+	const currentTurnId = nearestTurn(leafEntryId);
+	const result: TuiSessionTreeNode[] = [];
+	const visit = (entry: (typeof turnsTyped)[number]): void => {
+		const turn = entry.data;
+		const content = turn.userMessage?.content?.trim() || "(empty turn)";
+		const childEntries = children.get(entry.id) ?? [];
+		result.push({
+			id: entry.id,
+			parentId: nearestTurn(entry.parentId),
+			label: content.split(/\r?\n/, 1)[0]?.slice(0, 72) || "(empty turn)",
+			preview: content,
+			timestamp: entry.timestamp,
+			isCurrent: entry.id === currentTurnId,
+			hasChildren: childEntries.length > 0,
+		});
+		for (const child of childEntries) visit(child);
+	};
+	for (const root of children.get(undefined) ?? []) visit(root);
+	return result;
+}

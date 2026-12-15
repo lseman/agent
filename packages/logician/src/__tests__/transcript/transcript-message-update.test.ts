@@ -409,3 +409,33 @@ void test("promoted tool calls preserve text and tool chronology across iteratio
 		],
 	);
 });
+
+void test("assistant snapshots after delivered steering stay visible without duplicating earlier output", () => {
+	const transcript = new Transcript();
+	const turn = transcript.addTurn("inspect");
+	transcript.handleEvent({
+		type: "message_update",
+		turnId: "turn_1",
+		message: { role: "assistant", content: "First answer" },
+	});
+	transcript.addSteeredMessage("Change direction");
+	transcript.handleEvent({
+		type: "message_update",
+		turnId: "turn_2",
+		message: { role: "assistant", content: "Corrected answer" },
+	});
+	transcript.handleEvent({
+		type: "message_update",
+		turnId: "turn_2",
+		message: { role: "assistant", content: "Corrected answer" },
+	});
+	const chunks = turn.assistantMessage?.chunks ?? [];
+	assert.deepEqual(
+		chunks.map(c => [c.type, c.contentText]),
+		[
+			["content", "First answer"],
+			["user", "Change direction"],
+			["content", "Corrected answer"],
+		],
+	);
+});

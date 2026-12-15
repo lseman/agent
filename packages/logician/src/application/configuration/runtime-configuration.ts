@@ -11,7 +11,6 @@ type ThinkingLevel = NonNullable<AgentConfig["thinkingLevel"]>;
 
 export interface RuntimeConfigurationDependencies {
 	config: AgentConfig;
-	backend: { setDefaultThinkingLevel(level: ThinkingLevel): void };
 	session: () => RuntimeSettingsSession | null;
 	sessionId: () => string;
 	tools: RuntimeSettingsTools;
@@ -88,7 +87,6 @@ export class RuntimeConfiguration {
 	private setThinkingLevel(level: ThinkingLevel): void {
 		this.dependencies.config.thinkingLevel = level;
 		this.dependencies.session()?.models.setThinkingLevel(level);
-		this.dependencies.backend.setDefaultThinkingLevel(level);
 	}
 
 	private setTemperature(temperature: number): void {

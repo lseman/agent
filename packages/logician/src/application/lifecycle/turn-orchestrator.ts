@@ -3,18 +3,15 @@ import { CancellationScope } from "../../engine/lifecycle/cancellation-scope.ts"
 import { RuntimeRunCoordinator } from "./run-coordinator.ts";
 
 export interface TurnOrchestratorDependencies {
-	extensionsReady: () => Promise<void>;
+	/** Shared runtime startup; false means shutdown or reset invalidated admission. */
+	initialize: () => Promise<boolean>;
 	hasSession: () => boolean;
 	steer: (message: string) => void;
 	emit: (event: RuntimeEvent) => void;
-	ensureStartup: () => Promise<void>;
-	isMcpLoaded: () => boolean;
-	loadMcp: () => Promise<void>;
-	reportMcpError: (error: unknown) => void;
 	runTurn: (message: string, signal?: AbortSignal) => Promise<void>;
 }
 
-/** Owns submission serialization, steering, startup, and turn prerequisites. */
+/** Owns submission serialization, steering, and cancellation. RuntimeLifecycle owns startup. */
 export class TurnOrchestrator {
 	private readonly dependencies: TurnOrchestratorDependencies;
 	private readonly runs = new RuntimeRunCoordinator();
@@ -43,7 +40,11 @@ export class TurnOrchestrator {
 		try {
 			await scope.run(
 				async signal => {
-					await this.prepare(() => this.dependencies.extensionsReady(), signal);
+					let initialized = false;
+					await this.prepare(async () => {
+						initialized = await this.dependencies.initialize();
+					}, signal);
+					if (!initialized) return;
 					signal.throwIfAborted();
 					await this.runs.submit({
 						message,
@@ -117,13 +118,6 @@ export class TurnOrchestrator {
 		signal.throwIfAborted();
 		this.activeSignal = signal;
 		try {
-			await this.prepare(() => this.dependencies.ensureStartup(), signal);
-			signal.throwIfAborted();
-			if (!this.dependencies.isMcpLoaded()) {
-				void this.dependencies
-					.loadMcp()
-					.catch(error => this.dependencies.reportMcpError(error));
-			}
 			await this.dependencies.runTurn(message, signal);
 		} finally {
 			this.activeSignal = undefined;

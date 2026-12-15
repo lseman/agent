@@ -1,10 +1,8 @@
-import type { ResolvedAcceptance } from "../../guards/acceptance-contract.ts";
-
-import { resolveEffectiveAcceptance } from "../../guards/acceptance-contract.ts";
+import type { Message } from "../../contracts/messages.ts";
 
 import type { InterventionInput } from "../../policy/intervention-controller.ts";
 
-import { lastAssistantContent } from "../messages.ts";
+import { emitMessagePair, lastAssistantContent } from "../messages.ts";
 
 import type { TurnContext } from "./types.ts";
 
@@ -21,15 +19,6 @@ export function intervene(
 	});
 }
 
-/** Lazy-resolve the run's acceptance contract. */
-export function resolveAcceptance(ctx: TurnContext): ResolvedAcceptance {
-	if (!ctx.resolvedAcceptance) {
-		const raw = ctx.config.getAcceptanceConfig?.() ?? ctx.config.acceptance;
-		ctx.resolvedAcceptance = resolveEffectiveAcceptance({ explicit: raw });
-	}
-	return ctx.resolvedAcceptance;
-}
-
 /** True when the last assistant content matches a configured stop rule. */
 export function checkStopRules(ctx: TurnContext): boolean {
 	const resolved = ctx.resolved;
@@ -39,4 +28,16 @@ export function checkStopRules(ctx: TurnContext): boolean {
 		if (text.includes(rule)) return true;
 	}
 	return false;
+}
+
+/** Commit in event order so listeners only see messages already delivered. */
+export async function appendMessages(
+	ctx: TurnContext,
+	messages: readonly Message[],
+) {
+	for (const message of messages) {
+		ctx.messages.push(message);
+		ctx.newMessages.push(message);
+		await emitMessagePair(ctx.emit, ctx.turn.turnId, message);
+	}
 }

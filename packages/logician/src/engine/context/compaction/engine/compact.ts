@@ -51,6 +51,8 @@ export async function compactToFit(
 	messages: CompactableMessage[],
 	opts: {
 		triggerTokens: number;
+		/** Manual archives can preserve evidence even when replay costs more. */
+		requireReduction?: boolean;
 		targetTokens?: number | undefined;
 		keepRecentMessages?: number | undefined;
 		settings?: Partial<CompactionSettings> | undefined;
@@ -102,7 +104,36 @@ export async function compactToFit(
 		return { ...micro, changed: micro.tokensAfter < micro.tokensBefore };
 	}
 
-	// Full summarizing pass. Without an explicit target, one pass is enough.
+	// Forced archive creation can be useful even without token savings.
+	const requireReduction =
+		opts.requireReduction ??
+		(!force || effectiveSettings.mode !== "snapcompact");
+	const fallback: CompactToFitResult =
+		microTokens < tokensBefore
+			? {
+					messages: micro.messages,
+					tokensBefore,
+					tokensAfter: microTokens,
+					changed: true,
+				}
+			: { messages, tokensBefore, tokensAfter: tokensBefore, changed: false };
+	const select = (candidate: CompactToFitResult): CompactToFitResult => {
+		if (requireReduction && candidate.tokensAfter >= fallback.tokensAfter)
+			return fallback;
+		return {
+			...candidate,
+			tokensBefore,
+			changed: candidate.changed || fallback.changed,
+		};
+	};
+	if (
+		requireReduction &&
+		opts.targetTokens !== undefined &&
+		fallback.changed &&
+		fallback.tokensAfter <= opts.targetTokens
+	)
+		return fallback;
+
 	const first = await compactToFitFull(
 		micro.messages,
 		effectiveSettings,
@@ -113,7 +144,7 @@ export async function compactToFit(
 		opts.targetTokens === undefined ||
 		first.tokensAfter <= opts.targetTokens
 	) {
-		return first;
+		return select(first);
 	}
 
 	// Still over target — tighten the kept-recent-tokens budget and retry with
@@ -132,9 +163,9 @@ export async function compactToFit(
 			remoteSummarizer,
 		);
 		if (attempt.tokensAfter < best.tokensAfter) best = attempt;
-		if (attempt.tokensAfter <= opts.targetTokens) return attempt;
+		if (attempt.tokensAfter <= opts.targetTokens) return select(attempt);
 	}
-	return best;
+	return select(best);
 }
 
 export async function compactToFitFull(

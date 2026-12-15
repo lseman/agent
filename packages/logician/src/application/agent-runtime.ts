@@ -1,12 +1,16 @@
 import path from "node:path";
+import { createPluginSessionIntegration } from "../adapters/claude-code/session.ts";
+import { HookBus } from "../engine/hooks/bus.ts";
+import { isAutomaticModel } from "../engine/providers/model-discovery.ts";
 import { GoalStore } from "../features/commands/goal-store.ts";
+import type { RuntimeClient } from "./client.ts";
 import { GoalController } from "./goals/goal-controller.ts";
 import { evaluateGoalEvidence } from "./goals/goal-evaluator.ts";
 
 /** Coordinates one interactive agent session and its runtime integrations. */
 
 import {
-	configurePluginRuntimeEnv,
+	createPluginRuntime,
 	type PluginCommandResult,
 } from "../adapters/claude-code/runtime.ts";
 import {
@@ -26,7 +30,11 @@ import type {
 	SessionStore,
 	Tool,
 } from "../engine/index.ts";
-import { OpenAIBackend, type ToolRegistry } from "../engine/index.ts";
+import {
+	createLLMBackend,
+	type LLMBackend,
+	type ToolRegistry,
+} from "../engine/index.ts";
 import type { PermissionMode } from "../engine/tools/permissions.ts";
 import { RuntimeEventBus } from "../events/runtime-event-bus.ts";
 import { executionCommand } from "../features/commands/execution-command.ts";
@@ -87,20 +95,28 @@ export type {
 	AgentBridgeOptions,
 	ErrorCallback,
 	ProtocolCallback,
+	RuntimeDependencies,
 	RuntimeSettingsPatch,
 } from "./types.ts";
 
-import type { AgentBridgeOptions, RuntimeSettingsPatch } from "./types.ts";
+import type {
+	AgentBridgeOptions,
+	RuntimeDependencies,
+	RuntimeSettingsPatch,
+} from "./types.ts";
 
 // ── AgentRuntime ─────────────────────────────────────────────────────────────
 
-export class AgentRuntime {
+export class AgentRuntime implements RuntimeClient {
 	private config: AgentConfig;
-	private backend: OpenAIBackend;
+	private readonly backend: LLMBackend;
 	private readonly sessions: ConversationSession;
 	private readonly commands: CommandDispatcher;
 	private get session(): AgentSession | null {
 		return this.sessions?.current ?? null;
+	}
+	private get activeBackend(): LLMBackend {
+		return this.session?.models?.backend ?? this.backend;
 	}
 	readonly events: RuntimeEventBus;
 	readonly models: ModelSelector;
@@ -194,6 +210,7 @@ export class AgentRuntime {
 			baseUrl: "http://localhost:8080",
 			model: "",
 		},
+		dependencies: RuntimeDependencies = {},
 	) {
 		this.events = new RuntimeEventBus({
 			historyCapacity: opts.eventStream?.historyCapacity,
@@ -214,7 +231,7 @@ export class AgentRuntime {
 		this.pythonCommands = new PythonCommands(this.kernelManager);
 		this.projectTrusted = opts.projectTrusted === true;
 		this.configPath = opts.configPath ?? null;
-		configurePluginRuntimeEnv(buildPluginRuntimeEnv(opts));
+		const plugins = createPluginRuntime(buildPluginRuntimeEnv(opts));
 		const postEditDiagnosticsEnabled = opts.postEditDiagnostics !== false;
 		this.legroom = new LegroomGateway(opts.legroom ?? {});
 
@@ -225,10 +242,6 @@ export class AgentRuntime {
 			projectTrusted: this.projectTrusted,
 			emit: event => this.emit(event),
 		});
-		// Extension loading is a real side effect (reads disk, may run init
-		// hooks) — kept as an explicit statement rather than folded into
-		// register(), which the context treats as pure construction.
-		void this.extensions.initialize();
 
 		const defaultWebSearch = resolveWebSearchConfig();
 		const webSearch = {
@@ -269,6 +282,7 @@ export class AgentRuntime {
 		);
 
 		this.toolRouter = new ToolRouter({
+			plugins,
 			cwd: this.cwd,
 			sessionId: this.sessionId,
 			currentSessionId: () => this.sessionId,
@@ -317,15 +331,19 @@ export class AgentRuntime {
 			buildDefaultSystemPrompt(this.cwd, this._defaultTools, {
 				loadProjectContext: this.projectTrusted,
 			});
-		this.backend = new OpenAIBackend({
-			baseUrl: opts.baseUrl,
-			model: opts.model,
-			chatTemplate: opts.chatTemplate,
-			thinkingFormat: opts.thinkingFormat,
-		});
-		if (opts.thinkingLevel) {
-			this.backend.setDefaultThinkingLevel(opts.thinkingLevel);
-		}
+		this.backend =
+			dependencies.backend ??
+			createLLMBackend({
+				baseUrl: opts.baseUrl,
+				model: opts.model,
+				onModelResolved: (model, backend) => {
+					if (this.activeBackend === backend)
+						this.emit({ type: "model_select", model });
+				},
+				chatTemplate: opts.chatTemplate,
+				thinkingFormat: opts.thinkingFormat,
+				thinkingLevel: opts.thinkingLevel,
+			});
 
 		this.rules = new RuntimeRules({
 			cwd: this.cwd,
@@ -345,7 +363,7 @@ export class AgentRuntime {
 				followUp: message => this.sessions.queues.followUp(message),
 				emit: event => this.emit(event),
 				judge: async ({ system, user, signal }) => {
-					const response = await this.backend.generate(
+					const response = await this.activeBackend.generate(
 						[
 							{ role: "system", content: system },
 							{ role: "user", content: user },
@@ -401,15 +419,35 @@ export class AgentRuntime {
 				this.interactions.requestQuestion(ctx, signal),
 			onEvent: event => this.activity.handle(event),
 		});
+		if (opts.hooks) {
+			const hooks = new HookBus({
+				onError: (error, event) =>
+					this.events.reportError(error, {
+						component: "hooks",
+						operation: event,
+						recoverable: true,
+					}),
+			});
+			if (this.config.hooks)
+				hooks.register(this.config.hooks, { source: "runtime" });
+			hooks.register(opts.hooks, { source: "host" });
+			this.config.hooks = hooks.toHooks();
+		}
 		this.activity = new RuntimeActivity({
 			emit: event => this.emit(event),
 			runPhase: () => this.session?.phase,
 		});
 		this.sessions = new ConversationSession(
 			{
+				integration: createPluginSessionIntegration({
+					plugins,
+					config: () => this.config,
+					backend: () => this.activeBackend,
+					ensureStarted: source => this.plugins.ensureStarted(source),
+				}),
 				config: () => this.config,
 				backend: this.backend,
-				extensions: () => this.extensions,
+				extensionRunner: () => this.extensions.runner ?? undefined,
 				emit: event => this.emit(event),
 				contextChanged: () => this.publishContextUsage(),
 				contextCompacted: tokens => {
@@ -417,7 +455,6 @@ export class AgentRuntime {
 				},
 				compaction: this.compactionSettings,
 				taskLedger: this.tasks.ledger,
-				ensurePluginsStarted: source => this.plugins.ensureStarted(source),
 				// RuntimeRules handles matching through runtime events and hooks.
 				ttsrManager: null,
 			},
@@ -493,7 +530,6 @@ export class AgentRuntime {
 		});
 		this.runtimeConfiguration = new RuntimeConfiguration({
 			config: this.config,
-			backend: this.backend,
 			session: () => this.session,
 			sessionId: () => this.sessionId,
 			tools: this.toolRouter,
@@ -505,6 +541,7 @@ export class AgentRuntime {
 			compaction: this.compactionSettings,
 		});
 		this.plugins = new PluginLifecycle({
+			plugins,
 			config: () => this.config,
 			baseSystemPrompt: () => this.baseSystemPrompt,
 			sessionId: () => this.sessionId,
@@ -531,21 +568,10 @@ export class AgentRuntime {
 			getRepositoryMap: () => this.repositoryMap,
 		});
 		this.turns = new TurnOrchestrator({
-			extensionsReady: () => this.extensions.getLoadPromise(),
+			initialize: () => this.lifecycle.initialize(),
 			hasSession: () => this.session !== null,
 			steer: message => this.sessions.queues.steer(message),
 			emit: event => this.emit(event),
-			ensureStartup: async () => {
-				if (await this.rules.waitReady()) await this.plugins.ensureStarted();
-			},
-			isMcpLoaded: () => this.toolRouter.isMcpLoaded(),
-			loadMcp: () => this.toolRouter.loadMcpToolsOnce(),
-			reportMcpError: error =>
-				this.events.reportError(error, {
-					component: "mcp",
-					operation: "background-discovery",
-					recoverable: true,
-				}),
 			runTurn: (message, signal) =>
 				this.processScope.run(() => this.sessionRunner.submit(message, signal)),
 		});
@@ -565,12 +591,13 @@ export class AgentRuntime {
 				return this.session?.runtimeState?.outcome;
 			},
 			evaluate: (condition, evidence, signal) =>
-				evaluateGoalEvidence(this.backend, condition, evidence, signal),
+				evaluateGoalEvidence(this.activeBackend, condition, evidence, signal),
 			emit: event => this.emit(event),
 		});
 
 		this.work = new RuntimeWork(
 			[
+				{ isActive: () => this.lifecycle?.isTransitioning() ?? false },
 				this.turns,
 				this.sandboxCommands,
 				this.processCommands,
@@ -585,6 +612,7 @@ export class AgentRuntime {
 					},
 				},
 				{ closeAdmission: () => this.rules.close() },
+				{ closeAdmission: () => this.extensions.closeAdmission() },
 			],
 			() => this.sessions.abort(),
 		);
@@ -612,7 +640,7 @@ export class AgentRuntime {
 					operation: "reload",
 					recoverable: true,
 				}),
-			extensionsReady: () => this.extensions.getLoadPromise(),
+			extensionsReady: () => this.extensions.initialize(),
 			ensurePluginsStarted: async () => {
 				if (await this.rules.waitReady()) await this.plugins.ensureStarted();
 			},
@@ -627,6 +655,7 @@ export class AgentRuntime {
 					recoverable: true,
 				}),
 			closeResources: [
+				() => this.extensions.shutdown(),
 				() => this.lsp.close(),
 				() => this.legroom.close(),
 				() => this.processScope.close(),
@@ -712,6 +741,7 @@ export class AgentRuntime {
 	getConfig(): {
 		baseUrl: string;
 		model: string;
+		resolvedModel?: string;
 		rtkProxyEnabled?: boolean;
 		graphicianEnabled?: boolean;
 		fffgrepEnabled?: boolean;
@@ -720,6 +750,9 @@ export class AgentRuntime {
 		return {
 			baseUrl: this.config.baseUrl,
 			model: this.config.model,
+			resolvedModel: isAutomaticModel(this.config.model)
+				? this.activeBackend.model
+				: this.config.model,
 			rtkProxyEnabled: this.config.rtkProxyEnabled,
 			graphicianEnabled: this.config.graphicianEnabled,
 			fffgrepEnabled: this.config.fffgrepEnabled,
@@ -859,20 +892,12 @@ export class AgentRuntime {
 	// ── Model cycling ──────────────────────────────────────────────────
 
 	async getState(): Promise<Record<string, unknown>> {
-		// Status is a snapshot, not a synchronization barrier for external MCP
-		// transports. The manager UI provides explicit awaited refresh operations.
-		if (!this.toolRouter.hasMcpLoadStarted()) {
-			void this.toolRouter.loadMcpToolsOnce().catch(error =>
-				this.events.reportError(error, {
-					component: "mcp",
-					operation: "load-tools",
-					recoverable: true,
-				}),
-			);
-		}
+		// Status reads never start discovery or launch subprocesses.
 		const context = this.activity.setContext(this.measureContextTokens());
 		return projectRuntimeStatus({
-			config: this.config,
+			config: isAutomaticModel(this.config.model)
+				? { ...this.config, model: this.activeBackend.model }
+				: this.config,
 			toolNames: runtimeToolNames(this.session?.tools, this._defaultTools),
 			mcpServerCount: this.toolRouter.getMcpServerCount(),
 			mcpToolCount: this.toolRouter.getMcpToolCount(),
@@ -960,14 +985,14 @@ export class AgentRuntime {
 		this.identity.use(sessionId, durableSession);
 	}
 
-	reset(): void {
+	reset(): Promise<void> {
 		if (this.work.isActive())
 			throw new Error(
 				"Interrupt active work before resetting the conversation",
 			);
 		this.goals.pause("Conversation reset. Use /goal resume to continue.");
 		this.tasks.clear();
-		this.lifecycle.reset();
+		return this.lifecycle.reset();
 	}
 
 	async cancel(): Promise<AbortResult | null> {
@@ -1039,7 +1064,9 @@ export class AgentRuntime {
 		const pluginStatus = this.plugins.status();
 		const context = this.activity.context();
 		const info = projectInitializationStatus({
-			config: this.config,
+			config: isAutomaticModel(this.config.model)
+				? { ...this.config, model: this.activeBackend.model }
+				: this.config,
 			toolNames,
 			mcpServerCount: status.mcpServerCount,
 			mcpToolCount: status.mcpToolCount,

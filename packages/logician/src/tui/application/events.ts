@@ -1,9 +1,9 @@
 // ── Bridge setup & event dispatch ───────────────────────────────────────────
-// Wires the AgentRuntime event stream and error stream, and fuses
+// Wires the RuntimeClient event stream and error stream, and fuses
 // bridge-event handling with overlay-opening side effects for
 // permission/question requests.
 
-import type { AgentRuntime } from "../../application/index.ts";
+import type { RuntimeClient } from "../../application/index.ts";
 import {
 	isTranscriptEvent,
 	type RuntimeEvent,
@@ -12,6 +12,7 @@ import { formatContextSize } from "../../formatting.ts";
 import type { Transcript } from "../../persistence/index.ts";
 import type { ChoicePopup } from "../overlays/choice-popup.ts";
 import type { PermissionPopup } from "../overlays/permission-popup.ts";
+import type { QueueManagerOverlay } from "../overlays/queue-manager.ts";
 import type { SlashPopup } from "../overlays/slash-popup.ts";
 import type { TranscriptDisplay } from "../rendering/transcript/display.ts";
 import {
@@ -33,13 +34,27 @@ import { formatStartupMessage } from "./startup/message.ts";
 
 export interface BridgeEventHandlerCtx {
 	tui: TuiHandle;
-	bridge: AgentRuntime;
+	bridge: Pick<
+		RuntimeClient,
+		| "events"
+		| "getExtensionCommands"
+		| "getPrompts"
+		| "getSandboxMode"
+		| "getSettingsData"
+		| "getState"
+		| "init"
+		| "invokeExtensionCommand"
+		| "invokePrompt"
+		| "sendMessage"
+		| "setPermissionMode"
+	>;
 	transcript: Transcript;
 	transcriptDisplay: TranscriptDisplay;
 	statusPanel: StatusBar;
 	todoBar: TodoBar;
 	workSurface: WorkSurface;
 	steerQueue: SteerQueue;
+	queueManager?: QueueManagerOverlay;
 	slashPopup: SlashPopup;
 	choicePopup: ChoicePopup;
 	permissionPopup: PermissionPopup;
@@ -179,6 +194,13 @@ export function handleEvent(
 			ctx.todoBar.setPhases(event.phases, event.completedTasks);
 			break;
 		case "queue_update":
+			if (ctx.queueManager?.isVisibleOverlay()) {
+				ctx.queueManager.setQueues(
+					event.steering ?? [],
+					event.followUp ?? [],
+					event.nextTurn ?? [],
+				);
+			}
 			ctx.steerQueue.setItems(
 				event.steering || [],
 				event.followUp || [],

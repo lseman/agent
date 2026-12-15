@@ -157,6 +157,23 @@ async function evaluateStopPolicyPhase(
 	return BREAK;
 }
 
+/** Execute verification and publish receipts in command order. */
+async function verifyAcceptance(ctx: TurnContext) {
+	const results = await verifyAcceptanceCommands(ctx.resolved, {
+		cwd: ctx.config.cwd,
+		signal: ctx.config.signal,
+	});
+	for (const result of results) {
+		await ctx.emit({
+			type: "acceptance_verify",
+			command: result.command,
+			result: result.result,
+			summary: result.summary,
+		});
+	}
+	return results;
+}
+
 /**
  * Deterministic verification gets one bounded repair turn. This happens only
  * after the ordinary autonomous policy considers the work finished.
@@ -170,18 +187,7 @@ async function runAcceptanceRepairPhase(
 			level: ctx.resolved.level,
 			criteriaCount: ctx.resolved.criteria.length,
 		});
-		ctx.cachedVerificationResults = await verifyAcceptanceCommands(
-			ctx.resolved,
-			{ cwd: ctx.config.cwd, signal: ctx.config.signal },
-		);
-		for (const result of ctx.cachedVerificationResults) {
-			await ctx.emit({
-				type: "acceptance_verify",
-				command: result.command,
-				result: result.result,
-				summary: result.summary,
-			});
-		}
+		ctx.cachedVerificationResults = await verifyAcceptance(ctx);
 		if (
 			ctx.runController.requestVerificationRepair(
 				ctx.cachedVerificationResults,
@@ -202,7 +208,7 @@ async function runAcceptanceRepairPhase(
 				kind: "continuation",
 				cause: "verification_repair",
 				detector: "acceptance_verifier",
-				message: `Acceptance verification failed — injecting repair prompt for ${ctx.cachedVerificationResults?.length ?? 0} command(s).`,
+				message: `Acceptance verification failed — injecting repair prompt for ${ctx.cachedVerificationResults.length} command(s).`,
 				iteration: ctx.iteration,
 			});
 			ctx.pendingMessages = [{ role: "user", content, timestamp: Date.now() }];
@@ -233,23 +239,12 @@ export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
 		});
 	}
 
+	let acceptanceFailed = false;
+
 	// ── Acceptance finalization ────────────────────────────────────────
 	if (shouldRunAcceptanceFinalization(ctx.resolved)) {
-		let verificationResults = ctx.cachedVerificationResults;
-		if (!verificationResults) {
-			verificationResults = await verifyAcceptanceCommands(ctx.resolved, {
-				cwd: ctx.config.cwd,
-				signal: ctx.config.signal,
-			});
-			for (const result of verificationResults) {
-				await ctx.emit({
-					type: "acceptance_verify",
-					command: result.command,
-					result: result.result,
-					summary: result.summary,
-				});
-			}
-		}
+		const verificationResults =
+			ctx.cachedVerificationResults ?? (await verifyAcceptance(ctx));
 
 		const hasFailures = verificationResults.some(
 			r =>
@@ -257,7 +252,7 @@ export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
 				!ctx.resolved.verify.find(v => v.command === r.command)?.allowFailure,
 		);
 
-		ctx.acceptanceFailed = hasFailures;
+		acceptanceFailed = hasFailures;
 
 		await ctx.emit({
 			type: "acceptance_complete",
@@ -268,7 +263,7 @@ export async function finalizeRun(ctx: TurnContext): Promise<Message[]> {
 	// Final output guard reset when agent ends
 	ctx.outputGuard?.reset();
 	// Acceptance failure must take precedence over a model-declared `done`.
-	if (ctx.acceptanceFailed) {
+	if (acceptanceFailed) {
 		return finishRun(ctx, {
 			status: "failed",
 			summary:

@@ -871,3 +871,19 @@ void test("parallel tool concurrency requires a positive safe integer", () => {
 		undefined,
 	);
 });
+
+void test("model entries can omit a model identifier for server discovery", () => {
+	const warnings: string[] = [];
+	const config = validateConfig(
+		{
+			models: [
+				{ name: "remote", url: "http://remote:8080" },
+				{ name: "router", model: "headroom", url: "http://localhost:8787" },
+			],
+		},
+		warnings,
+	);
+	assert.equal(config.models?.[0]?.model, "auto");
+	assert.equal(config.models?.[1]?.model, "headroom");
+	assert.deepEqual(warnings, []);
+});

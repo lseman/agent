@@ -193,7 +193,10 @@ void test("named pipes cannot block checkpoint capture", async () => {
 			process.execPath,
 			[
 				"-e",
-				`import { FileCheckpoints } from ${JSON.stringify(modulePath)}; const owner = new FileCheckpoints(); owner.beginFileFrame(); owner.recordFileBeforeWrite(${JSON.stringify(fifo)}); console.log(owner.currentFrameSize());`,
+				// console.log colorizes numbers (not strings) whenever color is forced,
+				// so an inherited FORCE_COLOR would prefix the frame size with ANSI codes.
+				// Write the value raw so the assertion holds in any shell environment.
+				`import { FileCheckpoints } from ${JSON.stringify(modulePath)}; const owner = new FileCheckpoints(); owner.beginFileFrame(); owner.recordFileBeforeWrite(${JSON.stringify(fifo)}); process.stdout.write(String(owner.currentFrameSize()));`,
 			],
 			{ encoding: "utf8", timeout: 2000 },
 		);

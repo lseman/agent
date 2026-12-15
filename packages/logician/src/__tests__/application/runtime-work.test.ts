@@ -160,7 +160,7 @@ test("runtime reset rejects admitted work before clearing tasks and succeeds onc
 			typeof preserved === "string" ? preserved : preserved.content,
 		).toContain("Preserve task");
 		await pending;
-		runtime.reset();
+		await runtime.reset();
 		const cleared = await todo.execute({ op: "view" }, {});
 		expect(typeof cleared === "string" ? cleared : cleared.content).toBe(
 			"No tasks.",

@@ -63,10 +63,10 @@ export interface AgentLoopConfig extends AgentLoopOptions {
 	onContextCompacted?: (messages: Message[]) => Promise<void> | void;
 	/** Final canonical history, including persistent prepareNextTurn replacements. */
 	onContextUpdated?: (messages: Message[]) => Promise<void> | void;
-	/** Refresh wiring between turns; cancellation discards late returned settings. */
+	/** Only request/tool settings refresh. Run limits, policy, and controllers stay fixed. */
 	refreshNextTurnConfig?: (
 		signal?: AbortSignal,
-	) => Partial<AgentLoopConfig> | Promise<Partial<AgentLoopConfig>>;
+	) => NextTurnConfig | Promise<NextTurnConfig>;
 	outputGuard?: OutputGuard | null;
 	ttsrManager?: TtsrManager | null;
 	getAcceptanceConfig?: () => AcceptanceConfig | undefined;
@@ -82,4 +82,46 @@ export interface AgentLoopConfig extends AgentLoopOptions {
 		resource: "provider_call" | "tool_call" | "token",
 		amount: number,
 	) => void;
+}
+
+const NEXT_TURN_KEYS = [
+	"backend",
+	"allowAllPaths",
+	"allowedPaths",
+	"contextWindowTokens",
+	"convertToLlm",
+	"hooks",
+	"inferenceMode",
+	"maxParallelTools",
+	"maxRetries",
+	"maxTokens",
+	"model",
+	"models",
+	"onPermissionRequest",
+	"onQuestionRequest",
+	"permissions",
+	"retainToolOutput",
+	"streamOptions",
+	"systemPrompt",
+	"temperature",
+	"thinkingLevel",
+	"toolExecution",
+	"tools",
+	"truncation",
+	"turnTimeoutMs",
+] as const satisfies readonly (keyof AgentLoopConfig)[];
+
+/** Values whose consumers are rebuilt or read again for the next provider/tool turn. */
+export type NextTurnConfig = Partial<
+	Pick<AgentLoopConfig, (typeof NEXT_TURN_KEYS)[number]>
+>;
+
+/** Also filter structurally wider objects and JavaScript hosts at the refresh seam. */
+export function selectNextTurnConfig(config: NextTurnConfig): NextTurnConfig {
+	const patch: NextTurnConfig = {};
+	for (const key of NEXT_TURN_KEYS) {
+		if (Object.hasOwn(config, key))
+			Object.assign(patch, { [key]: config[key] });
+	}
+	return patch;
 }

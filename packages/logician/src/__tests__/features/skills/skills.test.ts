@@ -241,3 +241,7 @@ void test("skill catalog is bounded while retaining every skill name", () => {
 	for (const skill of skills)
 		assert.match(catalog, new RegExp(`name="${skill.name}"`));
 });
+
+test("no skills produce no catalog instructions", () => {
+	assert.equal(formatSkillCatalog([]), "");
+});

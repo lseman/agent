@@ -16,19 +16,24 @@ startup-hook messages appear below the summary when present.
 ## Layout
 
 ```text
-◆ LOGICIAN
+› Check the parser tests.
 
-  RESPONSE
+◆ Logician
   I found the failing boundary and updated the parser.
 
-  COMMAND  bun test packages/logician
-  OUTPUT   42 pass, 0 fail
+  ✓ read src/parser.ts done                                         18ms
 
-  COMPOSER             / Enter commands · @ files · Enter send · Ctrl+E steer
+──────────────────────────────────────────────────────────────────────────
   › Ask Logician…
-  ──────────────────────────────────────────────────────────────────────────────
-  ● READY │ model │ cwd │ branch │ thinking mode
+──────────────────────────────────────────────────────────────────────────
+● READY · workspace · sandbox code       act · exec: minimal         local
 ```
+
+Prompts and replies share a left edge. Bundled themes use gray lines above
+and below the composer. Custom themes can override `inputBarBorder`.
+The footer groups workspace details on the left and model information on
+the right. It hides missing cache telemetry and inactive thinking mode.
+The `graphician` and `fffgrep` footer widgets are available as opt-ins.
 
 The main transcript is scrollable. Tool activity is rendered as compact cards
 that can be focused and expanded, while longer-lived workflows can open a work
@@ -43,7 +48,7 @@ completion as you type the token before the cursor.
 | Key | Action |
 |---|---|
 | `Enter` | Submit instruction |
-| `Ctrl+E` | Immediately steer the active turn with the composer text |
+| `Ctrl+E` | Send the draft now, or flush queued steering when the composer is empty |
 | `Esc`, `Esc` | Clear the composer, then safely interrupt the active turn and restore its prompt |
 | `Ctrl+C` | Immediately request interruption |
 | `Ctrl+O` | Expand or collapse all tool results |
@@ -116,7 +121,7 @@ replacing Bubblewrap can be detected without restarting Logician. Concurrent
 status requests share a probe already in progress. This reports binary/version
 availability; actual namespace setup is attempted when a sandbox command runs.
 
-The footer's `sbx-tool` indicator applies to `/sandbox` and the `sandbox` tool.
+The footer's `sandbox` indicator applies to `/sandbox` and the `sandbox` tool.
 Ordinary tools such as bash, Python, MCP, and file editing use their own execution
 and permission policies. Sandbox profiles are user controlled; model arguments
 cannot select a weaker profile.
@@ -131,11 +136,32 @@ Works with any VT100-compatible terminal:
 
 ## Input modes
 
+Tool headers use `▸` for collapsed output and `▾` for expanded output. Click a
+card to toggle it and move keyboard focus to that tool. `Alt+J` and `Alt+K`
+move focus, and `Alt+Enter` toggles the focused card. `Ctrl+O` expands or
+collapses all tools and resets individual expansion choices. An individual
+card can still be collapsed after expanding all tools.
+
+Rule reminders appear as violet cards with the rule name, source, and instruction.
+Rules that interrupt generation use amber cards marked `RULE INTERRUPT`.
+The display hides the XML envelope and summarizes enforcement boilerplate while
+preserving the full rule instruction sent to the model.
+
 - **Normal** — type instructions naturally
 - **Steering** — press `Ctrl+E` during a turn to interrupt and steer now
 - **Paste** — pasted text is processed as a single instruction
 - **Bash** (`$` prefix) — input bar highlights in bash mode color
 - **Python** (`$` with Python prompt) — input bar highlights in Python mode color
+
+During active work, Enter queues a message. Ctrl+E interrupts the current request
+and applies the draft immediately. With an empty composer, Ctrl+E sends all queued
+steering now. Clicking a steering row sends that entry once. Other queued steering
+and follow-ups survive the interruption. A delivered correction appears in the
+transcript before the replacement reply. Ctrl+Q opens the live queue manager.
+
+Escape first dismisses an open dialog or completion popup. In the composer,
+Escape clears a draft and a second press interrupts the run. Ctrl+C interrupts
+immediately. Dismissing a permission dialog denies that request.
 
 Queued steering is checked before each top-level tool starts. Once steering is
 received, active calls finish and unstarted calls return explicit skipped

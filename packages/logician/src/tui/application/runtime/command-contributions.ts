@@ -1,4 +1,4 @@
-import type { AgentRuntime } from "../../../application/index.ts";
+import type { RuntimeCommandClient } from "../../../application/index.ts";
 import type { SlashCommandDef } from "../../../features/commands/index.ts";
 import type { Transcript } from "../../../persistence/index.ts";
 import type { SlashPopup } from "../../overlays/slash-popup.ts";
@@ -6,7 +6,7 @@ import type { TranscriptDisplay } from "../../rendering/transcript/display.ts";
 import type { TuiHandle } from "../../terminal/core.ts";
 
 export interface CommandContributionCtx {
-	bridge: AgentRuntime;
+	bridge: RuntimeCommandClient;
 	slashPopup: SlashPopup;
 	transcript: Transcript;
 	transcriptDisplay: TranscriptDisplay;

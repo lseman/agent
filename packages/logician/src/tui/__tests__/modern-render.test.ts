@@ -77,12 +77,12 @@ void test("transcript renders clear speaker hierarchy and compact tool activity"
 	const lines = display.render(80);
 	const output = plain(lines.join("\n"));
 
-	assert.match(output, /YOU ‹/);
+	assert.match(output, /^› Inspect the runtime bridge\./m);
 	assert.ok(
-		lines.some(line => line.includes(`${theme.fgRaw("userLabel")}\x1b[1mYOU`)),
+		lines.some(line => line.includes(`${theme.fgRaw("userLabel")}\x1b[1m›`)),
 	);
 	assert.doesNotMatch(output, /╭─|╰─/);
-	assert.match(output, /◆ LOGICIAN/);
+	assert.match(output, /◆ Logician/);
 	assert.match(output, /✓ read/);
 	assert.match(output, /done/);
 	assert.match(output, /18ms/);
@@ -94,9 +94,9 @@ void test("empty transcript renders a project-aware quick-start surface", () => 
 		emptyState: { workspace: "logician", branch: "main" },
 	});
 	const output = plain(display.render(80).join("\n"));
-	assert.match(output, /◆ LOGICIAN/);
+	assert.match(output, /◆ Logician/);
 	assert.match(output, /logician {2}· {2}main/);
-	assert.match(output, /QUICK START/);
+	assert.match(output, /Commands/);
 	assert.match(output, /\/sessions/);
 	assert.ok(display.render(80).every(line => visibleWidth(line) <= 78));
 });
@@ -390,11 +390,10 @@ void test("keyboard navigation focuses and toggles individual tool cards", () =>
 
 	display.render(80);
 	assert.deepEqual(display.focusTool(1), { index: 1, total: 2 });
-	// Line 0 of a tool card is always its top border; the focus cursor points
-	// at line 1, the header row, just below it.
+	// Focus stays on the tool header as the frame opens and closes.
 	assert.match(
 		plain(display.render(80).join("\n")),
-		/\u203A \u2502 \u2713 bash done/,
+		/\u203A \u2502 ▸ \u2713 bash done/,
 	);
 	assert.doesNotMatch(plain(display.render(80).join("\n")), /\u203A \u250C/);
 	assert.equal(display.toggleFocusedTool(), true);
@@ -465,7 +464,6 @@ void test("clicking a tool card in a non-first turn expands the right card", () 
 
 	// focusTool's scroll-into-view math also depends on absolute offsets —
 	// cover it too, using key-based toggling for the first turn's card.
-	assert.deepEqual(display.focusTool(-1), { index: 2, total: 2 });
 	assert.deepEqual(display.focusTool(-1), { index: 1, total: 2 });
 	assert.equal(display.toggleFocusedTool(), true);
 	assert.match(
@@ -558,7 +556,10 @@ void test("tool-card clicks still land after scrolling up (scroll ahead of rende
 	// Clicking the same painted row must toggle the same card back to `base`.
 	// With the pre-fix scroll compensation the click misses entirely.
 	assert.equal(routeClick(screenRow), true);
-	assert.equal(plain(display.render(W).join("\n")), base);
+	assert.equal(
+		plain(display.render(W).join("\n")).replaceAll("›", " "),
+		base.replaceAll("›", " "),
+	);
 });
 
 void test("streaming a new turn does not disturb a completed turn's cached lines", () => {
@@ -868,7 +869,7 @@ void test("a steered continuation-nudge chunk renders as NOTICE, not YOU", () =>
 	const output = plain(display.render(100).join("\n"));
 
 	assert.match(output, /⚠ NOTICE Guard: continuation_todo/);
-	assert.doesNotMatch(output, /YOU ‹[^\n]*continuation-nudge/);
+	assert.doesNotMatch(output, /› [^\n]*continuation-nudge/);
 });
 
 void test("a loop-redirect chunk renders as NOTICE, not YOU", () => {
@@ -904,10 +905,10 @@ void test("a loop-redirect chunk renders as NOTICE, not YOU", () => {
 	const output = plain(display.render(100).join("\n"));
 
 	assert.match(output, /⚠ NOTICE Guard: batch_loop/);
-	assert.doesNotMatch(output, /YOU ‹[^\n]*loop-redirect/);
+	assert.doesNotMatch(output, /› [^\n]*loop-redirect/);
 });
 
-void test("a steered plain-text chunk still renders as an ordinary YOU line", () => {
+void test("a steered plain-text chunk still renders as an left-aligned prompt", () => {
 	const display = new TranscriptDisplay();
 	display.setTurns([
 		{
@@ -936,7 +937,7 @@ void test("a steered plain-text chunk still renders as an ordinary YOU line", ()
 	]);
 	const output = plain(display.render(100).join("\n"));
 
-	assert.match(output, /YOU ‹/);
+	assert.match(output, /^› Actually, use the staging config/m);
 	assert.match(output, /Actually, use the staging config instead\./);
 });
 
@@ -1169,7 +1170,7 @@ void test("status bar drops optional sections instead of clipping ANSI text", ()
 	assert.match(plain(status.render(120)[0]), /feature\/modern-ui/);
 });
 
-void test("status bar renders cached tokens and unknown telemetry", () => {
+void test("status bar renders reported cache reads and clears stale telemetry", () => {
 	const status = new StatusBar(createDefaultConfig());
 	status.update({
 		contextTokens: 20_000,
@@ -1182,7 +1183,7 @@ void test("status bar renders cached tokens and unknown telemetry", () => {
 	assert.match(plain(status.render(160)[0]), /cache read: 12\.4k/);
 
 	status.update({ cacheReadTokens: undefined });
-	assert.match(plain(status.render(160)[0]), /cache read: unknown/);
+	assert.doesNotMatch(plain(status.render(160)[0]), /cache read:/);
 });
 
 void test("status bar renders RTK when restored as enabled", () => {
@@ -1195,7 +1196,7 @@ void test("status bar renders RTK when restored as enabled", () => {
 
 void test("status bar renders the live Legroom SDK state", () => {
 	const status = new StatusBar(createDefaultConfig());
-	assert.match(plain(status.render(240)[0]), /\bleg: off\b/);
+	assert.doesNotMatch(plain(status.render(240)[0]), /\bleg:/);
 
 	status.update({ legroomEnabled: true });
 	assert.match(plain(status.render(240)[0]), /\bleg: sdk\b/);
@@ -2923,4 +2924,91 @@ void test("internal post-tool hook guidance stays out of the transcript", () => 
 		output,
 		/post-tool-use-hook|context_guidance|internal only/,
 	);
+});
+
+test("composer hints yield to typing and custom placeholders", () => {
+	const bar = new InputBar();
+	const line = (width: number) =>
+		plain(bar.render(width)[0].replace(CURSOR_MARKER, ""));
+	assert.match(line(80), /↑ history {3}Enter send/);
+	assert.doesNotMatch(line(35), /history/);
+	bar.valueText = "draft";
+	assert.doesNotMatch(line(80), /history|Enter send/);
+	bar.valueText = "";
+	bar.placeholder = "Choose a file";
+	assert.doesNotMatch(line(80), /history/);
+	assert.equal(visibleWidth(line(12)), 12);
+});
+
+test("busy footer keeps mode, model and context legible as columns disappear", () => {
+	const bar = new StatusBar(createDefaultConfig());
+	bar.update({
+		phase: "ready",
+		workflowMode: "plan",
+		model: "provider/sonnet",
+		cwd: "/tmp/工作",
+		branch: "feat/界面",
+		gitModified: 3,
+		contextTokens: 92345,
+		contextMaxTokens: 100000,
+		thinkingLevel: "high",
+		inferenceMode: "auto",
+		cacheReadTokens: 12000,
+		mcpServerCount: 3,
+	});
+	for (let width = 1; width <= 180; width++) {
+		const row = bar.render(width)[0];
+		assert.ok(visibleWidth(row) <= width, `${width}: ${plain(row)}`);
+		if (width >= 24)
+			assert.match(plain(row), /READY +plan +.*92%|READY +plan +.*92\.3%/);
+		if (width >= 32) assert.match(plain(row), /sonnet/);
+	}
+	assert.match(plain(bar.render(145)[0]), /ctx 92\.3k\/100k ━+─* 92\.3%$/);
+	assert.ok(bar.render(145)[0].includes(theme.fgRaw("contextCritical")));
+});
+
+test("individual tool cards can collapse after expand all and mouse focus follows the clicked card", () => {
+	const display = new TranscriptDisplay();
+	display.setTurns([
+		{
+			id: "expand-overrides",
+			userMessage: null,
+			assistantMessage: {
+				type: "assistant",
+				isComplete: true,
+				chunks: ["first", "second"].map((name, seq) => ({
+					seq,
+					type: "tool" as const,
+					isComplete: true,
+					tool: {
+						tool_name: "read",
+						tool_call_id: name,
+						args: { path: `${name}.ts` },
+						result: `${name} expanded content`,
+						isError: false,
+						isComplete: true,
+					},
+				})),
+			},
+			isComplete: true,
+		},
+	]);
+	display.setToolsExpanded(true);
+	const lines = display.render(100);
+	const row = lines.findIndex(line => plain(line).includes("second.ts"));
+	assert.ok(row >= 0);
+	assert.equal(display.handleMouse(3, row), true);
+	let text = plain(display.render(100).join("\n"));
+	assert.match(text, /first expanded content/);
+	assert.doesNotMatch(text, /second expanded content/);
+	assert.equal(display.toggleFocusedTool(), true);
+	text = plain(display.render(100).join("\n"));
+	assert.match(text, /second expanded content/);
+	display.setToolsExpanded(false);
+	text = plain(display.render(100).join("\n"));
+	assert.doesNotMatch(text, /expanded content/);
+	display.setToolsExpanded(true);
+	text = plain(display.render(100).join("\n"));
+	assert.match(text, /first expanded content/);
+	assert.match(text, /second expanded content/);
 });

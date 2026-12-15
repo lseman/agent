@@ -1,28 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
-import type { AgentProtocolNotification } from "../../engine/contracts/protocol.ts";
+import type { ExecutionClient } from "../../application/client.ts";
 
 export const EXEC_STREAM_SCHEMA = "logician.exec-stream";
 const EXEC_STREAM_SCHEMA_VERSION = 1;
 
-export interface ExecBridge {
-	events: {
-		subscribe(
-			callback: (notification: AgentProtocolNotification) => void,
-		): () => void;
-		onError(callback: (error: Error) => void): () => void;
-	};
-	init(): Promise<Record<string, unknown>>;
-	sendMessage(message: string): Promise<void>;
-	stop(): Promise<void>;
-	getConfig(): { baseUrl: string; model: string };
-	getRunOutcome?(): { status: string; summary?: string } | undefined;
-	respondToPermission(
-		toolCallId: string,
-		decision: "allow" | "deny" | "always",
-	): boolean;
-	respondToQuestion(questionId: string, answer: string): boolean;
-}
+/** @deprecated Import ExecutionClient from the application entry point. */
+export type ExecBridge = ExecutionClient;
 
 export interface HeadlessExecOptions {
 	prompt: string;
@@ -45,7 +29,7 @@ function errorMessage(error: unknown): string {
 }
 
 export async function runHeadlessExec(
-	bridge: ExecBridge,
+	bridge: ExecutionClient,
 	options: HeadlessExecOptions,
 ): Promise<number> {
 	const now = options.now ?? Date.now;
@@ -186,7 +170,7 @@ export async function runHeadlessExec(
 		type: "metadata",
 		meta: {
 			receipt_kind: "terminal",
-			model: config.model,
+			model: config.resolvedModel ?? config.model,
 			workspace: options.cwd,
 			duration_ms: Math.max(0, now() - startedAt),
 			prompt_sha256: sha256(options.prompt),

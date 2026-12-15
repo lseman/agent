@@ -6,7 +6,14 @@
 // - Interact with the user via UI primitives
 // - Persist state across turns
 
-import type { ToolCall } from "../contracts/messages.ts";
+import type {
+	AgentMessage,
+	BeforeAgentStartResult,
+	BeforeProviderRequestContext,
+	BeforeProviderRequestResult,
+	ToolCall,
+} from "../contracts/messages.ts";
+import type { HookFailurePolicy } from "../hooks/diagnostics.ts";
 import type { EventBus } from "./event-bus.ts";
 
 // ============================================================================
@@ -15,6 +22,8 @@ import type { EventBus } from "./event-bus.ts";
 
 // The set of event names extensions can subscribe to via ExtensionAPI.on().
 export type ExtensionEventType =
+	| "tool_call"
+	| "tool_result"
 	| "before_agent_start"
 	| "agent_start"
 	| "agent_end"
@@ -58,10 +67,96 @@ export interface ExtensionEvent {
 	[key: string]: unknown;
 }
 
-export type ExtensionEventHandler = (
-	event: ExtensionEvent,
-	ctx: ExtensionContext,
-) => Promise<unknown> | unknown;
+export interface ToolCallEvent extends ExtensionEvent {
+	type: "tool_call";
+	toolName: string;
+	toolCallId: string;
+	input: Record<string, unknown>;
+	signal?: AbortSignal | undefined;
+}
+
+export interface ToolResultEvent extends ExtensionEvent {
+	type: "tool_result";
+	toolName: string;
+	toolCallId: string;
+	input: Record<string, unknown>;
+	content: string;
+	isError: boolean;
+	signal?: AbortSignal | undefined;
+}
+
+export interface ToolCallDecision {
+	block?: boolean | undefined;
+	reason?: string | undefined;
+	args?: Record<string, unknown> | undefined;
+	content?: string | undefined;
+	isError?: boolean | undefined;
+}
+
+export interface ToolResultPatch {
+	content?: string | undefined;
+	isError?: boolean | undefined;
+	terminate?: boolean | undefined;
+}
+
+export interface ExtensionEventMap {
+	tool_call: ToolCallEvent;
+	tool_result: ToolResultEvent;
+	context: ExtensionEvent & {
+		type: "context";
+		context: ExtensionEventContext & {
+			messages: AgentMessage[];
+			iteration: number;
+		};
+	};
+	before_agent_start: ExtensionEvent & {
+		type: "before_agent_start";
+		context: ExtensionEventContext & {
+			messages: AgentMessage[];
+			prompt: string;
+			systemPrompt: string;
+		};
+	};
+	before_provider_request: ExtensionEvent & {
+		type: "before_provider_request";
+		context: ExtensionEventContext & BeforeProviderRequestContext;
+	};
+}
+
+export interface ExtensionResultMap {
+	tool_call: ToolCallDecision;
+	tool_result: ToolResultPatch;
+	context: { messages: AgentMessage[] };
+	before_agent_start: BeforeAgentStartResult;
+	before_provider_request: BeforeProviderRequestResult;
+}
+
+export type ExtensionEventFor<E extends ExtensionEventType> =
+	E extends keyof ExtensionEventMap
+		? ExtensionEventMap[E]
+		: ExtensionEvent & { type: E };
+export type ExtensionResultFor<E extends ExtensionEventType> =
+	E extends keyof ExtensionResultMap ? ExtensionResultMap[E] : undefined;
+export type ExtensionEventHandler<
+	E extends ExtensionEventType = ExtensionEventType,
+> = E extends keyof ExtensionResultMap
+	? (
+			event: ExtensionEventFor<E>,
+			ctx: ExtensionContext,
+		) =>
+			| ExtensionResultMap[E]
+			| undefined
+			| Promise<ExtensionResultMap[E] | undefined>
+	: (
+			event: ExtensionEventFor<E>,
+			ctx: ExtensionContext,
+		) => void | Promise<void>;
+
+export interface ExtensionHookOptions {
+	id?: string | undefined;
+	timeoutMs?: number | undefined;
+	failurePolicy?: HookFailurePolicy | undefined;
+}
 
 // ============================================================================
 // Tool Registration
@@ -179,6 +274,8 @@ export interface ExtensionState {
 // ============================================================================
 
 export interface ExtensionContext {
+	/** Scoped cancellation for the current handler invocation. */
+	signal?: AbortSignal | undefined;
 	/** UI primitives for user interaction. */
 	ui: ExtensionUI;
 
@@ -196,9 +293,57 @@ export interface ExtensionContext {
 // Extension API (entry point)
 // ============================================================================
 
+/** Built-in input shapes. Custom tools can augment this interface. */
+export interface ToolHookInputs {
+	bash: {
+		command?: string;
+		commands?: Array<{ id?: string; command: string; timeout?: number }>;
+		timeout?: number;
+		mode?: "parallel" | "sequential";
+		stopOnFailure?: boolean;
+		maxConcurrency?: number;
+		waitMsBeforeAsync?: number;
+		runPersistent?: boolean;
+		terminalId?: string;
+	};
+	read: { path: string; offset?: number; limit?: number };
+	write: { path: string; content: string; append?: boolean };
+	edit: {
+		path: string;
+		edits?: Array<{ oldText: string; newText: string; replaceAll?: boolean }>;
+		input?: string;
+	};
+}
+
+type ToolHook<
+	N extends keyof ToolHookInputs,
+	E extends ToolCallEvent | ToolResultEvent,
+	R,
+> = (
+	input: Readonly<ToolHookInputs[N]>,
+	ctx: ExtensionContext,
+	event: E,
+) => R | undefined | Promise<R | undefined>;
+
 export interface ExtensionAPI {
+	/** Filter by exact tool name before invoking the handler. */
+	beforeTool<N extends keyof ToolHookInputs & string>(
+		name: N,
+		handler: ToolHook<N, ToolCallEvent, ToolCallDecision>,
+		options?: ExtensionHookOptions,
+	): () => void;
+	afterTool<N extends keyof ToolHookInputs & string>(
+		name: N,
+		handler: ToolHook<N, ToolResultEvent, ToolResultPatch>,
+		options?: ExtensionHookOptions,
+	): () => void;
+
 	/** Subscribe to agent lifecycle events. Returns an unsubscribe function. */
-	on(event: ExtensionEventType, handler: ExtensionEventHandler): () => void;
+	on<E extends ExtensionEventType>(
+		event: E,
+		handler: ExtensionEventHandler<E>,
+		options?: ExtensionHookOptions,
+	): () => void;
 
 	/** Register a custom tool callable by the LLM. */
 	registerTool(tool: RegisteredTool): void;

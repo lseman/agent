@@ -9,6 +9,10 @@
 //   pr://owner/repo/1428/reviews   — get PR reviews
 //   pr://owner/repo/1428/commits   — get PR commits
 
+import {
+	getMcpRegistryInstance,
+	type McpServerRegistry,
+} from "../features/mcp/mcp-server-registry.ts";
 import { findGithubClient } from "./github-client.ts";
 import type {
 	InternalResource,
@@ -78,6 +82,11 @@ function parsePrPath(url: InternalUrl): PrPathParts | null {
 export class PrProtocolHandler implements ProtocolHandler {
 	readonly scheme = "pr";
 	readonly immutable = true;
+	constructor(
+		private readonly registry: () =>
+			| McpServerRegistry
+			| undefined = getMcpRegistryInstance,
+	) {}
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
 		const parts = parsePrPath(url);
@@ -90,7 +99,7 @@ export class PrProtocolHandler implements ProtocolHandler {
 			};
 		}
 
-		const client = findGithubClient();
+		const client = findGithubClient(this.registry());
 		if (!client) {
 			return {
 				url: url.href,

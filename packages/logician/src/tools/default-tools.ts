@@ -55,37 +55,8 @@ export interface DefaultToolsOptions {
 	taskStore?: TaskStore | undefined;
 }
 
-// ── Core tools (top-level, always advertised to the provider) ────────────────
-
-/** Everyday tools advertised immediately; specialized schemas use discovery. */
-const CORE_TOOL_NAMES = new Set<string>([
-	"glob",
-	"read",
-	"grep",
-	"edit",
-	"write",
-	"bash",
-	"manage_task",
-	"todo",
-	"ask",
-	"spawn_agent",
-	"spawn_agents",
-	"web_fetch",
-	"web_search",
-	"git",
-]);
-
-/**
- * Extract only core tools from a tool array.
- */
-export function filterCoreTools(tools: Tool[]): Tool[] {
-	return tools.filter(isCoreTool);
-}
-
-/** Shared visibility policy for everyday tools, without allocating a tool list. */
-export function isCoreTool(tool: Tool): boolean {
-	return CORE_TOOL_NAMES.has(tool.name);
-}
+// Compatibility exports; visibility policy has no tool-construction dependencies.
+export { filterCoreTools, isCoreTool } from "./visibility.ts";
 
 // ── Factory functions ─────────────────────────────────────────────────────────
 

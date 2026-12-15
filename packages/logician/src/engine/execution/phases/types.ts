@@ -50,7 +50,7 @@ export interface TurnState {
 	toolCalls?: ToolCall[];
 	/** Executed tool batch result. */
 	batch?: ToolBatchResult;
-	/** Effective stop reason for the turn (set by executeToolCalls). */
+	/** Effective stop reason for the turn (set by processAssistantResponse). */
 	stopReason?: ReturnType<typeof stopReasonFor>;
 }
 
@@ -77,7 +77,7 @@ export interface TurnContext {
 	readonly ttsrCoordinator:
 		| import("../../rules/ttsr-coordinator.ts").TtsrCoordinator
 		| undefined;
-	readonly tokenEncoding: ReturnType<typeof resolveTokenEncoding>;
+	tokenEncoding: ReturnType<typeof resolveTokenEncoding>;
 	readonly adaptiveObjective: string;
 	readonly maxIterations: number;
 	readonly executionPolicy: ResolvedExecutionPolicy;
@@ -90,7 +90,6 @@ export interface TurnContext {
 	// Loop counters.
 	iteration: number;
 	pendingMessages: Message[];
-	hasMoreToolCalls: boolean;
 
 	// Re-bound mid-run (config refresh).
 	settings: AgentSettings;
@@ -100,14 +99,11 @@ export interface TurnContext {
 	performedToolWork: boolean;
 	toolFailures: number;
 	stagnationNudges: number;
-	contextWasCompacted: boolean;
-	acceptanceFailed: boolean;
 	cachedVerificationResults:
 		| Awaited<ReturnType<typeof verifyAcceptanceCommands>>
 		| undefined;
 
-	// Acceptance contract (lazy-resolution cache + this run's resolution).
-	resolvedAcceptance: ResolvedAcceptance | null;
+	// Acceptance contract resolved once after beforeAgentStart.
 	resolved: ResolvedAcceptance;
 
 	// Per-turn derived state (rebuilt by beginTurn).

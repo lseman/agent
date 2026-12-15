@@ -25,3 +25,9 @@ jobs:
       - run: bun test packages/log-natives/smoke.test.ts
       - run: bun run ci
       - run: bun run eval:smoke
+      - run: bun run perf:check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-quick
+          path: outputs/performance-report.json

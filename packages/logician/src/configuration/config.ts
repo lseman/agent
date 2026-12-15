@@ -382,17 +382,18 @@ export function validateConfig(
 				if (
 					typeof item === "object" &&
 					item !== null &&
-					"model" in item &&
 					"name" in item &&
 					typeof (item as Record<string, unknown>).name === "string" &&
-					typeof (item as Record<string, unknown>).model === "string" &&
+					((item as Record<string, unknown>).model === undefined ||
+						typeof (item as Record<string, unknown>).model === "string") &&
 					((item as AgentModelConfig).name.trim() ||
-						(item as AgentModelConfig).model.trim())
+						(typeof (item as Record<string, unknown>).model === "string" &&
+							(item as AgentModelConfig).model.trim()))
 				) {
 					const m = item as Record<string, unknown> & AgentModelConfig;
 					const entry: AgentModelConfig = {
 						name: m.name.trim(),
-						model: m.model.trim(),
+						model: m.model?.trim() || "auto",
 						url: typeof m.url === "string" ? m.url.trim() : m.url,
 					};
 					if (m.contextWindow !== undefined) {
@@ -424,7 +425,7 @@ export function validateConfig(
 		} else {
 			warn(
 				warnings,
-				'"models" must be an array of { name, model, url?, contextWindow?, maxTokens? }.',
+				'"models" must be an array of { name, model?, url?, contextWindow?, maxTokens? }.',
 			);
 		}
 		if (parsed.length > 0) {

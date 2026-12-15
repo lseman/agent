@@ -7,6 +7,10 @@
 //   issue://owner/repo/42/comments   — get issue comments
 //   issue://owner/repo/42/sub-issues — get sub-issues
 
+import {
+	getMcpRegistryInstance,
+	type McpServerRegistry,
+} from "../features/mcp/mcp-server-registry.ts";
 import { findGithubClient } from "./github-client.ts";
 import type {
 	InternalResource,
@@ -72,6 +76,11 @@ function parseIssuePath(url: InternalUrl): IssuePathParts | null {
 export class IssueProtocolHandler implements ProtocolHandler {
 	readonly scheme = "issue";
 	readonly immutable = true;
+	constructor(
+		private readonly registry: () =>
+			| McpServerRegistry
+			| undefined = getMcpRegistryInstance,
+	) {}
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
 		const parts = parseIssuePath(url);
@@ -84,7 +93,7 @@ export class IssueProtocolHandler implements ProtocolHandler {
 			};
 		}
 
-		const client = findGithubClient();
+		const client = findGithubClient(this.registry());
 		if (!client) {
 			return {
 				url: url.href,

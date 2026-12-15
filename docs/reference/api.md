@@ -11,13 +11,13 @@ Programmatic access to Logician's agent capabilities.
 
 ### TUI (interactive)
 
-`@logician/tui` is a CLI, not a library — it has no programmatic entry
-point. Launch it as a script; it reads its config from `.logician.json`
+The `logician` CLI launches the terminal client. From a source checkout,
+run `bun start`; it reads its config from `.logician.json`
 (searched upward from `cwd`), falling back to `~/.logician/settings.json`
 (see [Config Schema](/reference/config)):
 
 ```sh
-tsx packages/logician/src/cli/index.ts
+bun packages/logician/src/cli/index.ts
 ```
 
 ### Memory MCP server
@@ -37,34 +37,41 @@ full tool list and MCP client configuration.
 
 ### Headless (programmatic)
 
-The headless entry point is `AgentRuntime` from `@logician/logician`'s
-`application` export — the same bridge the TUI itself drives. It is
-event-driven: subscribe through `bridge.events`, then call `sendMessage()`.
+`createAgent` from `@logician/logician` constructs the same harness used by
+the terminal and headless CLI. It returns `RuntimeClient`; a headless adapter
+only needs its `ExecutionClient` subset.
 
 ```typescript
-import { AgentRuntime } from '@logician/logician'
+import { createAgent } from '@logician/logician'
 
-const bridge = new AgentRuntime({
+const agent = createAgent({
   baseUrl: 'http://127.0.0.1:8080',
-  model: 'gpt-4o',
+  model: 'local',
   cwd: process.cwd(),
   permissions: { mode: 'acceptEdits' },
   interactive: false,
 })
-
-const unsubscribe = bridge.events.subscribe(notification => {
-  if (notification.event.type === 'turn_end') console.log('done')
+const unsubscribe = agent.events.subscribe(({ event }) => {
+  if (event.type === 'token') process.stdout.write(event.token)
 })
-bridge.events.onError(err => console.error(err))
-
-await bridge.sendMessage('fix the auth bug')
+const unsubscribeErrors = agent.events.onError(error => console.error(error))
+try {
+  await agent.sendMessage('fix the auth bug')
+} finally {
+  try { await agent.stop() }
+  finally { unsubscribe(); unsubscribeErrors() }
+}
 ```
 
-Other notable `AgentRuntime` methods: `steer()`, `steerQueue()`, `steerNow()`,
-`followUp()`, `abort()`, `respondToQuestion()`, `respondToPermission()`,
-`getSkills()` / `invokeSkill()`,
-`getPrompts()` / `invokePrompt()`, `sendSlash()`, and
-`setPermissionMode()` / `getPermissionMode()`.
+Provider implementations can be supplied through
+`createAgent(options, { backend })` as `RuntimeDependencies`. The runtime consumes
+`LLMBackend`; it does not require an OpenAI implementation or provider setters.
+`reset()` is asynchronous: await it before replacing history or submitting work.
+
+Subscribe before startup. `init()` is optional: first submission joins the same
+initialization. Call `stop()` in `finally`. The [embedding guide](../guides/embedding.md)
+describes lifecycle ordering and cancellation. `AgentRuntime` remains exported
+for existing callers; its extra implementation operations are not required by clients.
 
 For unattended use, set `interactive: false`. A tool that requires approval is
 denied with a notice rather than waiting for a UI that cannot respond; a question
@@ -85,7 +92,7 @@ type ErrorCallback = (err: Error) => void
 
 `RuntimeEvent` is a discriminated union keyed on `type`, exported from
 `@logician/logician/engine/events`; `AgentProtocolNotification` is exported from
-`@logician/logician/engine/protocol`. Subscribe through `bridge.events` to receive an
+`@logician/logician/engine/protocol`. Subscribe through `agent.events` to receive an
 ordered envelope containing `protocolVersion`, `sequence`, `timestamp`,
 optional `correlation`, and `event`. Correlation identifies the session, run,
 turn, and tool call when available and is preserved during replay. Event
@@ -116,24 +123,23 @@ smaller versioned contract.
 The event bus retains a bounded history for reconnecting or late clients:
 
 ```typescript
-bridge.events.subscribe(handleNotification, {
+agent.events.subscribe(handleNotification, {
   replay: { afterId: lastSeenSequence },
   onReplayGap: gap => resynchronizeFromSnapshot(gap),
 })
 
-const recent = bridge.events.snapshot({ types: ['notice', 'agent_error'] })
-const cursor = bridge.events.latestSequence
-bridge.events.clearHistory()
+const recent = agent.events.snapshot({ types: ['notice', 'agent_error'] })
+const cursor = agent.events.latestSequence
 ```
 
-Replay cursors are protocol sequence numbers and remain monotonic after retained
-history is cleared. `onReplayGap` reports the exact missing sequence range when
+Replay cursors are protocol sequence numbers. History is bounded; clients do not
+clear the shared event journal. `onReplayGap` reports the exact missing sequence range when
 a reconnect cursor predates retained history. Configure retention with
 `eventStream: { historyCapacity: 2_000 }` in `AgentBridgeOptions`.
 
 ## Configuration
 
-`AgentRuntime` takes an `AgentBridgeOptions` object directly (as shown
+`createAgent` takes an `AgentBridgeOptions` object directly (as shown
 above); the TUI CLI instead reads `.logician.json` (or the global
 `~/.logician/settings.json` fallback) and maps it onto the same options via
 `LogicianTuiConfig`. See [Config Schema](/reference/config) for the full

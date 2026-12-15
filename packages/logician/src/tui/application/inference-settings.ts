@@ -2,7 +2,7 @@
 // Mixes bridge control + status display + disk config persistence for the
 // inference-mode and execution-profile settings.
 
-import type { AgentRuntime } from "../../application/index.ts";
+import type { RuntimeSettingsClient } from "../../application/index.ts";
 import { saveConfigField } from "../../configuration/index.ts";
 import {
 	INFERENCE_MODE_ORDER,
@@ -14,7 +14,7 @@ import type { TuiHandle } from "../terminal/core.ts";
 export { INFERENCE_MODE_ORDER, type InferenceMode };
 
 export interface InferenceSettingsCtx {
-	bridge: AgentRuntime;
+	bridge: RuntimeSettingsClient;
 	statusPanel: StatusBar;
 	tui: TuiHandle;
 	inferenceMode: InferenceMode;
@@ -75,7 +75,7 @@ export function applyThinkingLevel(
 ): void {
 	ctx.bridge.updateSettings({
 		thinkingLevel: level as Parameters<
-			AgentRuntime["updateSettings"]
+			RuntimeSettingsClient["updateSettings"]
 		>[0]["thinkingLevel"],
 	});
 	ctx.thinkingLevel = level;

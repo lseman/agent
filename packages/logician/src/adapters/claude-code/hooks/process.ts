@@ -1,7 +1,9 @@
 // Process.
 import { spawn } from "node:child_process";
-
+import path from "node:path";
 import { CancellationScope } from "../../../engine/lifecycle/cancellation-scope.ts";
+import { killProcessTree } from "../../../utilities/process-scope.ts";
+import { hookArgv } from "../../hooks/argv.ts";
 
 // ── Shell execution ──────────────────────────────────────────────────────────
 
@@ -13,6 +15,7 @@ export function runShellCommand(
 		input: string;
 		timeoutMs: number;
 		signal?: AbortSignal | undefined;
+		shell?: boolean;
 	},
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
 	const scope = new CancellationScope({
@@ -23,15 +26,25 @@ export function runShellCommand(
 	return scope.run(
 		signal =>
 			new Promise((resolve, reject) => {
-				const child = spawn(command, {
+				const words = options.shell === false ? hookArgv(command) : [command];
+				const executable = words[0];
+				if (!executable) throw new Error("Empty hook executable");
+				const program =
+					options.shell === false && executable.startsWith("~/")
+						? path.join(options.env.HOME ?? "", executable.slice(2))
+						: executable;
+				const child = spawn(program, words.slice(1), {
 					cwd: options.cwd,
 					env: options.env,
-					shell: true,
+					shell: options.shell !== false,
 					stdio: ["pipe", "pipe", "pipe"],
+					detached: process.platform !== "win32",
 				});
 				let stdout = "";
 				let stderr = "";
-				const stop = () => child.kill("SIGTERM");
+				const stop = () => {
+					if (child.pid) killProcessTree(child.pid);
+				};
 				signal.addEventListener("abort", stop, { once: true });
 
 				child.stdout.setEncoding("utf8");

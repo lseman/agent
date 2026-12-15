@@ -1,4 +1,4 @@
-import type { AgentRuntime } from "../../../../application/index.ts";
+import type { RuntimeClient } from "../../../../application/index.ts";
 import type { Transcript } from "../../../../persistence/index.ts";
 import type { InputBar } from "../../../input/input-bar.ts";
 import type { FileMentionPopup } from "../../../overlays/file-mention-popup.ts";
@@ -25,7 +25,26 @@ type NotifyFn = (
 
 export interface OverlayHandlersCtx {
 	tui: TuiHandle;
-	bridge: AgentRuntime;
+	bridge: Pick<
+		RuntimeClient,
+		| "setPermissionMode"
+		| "getPermissionMode"
+		| "clearQueue"
+		| "completeInternalUrl"
+		| "dropQueuedMessage"
+		| "getFollowUpMessages"
+		| "getMcpSnapshot"
+		| "getNextTurnMessages"
+		| "getPluginSnapshot"
+		| "getSettingsData"
+		| "getSkills"
+		| "getSteeringMessages"
+		| "models"
+		| "restoreHistory"
+		| "setMcpServerEnabled"
+		| "setPluginEnabled"
+		| "updateSettings"
+	>;
 	transcript: Transcript;
 	transcriptDisplay: TranscriptDisplay;
 	statusPanel: StatusBar;

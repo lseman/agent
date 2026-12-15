@@ -7,7 +7,12 @@ import { Separator } from "../rendering/separator.ts";
 import { renderFileContent } from "../rendering/transcript/render/content.ts";
 import { renderMarkdownLines } from "../rendering/transcript/render/markdown-table.ts";
 import { CURSOR_MARKER } from "../terminal/core.ts";
-import { initTheme, type ThemeColor, theme } from "../terminal/theme.ts";
+import {
+	initTheme,
+	type ThemeColor,
+	theme,
+	themeSwatches,
+} from "../terminal/theme.ts";
 
 const home = process.env.HOME;
 const colorterm = process.env.COLORTERM;
@@ -78,6 +83,7 @@ for (const mode of ["truecolor", "256color"]) {
 			const json = JSON.parse(readFileSync(join(dir, file), "utf8"));
 			initTheme(json.name);
 			expect(theme.name).toBe(json.name);
+			expect(new Set(rgb(theme.fgRaw("inputBarBorder"))).size).toBe(1);
 			for (const surface of ["mdCodeBlockBg", "toolBlockBg"] as const) {
 				const background = rgb(theme.bgRaw(surface));
 				for (const token of [
@@ -127,7 +133,7 @@ for (const mode of ["truecolor", "256color"]) {
 			// The TUI leaves the terminal's own background unchanged, so text
 			// rendered outside code/tool blocks sits on `canvas` — the theme's
 			// documented stand-in for that background (see themes/README.md).
-			const rawCanvas = (json.vars ?? {}).canvas;
+			const rawCanvas = json.vars?.canvas;
 			if (typeof rawCanvas === "string") {
 				const canvas = hexToRgb(resolveVar(rawCanvas, json.vars ?? {}));
 				for (const token of [
@@ -228,4 +234,71 @@ test("code surfaces survive nested resets and syntax follows theme switches", ()
 	const file = renderFileContent("hello", 80, 1, undefined, true)[0];
 	expect(file.startsWith(theme.fgRaw("dim"))).toBe(true);
 	expect(file).not.toContain("\x1b[48");
+});
+
+test("composer borders use one theme color across the full terminal width", () => {
+	const border = new Separator("inputBarBorder");
+	for (const name of ["dark", "light"]) {
+		initTheme(name);
+		for (const width of [1, 3, 4, 42, 92, 128]) {
+			expect(border.render(width)).toEqual([
+				theme.fg("inputBarBorder", "─".repeat(width)),
+			]);
+		}
+	}
+});
+
+for (const mode of ["truecolor", "256color"]) {
+	test(`speaker accents and menu colors remain distinct and readable in ${mode}`, () => {
+		process.env.COLORTERM = mode === "truecolor" ? "truecolor" : "";
+		for (const name of ["dark", "light"]) {
+			initTheme(name);
+			const palette = JSON.parse(
+				readFileSync(
+					join(import.meta.dir, "../../../themes", `${name}.json`),
+					"utf8",
+				),
+			);
+			const colors = [
+				"prompt",
+				"responseLabel",
+				"reasoningLabel",
+				"success",
+				"warning",
+				"error",
+			] as const;
+			expect(new Set(colors.map(role => theme.fgRaw(role))).size).toBe(
+				colors.length,
+			);
+			for (const bg of [
+				hexToRgb(palette.vars.canvas),
+				rgb(theme.bgRaw("toolBlockBg")),
+			]) {
+				for (const role of [
+					...colors,
+					"selected",
+					"active",
+					"phaseStreaming",
+					"contextGood",
+					"contextWarning",
+					"contextCritical",
+					"toolTitle",
+					"accent",
+				] as const) {
+					expect(
+						contrast(rgb(theme.fgRaw(role)), bg),
+						`${name} ${role}`,
+					).toBeGreaterThanOrEqual(4.5);
+				}
+			}
+		}
+	});
+}
+test("theme swatches preview another palette without changing the current one", () => {
+	initTheme("dark");
+	const preview = themeSwatches("light");
+	expect(Bun.stripANSI(preview)).toBe("● ● ● ● ● ●");
+	expect(preview).not.toBe(themeSwatches("dark"));
+	expect(themeSwatches("missing-theme")).toBe("Preview unavailable");
+	expect(theme.name).toBe("dark");
 });

@@ -30,32 +30,14 @@ export type { Edit } from "./support/native-edit.ts";
 // Schema & argument normalization
 // ============================================================================
 
-/**
- * pi_edit's own hashline spec (`editDescription("hashline")` in
- * @logician/log-natives, ported from oh-my-pi's prompts/hashline.md).
- * Embedded statically rather than loaded at tool-definition time so a
- * missing/unbuilt native addon can't take the whole tool schema down with
- * it — only actually running a hashline edit needs the addon loaded.
- */
-const HASHLINE_INPUT_DESCRIPTION = `Line-anchored patch language: name original lines/gaps to replace, insert, cut, or paste; then give new content. \`:\` headers take \`+\` body rows; colonless paste \`PUT\`, \`CUT\`, \`REM\`, \`MV\` take none.
-
-Section header: \`[path#TAG]\` — TAG is the 4-hex snapshot from the latest read/search of that file, required on every section. This tool only edits one file per call: the header must name the same path passed as \`path\`.
-
-Ops:
-\`PUT N.=M:\` replaces original inclusive lines N-M with the body. \`PUT N*:\` replaces the syntactic block starting at line N (closing line auto-resolved). \`PUT <N:\` inserts before line N (\`PUT <1:\` = file head); \`PUT >N:\` inserts after line N (\`PUT >$:\` = file tail); \`PUT >N*:\` inserts after block N's end. \`CUT N.=M\` / \`CUT N*\` deletes and captures those lines/block, anonymously or into a named register (\`CUT N.=M @name\`); \`PUT <N @name\` / \`PUT >N @name\` pastes a register at that gap. \`REM\` deletes the file. \`MV dest\` moves/renames it (prior edits in the same section apply to the source; final content lands at dest).
-
-Body rows only follow a \`:\` header: each is a verbatim \`+TEXT\` line (leading whitespace preserved, \`+\` alone is a blank line). There is no \`-old\`/bare/context row — the named range is deleted outright and the body is the complete replacement, so body length has nothing to do with range size. A single line is \`PUT N.=N:\` / \`CUT N.=N\`.
-
-Rules: line numbers and TAGs always come from the latest read/search output and are never renumbered mid-edit — take fresh numbers from the next read or edit response before editing again. Only touch lines that were actually displayed; an elided/unseen line (\`...\`, collapsed \`N-M:\` rows) must be read first. Ranges cover only what changed — never widen a range to include lines you're keeping; separate non-adjacent changes into separate hunks. Named registers persist across edit calls; anonymous ones don't.
-
-Example — read output shows \`[greet.py#A1B2]\` then numbered lines; to rewrite the function body and move the file:
-\`\`\`
+// Keep the patch syntax available without loading the native addon.
+const HASHLINE_INPUT_DESCRIPTION = `Alternative to edits[]. Start with [path#TAG] from the latest read/search of this file. Use only displayed original lines. Keep unrelated lines out of ranges and refresh anchors after edits.
+PUT N.=M: replaces lines N through M. PUT N*: replaces a block. PUT <N: or PUT >N: inserts before or after a line (>N* after a block, >$ at EOF). Follow each colon with +TEXT rows, including + for blank lines.
+CUT N.=M or CUT N* captures and deletes. Append @name to save across calls. PUT <N @name or PUT >N @name pastes. REM deletes the file. MV dest renames it.
+Example:
 [greet.py#A1B2]
-PUT 1.=3:
-+def greet(name):
-+    print(f"Hi, {name}")
-MV lib/greet.py
-\`\`\``;
+PUT 1.=1:
++print("Hi")`;
 
 const editSchema = {
 	type: "object",
@@ -89,9 +71,7 @@ const editSchema = {
 		},
 		input: {
 			type: "string",
-			description:
-				`${HASHLINE_INPUT_DESCRIPTION}\n\n` +
-				"(Alternative to edits[]; when both are provided, input takes precedence.)",
+			description: HASHLINE_INPUT_DESCRIPTION,
 		},
 	},
 	required: ["path"],
@@ -168,12 +148,7 @@ export const edit: Tool = {
 	label: "Edit File",
 	hookAliases: ["Edit"],
 	description:
-		"Edit a single file using exact text replacement, anchored by a content-hash read of the file. " +
-		"Every edits[].oldText must match a unique, " +
-		"non-overlapping region of the original file " +
-		"(or set replaceAll: true on an edit to replace every occurrence). " +
-		"The file must have been read with read first; a stale anchor (file changed since that read) is detected and rejected. " +
-		"Supports BOM handling and line-ending preservation.",
+		"Read the file first. Supply either edits[] or a line-anchored input patch. Stale reads are rejected.",
 	promptSnippet:
 		"Edit files using exact text replacement with precise matching",
 	promptGuidelines: [

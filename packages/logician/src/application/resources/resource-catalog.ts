@@ -1,6 +1,9 @@
 import os from "node:os";
 import path from "node:path";
-import { runPluginBackend } from "../../adapters/claude-code/runtime.ts";
+import {
+	type PluginRuntime,
+	runPluginBackend,
+} from "../../adapters/claude-code/runtime.ts";
 import type { RuntimeEvent } from "../../engine/contracts/events.ts";
 import { loadPluginCommands } from "../../features/extensions/extensions.ts";
 import { loadPrompts, type Prompt } from "../../features/prompts/loader.ts";
@@ -43,6 +46,7 @@ export class ResourceCatalog {
 	);
 	constructor(
 		private readonly options: {
+			plugins?: Pick<PluginRuntime, "command">;
 			cwd: string;
 			trusted: boolean;
 			emit: (event: RuntimeEvent) => void;
@@ -72,7 +76,9 @@ export class ResourceCatalog {
 	private async discoverSkills(signal: AbortSignal): Promise<void> {
 		let registry: Awaited<ReturnType<ResourceLoaders["listPlugins"]>>;
 		try {
-			registry = await this.loaders.listPlugins("list", [], { signal });
+			registry = await (
+				this.options.plugins?.command ?? this.loaders.listPlugins
+			)("list", [], { signal });
 		} catch {
 			if (signal.aborted) return;
 			this.pluginWarning(

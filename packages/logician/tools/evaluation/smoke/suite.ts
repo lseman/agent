@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { estimateTokens } from "../../../src/engine/providers/messages.ts";
 import type { EvalTask, EvalTrial } from "../contracts/types.ts";
 import {
 	fixtureDigest,
@@ -24,6 +25,8 @@ export async function runHarnessSmoke(
 		requestErrors: string[];
 		providerCalls: number;
 		maxInputCharacters: number;
+		estimatedInputTokens: number;
+		inputTokensByRequest: number[];
 		trial: EvalTrial;
 	}> = [];
 	for (const scenario of scenarios) {
@@ -163,6 +166,16 @@ export async function runHarnessSmoke(
 							? continuation?.role === "user" &&
 								/continuation-nudge:length/.test(String(continuation.content))
 							: provider.calls() === 1)),
+				emptyRecovery:
+					!scenario.emptyReplies ||
+					(trial.metrics.retries === Math.min(2, scenario.emptyReplies) &&
+						provider.requests
+							.slice(1, scenario.emptyReplies + 1)
+							.every(
+								request =>
+									JSON.stringify(request.messages) ===
+									JSON.stringify(provider.requests[0]?.messages),
+							)),
 				executedAllSteps: executed,
 				completionClaimRecorded:
 					trial.agentDeclaredComplete ===
@@ -192,29 +205,33 @@ export async function runHarnessSmoke(
 					),
 			};
 			const matched = Object.values(checks).every(Boolean);
+			// Count what crossed the wire. Scripted usage fields are fixed placeholders.
+			const inputs = provider.requests.map(({ messages, tools }) =>
+				JSON.stringify({ messages, tools }),
+			);
+			const inputTokensByRequest = await Promise.all(
+				inputs.map(input => estimateTokens(input)),
+			);
 			results.push({
 				id: scenario.id,
 				expectedPass: scenario.expectedPass,
 				matched,
 				providerCalls: provider.calls(),
-				maxInputCharacters: Math.max(
+				maxInputCharacters: Math.max(0, ...inputs.map(input => input.length)),
+				inputTokensByRequest,
+				estimatedInputTokens: inputTokensByRequest.reduce(
+					(sum, tokens) => sum + tokens,
 					0,
-					...provider.requests.map(
-						request =>
-							JSON.stringify({
-								messages: request.messages,
-								tools: request.tools,
-							}).length,
-					),
 				),
 				trial,
-				...{ checks },
+				checks,
 				requestErrors,
 			});
 		} finally {
 			provider.stop();
 		}
 	}
+	const tasks = results.filter(result => result.expectedPass);
 	const report = {
 		kind: "scripted-harness-reliability" as const,
 		generatedAt: new Date().toISOString(),
@@ -222,9 +239,15 @@ export async function runHarnessSmoke(
 			passed: results.filter(result => result.matched).length,
 			failed: results.filter(result => !result.matched).length,
 		},
-		positiveTrials: buildReport(
-			results.filter(result => result.expectedPass).map(result => result.trial),
-		),
+		positiveTrials: buildReport(tasks.map(result => result.trial)),
+		taskCost: {
+			encoding: "o200k_base",
+			providerCalls: tasks.reduce((sum, r) => sum + r.providerCalls, 0),
+			estimatedInputTokens: tasks.reduce(
+				(sum, r) => sum + r.estimatedInputTokens,
+				0,
+			),
+		},
 		negativeControls: results.filter(result => !result.expectedPass),
 		scenarios: results,
 	};

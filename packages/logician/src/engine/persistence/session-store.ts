@@ -17,6 +17,7 @@
 // <cwd>/.logician/sessions/<sessionId>/
 
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import {
 	appendFileSync,
 	closeSync,
@@ -177,6 +178,8 @@ export interface SessionMeta {
 	parentId?: string | undefined;
 	/** Selected entry leaf for durable branch checkout. */
 	activeLeafId?: string | undefined;
+	/** Cached first user message on the selected branch, bounded for browsing. */
+	preview?: string | undefined;
 	/** Session format version (for migration). */
 	version?: number;
 }
@@ -202,6 +205,19 @@ export interface SessionConfig {
 	flushDelayMs?: number;
 	/** Force an immediate flush once unsynced journal bytes exceed this (default 512 KiB). */
 	maxPendingBytes?: number;
+	/** Receives durability transitions; observer failures never interrupt persistence. */
+	onDurabilityChange?: (diagnostic: SessionDurabilityDiagnostic) => void;
+}
+
+export interface SessionDurabilityDiagnostic {
+	sessionId: string;
+	status: "degraded" | "recovered";
+	error?: Error;
+}
+
+export interface SessionListOptions {
+	offset?: number;
+	limit?: number;
 }
 
 /** Session listing entry for the browser UI — metadata plus a text preview. */
@@ -227,6 +243,7 @@ const SESSIONS_DIR = "sessions";
 const META_FILE = "meta.json";
 const DEFAULT_FLUSH_DELAY_MS = 100;
 const DEFAULT_MAX_PENDING_BYTES = 512 * 1024;
+const durabilityChannel = channel("logician.session.durability");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -302,6 +319,7 @@ function isValidSessionMeta(value: unknown): value is SessionMeta {
 		(value.messageCount as number) >= 0 &&
 		Number.isFinite(value.lastActivity) &&
 		(value.name === undefined || typeof value.name === "string") &&
+		(value.preview === undefined || typeof value.preview === "string") &&
 		(value.cwd === undefined || typeof value.cwd === "string") &&
 		(value.parentId === undefined || typeof value.parentId === "string") &&
 		(value.activeLeafId === undefined ||
@@ -326,6 +344,9 @@ export class SessionStore {
 	private cwd?: string | undefined;
 	private parentId?: string | undefined;
 	private activeLeafId?: string | undefined;
+	private preview: string | undefined;
+	private durabilityError: Error | undefined;
+	private readonly onDurabilityChange: SessionConfig["onDurabilityChange"];
 	private version = 3;
 	private readonly flushDelayMs: number;
 	private readonly maxPendingBytes: number;
@@ -347,6 +368,7 @@ export class SessionStore {
 		);
 		this.filePath = join(this.dir, "messages.jsonl");
 		this.metaPath = join(this.dir, META_FILE);
+		this.onDurabilityChange = config?.onDurabilityChange;
 		this.parentId = config?.parentId;
 		this.cwd = config?.cwd;
 		this.createdAt = Date.now();
@@ -360,6 +382,7 @@ export class SessionStore {
 			this.createdAt = existingMeta.createdAt ?? this.createdAt;
 			this.messageCount = existingMeta.messageCount ?? this.messageCount;
 			this.lastActivity = existingMeta.lastActivity ?? this.lastActivity;
+			this.preview = existingMeta.preview;
 			this.name = existingMeta.name;
 			this.cwd = config?.cwd ?? existingMeta.cwd;
 			this.parentId = config?.parentId ?? existingMeta.parentId;
@@ -505,6 +528,7 @@ export class SessionStore {
 	}
 
 	appendEntry(entry: SessionEntry): void {
+		const previousLeaf = this.activeLeafId;
 		if (!entry.parentId) {
 			entry.parentId = this.activeLeafId;
 		}
@@ -516,6 +540,15 @@ export class SessionStore {
 		this.activeLeafId = entry.id;
 		this.messageCount++;
 		this.lastActivity = Date.now();
+		if (entry.parentId !== previousLeaf) {
+			this.refreshPreview();
+		} else if (
+			!this.preview &&
+			entry.type === "message" &&
+			entry.message.role === "user"
+		) {
+			this.preview = entry.message.content?.slice(0, 240) ?? "";
+		}
 		this.scheduleMetaUpdate();
 		// Schedule the coalesced flush after the in-memory state has advanced,
 		// so a same-entry fast-path flush reads the updated metadata.
@@ -531,23 +564,58 @@ export class SessionStore {
 	 * Safe to call when there is nothing pending; safe to call repeatedly.
 	 */
 	flush(): void {
-		this.cancelFlushTimer();
-		if (this.pendingJournalBytes > 0) {
-			if (this.journalFd !== null) {
-				// Fsync through the cached append handle — no open/close.
-				fsyncSync(this.journalFd);
-				// Release the handle so the next burst re-opens the file:
-				// a file deleted or replaced between flushes is picked up by
-				// the next append instead of writing into a stale inode
-				// (writes through an open fd to an unlinked file succeed).
-				this.dropJournalFd();
-			} else if (existsSync(this.filePath)) {
-				this.syncFile(this.filePath);
+		try {
+			this.cancelFlushTimer();
+			if (this.pendingJournalBytes > 0) {
+				if (this.journalFd !== null) {
+					// Fsync through the cached append handle — no open/close.
+					fsyncSync(this.journalFd);
+					// Release the handle so the next burst re-opens the file:
+					// a file deleted or replaced between flushes is picked up by
+					// the next append instead of writing into a stale inode
+					// (writes through an open fd to an unlinked file succeed).
+					this.dropJournalFd();
+				} else if (existsSync(this.filePath)) {
+					this.syncFile(this.filePath);
+				}
 			}
+			this.pendingJournalBytes = 0;
+			if (this.metaDirty) {
+				this.updateMeta();
+			}
+		} catch (error) {
+			this.reportDurability("degraded", error);
+			throw error;
 		}
-		this.pendingJournalBytes = 0;
-		if (this.metaDirty) {
-			this.updateMeta();
+		if (this.durabilityError) this.reportDurability("recovered");
+	}
+
+	private reportDurability(
+		status: SessionDurabilityDiagnostic["status"],
+		cause?: unknown,
+	): void {
+		const error =
+			cause instanceof Error
+				? cause
+				: cause === undefined
+					? undefined
+					: new Error(String(cause));
+		const wasDegraded = this.durabilityError !== undefined;
+		this.durabilityError = error;
+		if (status === "degraded" && wasDegraded) return;
+		try {
+			durabilityChannel.publish({
+				sessionId: this.sessionId,
+				status,
+				...(error ? { error } : {}),
+			});
+			this.onDurabilityChange?.({
+				sessionId: this.sessionId,
+				status,
+				...(error ? { error } : {}),
+			});
+		} catch {
+			// Diagnostics must not affect durability or retry behavior.
 		}
 	}
 
@@ -755,15 +823,21 @@ export class SessionStore {
 		if (entryId && !this.loadEntries().some(entry => entry.id === entryId))
 			throw new Error(`Cannot checkout unknown session entry ${entryId}`);
 		this.activeLeafId = entryId;
+		this.refreshPreview();
 		this.lastActivity = Date.now();
 		this.updateMeta();
 	}
 
 	/** Truncate the session file (keep only recent messages). */
 	truncate(keepLast: number): void {
+		if (!Number.isSafeInteger(keepLast) || keepLast < 0) {
+			throw new RangeError(
+				"Retained message count must be a non-negative safe integer.",
+			);
+		}
 		this.flush();
 		const messages = this.load();
-		const truncated = messages.slice(-keepLast);
+		const truncated = keepLast === 0 ? [] : messages.slice(-keepLast);
 		const entries: MessageSessionEntry[] = [];
 		for (const message of truncated) {
 			const id = message.entryId ?? randomUUID();
@@ -786,6 +860,7 @@ export class SessionStore {
 		// flush() (first line) has already released the append handle, so the
 		// atomic rewrite below cannot orphan a cached fd on the old inode.
 		this.activeLeafId = entries.at(-1)?.id;
+		this.refreshPreview();
 		this.lastActivity = Date.now();
 		this.updateMeta();
 	}
@@ -799,6 +874,7 @@ export class SessionStore {
 			messageCount: this.messageCount,
 			lastActivity: this.lastActivity,
 			name: this.name,
+			preview: this.preview,
 			cwd: this.cwd,
 			parentId: this.parentId,
 			activeLeafId: this.activeLeafId,
@@ -807,8 +883,8 @@ export class SessionStore {
 	}
 
 	private updateMeta(): void {
-		this.metaDirty = false;
 		this.writeMetaAtomically(this.buildMeta());
+		this.metaDirty = false;
 	}
 
 	/** Coalesce per-entry metadata writes into the next journal flush. */
@@ -920,19 +996,44 @@ export class SessionStore {
 
 	private reconcileMetaFromJournal(): void {
 		const entries = this.loadEntries();
-		if (entries.length === 0) return;
+		const previewMissing = this.preview === undefined;
+		if (previewMissing) this.refreshPreview(entries);
+		if (entries.length === 0) {
+			if (previewMissing) this.updateMeta();
+			return;
+		}
 		const ids = new Set(entries.map(entry => entry.id));
 		const countChanged = this.messageCount !== entries.length;
 		const leafMissing = !this.activeLeafId || !ids.has(this.activeLeafId);
-		if (!countChanged && !leafMissing) return;
+		if (!countChanged && !leafMissing) {
+			if (previewMissing) this.updateMeta();
+			return;
+		}
 		this.messageCount = entries.length;
 		this.activeLeafId = entries.at(-1)?.id;
+		this.refreshPreview(entries);
 		this.lastActivity = Math.max(
 			this.lastActivity,
 			statSync(this.filePath).mtimeMs,
 			...entries.map(entry => entry.timestamp),
 		);
 		this.updateMeta();
+	}
+
+	private refreshPreview(entries = this.loadEntries()): void {
+		const byId = new Map(entries.map(entry => [entry.id, entry]));
+		let current = this.activeLeafId ?? entries.at(-1)?.id;
+		const seen = new Set<string>();
+		this.preview = "";
+		while (current && !seen.has(current)) {
+			seen.add(current);
+			const entry = byId.get(current);
+			if (!entry) break;
+			if (entry.type === "message" && entry.message.role === "user") {
+				this.preview = entry.message.content?.slice(0, 240) ?? "";
+			}
+			current = entry.parentId;
+		}
 	}
 
 	private parseEntryLine(line: string): SessionEntry {
@@ -1007,53 +1108,70 @@ export class SessionRegistry {
 
 	private allMeta(): SessionMeta[] {
 		if (!existsSync(this.baseDir)) return [];
-		return readdirSync(this.baseDir)
-			.filter(id => {
-				const dir = join(this.baseDir, id);
-				return statSync(dir).isDirectory();
-			})
-			.map(id => {
+		const result: SessionMeta[] = [];
+		for (const entry of readdirSync(this.baseDir, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			try {
+				const value: unknown = JSON.parse(
+					readFileSync(join(this.baseDir, entry.name, META_FILE), "utf8"),
+				);
+				if (isValidSessionMeta(value) && value.id === entry.name)
+					result.push(value);
+				else throw new Error("Invalid session metadata");
+			} catch {
+				// Exceptional repair only: healthy listings never open a journal.
 				try {
-					return new SessionStore(id, {
-						baseDir: join(this.baseDir, ".."),
-					}).getMeta();
-				} catch (_error: unknown) {
-					// One corrupt journal must not hide healthy sessions from the browser.
-					return null;
+					const session = this.getSession(entry.name);
+					if (session) result.push(session.getMeta());
+				} catch {
+					// One corrupt session must not hide healthy sessions.
 				}
-			})
-			.filter((meta): meta is SessionMeta => meta !== null);
+			}
+		}
+		return result;
 	}
 
-	/** List all sessions with their metadata, newest-active first. */
-	listSessions(): SessionMeta[] {
-		return this.allMeta().sort((a, b) => b.lastActivity - a.lastActivity);
+	/** List metadata, newest-active first. Journal recovery happens when opened. */
+	listSessions(options: SessionListOptions = {}): SessionMeta[] {
+		return this.page(this.allMeta(), options);
 	}
 
-	/**
-	 * List sessions scoped to a working directory, each with a text preview
-	 * (first user message) for the session browser. Sessions predating cwd
-	 * scoping (no `cwd` recorded) are excluded — they can still be opened by id.
+	/** List project sessions without loading their conversation histories.
+	 * Legacy sessions acquire a cached preview when next opened.
 	 */
-	listSessionInfos(cwd: string): SessionInfo[] {
+	listSessionInfos(
+		cwd: string,
+		options: SessionListOptions = {},
+	): SessionInfo[] {
 		const resolvedCwd = resolve(cwd);
-		return this.allMeta()
-			.filter(meta => meta.cwd && resolve(meta.cwd) === resolvedCwd)
-			.sort((a, b) => b.lastActivity - a.lastActivity)
-			.map(meta => ({ ...meta, preview: this.previewFor(meta.id) }));
+		return this.page(
+			this.allMeta().filter(
+				meta => meta.cwd && resolve(meta.cwd) === resolvedCwd,
+			),
+			options,
+		).map(meta => ({ ...meta, preview: meta.preview ?? "" }));
 	}
 
-	private previewFor(sessionId: string): string {
-		const session = this.getSession(sessionId);
-		if (!session) return "";
-		const firstUserMessage = session
-			.getPathToRootEntries()
-			.find(
-				(entry): entry is MessageSessionEntry =>
-					entry.type === "message" && entry.message.role === "user",
+	private page(
+		sessions: SessionMeta[],
+		options: SessionListOptions,
+	): SessionMeta[] {
+		const offset = options.offset ?? 0;
+		const limit = options.limit ?? sessions.length;
+		if (
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Number.isSafeInteger(limit) ||
+			limit < 0
+		)
+			throw new RangeError(
+				"Session offset and limit must be non-negative safe integers.",
 			);
-		const content = firstUserMessage?.message.content;
-		return typeof content === "string" ? content : "";
+		return sessions
+			.sort(
+				(a, b) => b.lastActivity - a.lastActivity || a.id.localeCompare(b.id),
+			)
+			.slice(offset, offset + limit);
 	}
 
 	/** Open an existing session by ID. Returns null if not found. */
@@ -1095,6 +1213,11 @@ export class SessionRegistry {
 
 	/** Delete all but the `keep` most recently active sessions for a cwd. Returns count deleted. */
 	keepRecent(cwd: string, keep: number): number {
+		if (!Number.isSafeInteger(keep) || keep < 0) {
+			throw new RangeError(
+				"Retained session count must be a non-negative safe integer.",
+			);
+		}
 		const infos = this.listSessionInfos(cwd);
 		const toDelete = infos.slice(keep);
 		for (const info of toDelete) this.deleteSession(info.id);

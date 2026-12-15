@@ -205,11 +205,16 @@ void test("subagent discovery publishes spawn tools into the runtime registry", 
 		const registry = bridge.getTools();
 		assert.ok(registry.has("spawn_agent"));
 		assert.ok(registry.has("spawn_agents"));
-		const names = registry
-			.toToolDefinitions()
-			.map(def => (def.function as { name: string }).name);
-		assert.ok(names.includes("spawn_agent"));
-		assert.ok(names.includes("spawn_agents"));
+		const advertised = () =>
+			registry
+				.toToolDefinitions()
+				.map(def => (def.function as { name: string }).name);
+		assert.ok(advertised().includes("search_tools"));
+		for (const name of ["spawn_agent", "spawn_agents"]) {
+			assert.ok(!advertised().includes(name));
+			assert.equal(registry.resolveDeferredTools(name, 1)[0]?.name, name);
+			assert.ok(advertised().includes(name));
+		}
 	} finally {
 		await bridge.stop();
 	}

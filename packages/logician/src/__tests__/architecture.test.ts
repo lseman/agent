@@ -257,3 +257,33 @@ describe("runtime source layout", () => {
 		expect(missing).toEqual([]);
 	});
 });
+
+test("terminal and headless clients use the shared application harness", async () => {
+	const sourceRoot = path.resolve(import.meta.dir, "..");
+	const violations: string[] = [];
+	for (const directory of ["cli", "tui"]) {
+		for (const file of await sourceFiles(path.join(sourceRoot, directory))) {
+			if (file.includes(`${path.sep}__tests__${path.sep}`)) continue;
+			const source = await readFile(file, "utf8");
+			if (/\b(?:AgentRuntime|AgentSession|runAgentLoop)\b/.test(source)) {
+				violations.push(path.relative(sourceRoot, file));
+			}
+		}
+	}
+	expect(violations).toEqual([]);
+});
+
+test("conversation ownership is independent of provider and compatibility implementations", async () => {
+	const sourceRoot = path.resolve(import.meta.dir, "..");
+	const transpiler = new Bun.Transpiler({ loader: "ts" });
+	const violations: string[] = [];
+	for (const file of await sourceFiles(
+		path.join(sourceRoot, "application/conversation"),
+	)) {
+		for (const item of transpiler.scan(await readFile(file, "utf8")).imports) {
+			if (/adapters\/|features\/extensions\//.test(item.path))
+				violations.push(item.path);
+		}
+	}
+	expect(violations).toEqual([]);
+});

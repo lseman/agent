@@ -21,6 +21,7 @@ import {
 	getAvailableThemes,
 	getCurrentThemeName,
 	setTheme,
+	themeSwatches,
 } from "../../../terminal/theme.ts";
 import type { InferenceMode } from "../../inference-settings.ts";
 import type { OverlayHandlersCtx } from "./context.ts";
@@ -37,10 +38,8 @@ function openListSelector<T>(
 		show(): void;
 		render(width: number): string[];
 	},
-	statusPhase: string,
 	message: string,
 ): void {
-	ctx.statusPanel.update({ phase: statusPhase });
 	overlay.setItems(items);
 	overlay.setMessage(message);
 	overlay.show();
@@ -60,7 +59,6 @@ function closeListSelector(
 	overlay: { hide(): void; render(width: number): string[] },
 ): void {
 	ctx.tui.removeOverlay(overlay);
-	ctx.statusPanel.update({ phase: "ready" });
 	ctx.transcriptDisplay.setTurns(ctx.transcript.getTurns());
 }
 
@@ -77,7 +75,6 @@ export function openModelSelector(ctx: OverlayHandlersCtx): void {
 		ctx,
 		modelInfos,
 		ctx.modelSelector,
-		"model",
 		"Enter selects model for the current session.",
 	);
 }
@@ -110,14 +107,13 @@ export function openThemeSelector(ctx: OverlayHandlersCtx): void {
 	const current = getCurrentThemeName();
 	const themes: ThemeInfo[] = available.map(name => ({
 		name,
-		description: `${name.charAt(0).toUpperCase() + name.slice(1)} theme`,
+		description: themeSwatches(name),
 		active: name === current,
 	}));
 	openListSelector(
 		ctx,
 		themes,
 		ctx.themeSelector,
-		"theme",
 		"Enter selects a color theme.",
 	);
 }
@@ -135,7 +131,6 @@ export function handleThemeSelectorAction(
 	ctx.tui.requestRender();
 	const ok = setThemeByName(selected.name);
 	closeListSelector(ctx, ctx.themeSelector);
-	ctx.statusPanel.update({ phase: "ready" });
 	if (ok) {
 		ctx.notify(`Theme: ${selected.name}`, "success");
 	} else {
@@ -214,7 +209,6 @@ export function openThinkingLevelSelector(ctx: OverlayHandlersCtx): void {
 		ctx,
 		levels,
 		ctx.thinkingLevelSelector,
-		"thinking",
 		"Enter selects thinking level for the next turn.",
 	);
 }

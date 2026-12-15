@@ -17,7 +17,7 @@ void test("work surface renders working set and turn evidence", () => {
 	assert.match(text, /● running/);
 	assert.match(text, /src\/main\.ts/);
 	assert.match(text, /1 changed/);
-	assert.match(text, /1 diagnostics/);
+	assert.match(text, /1 diagnostic\b/);
 	assert.match(text, /1,200\/8,000/);
 
 	surface.endTurn();
@@ -91,7 +91,7 @@ void test("a new agent run resets its internal turn count and evidence", () => {
 	surface.recordToolStart("2", "read", { path: "new.ts" });
 	const nextRun = surface.render(100).join("\n");
 	assert.match(nextRun, /1 turn( |$)/);
-	assert.match(nextRun, /1 tools/);
+	assert.match(nextRun, /1 tool\b/);
 });
 
 void test("active phase changes keep the work surface render cached", () => {
@@ -105,4 +105,18 @@ void test("active phase changes keep the work surface render cached", () => {
 	surface.setPhase("streaming");
 
 	assert.equal(surface.render(100), first);
+});
+
+test("compact summary keeps failures visible and counts hidden files", () => {
+	initTheme("dark");
+	const surface = new WorkSurface();
+	surface.startTurn();
+	for (const file of ["alpha.ts", "beta.ts", "gamma.ts"])
+		surface.recordToolStart(file, "read", { path: file });
+	surface.recordToolEnd("gamma.ts", "read", "failed", true);
+	surface.endTurn();
+	const lines = surface.render(30).map(line => Bun.stripANSI(line));
+	assert.match(lines[0], /gamma.ts +\+2/);
+	assert.match(lines[1], /1 failed/);
+	assert.doesNotMatch(lines[1], /✓/);
 });

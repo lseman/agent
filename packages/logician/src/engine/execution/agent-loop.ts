@@ -32,10 +32,8 @@ import {
 	drainSteering,
 	finalizeRun,
 	finishRun,
-	resolveAcceptance,
 	runPhaseSequence,
 	settleRun,
-	TURN_PHASES,
 	type TurnContext,
 } from "./phases/index.ts";
 import { taskObjectiveFromMessages } from "./policy/adaptive-mode.ts";
@@ -57,7 +55,7 @@ export interface RunAgentLoopContext {
 
 export type RunAgentLoopConfig = AgentLoopConfig;
 
-async function runAgentLoopInternal(
+export async function runAgentLoop(
 	context: RunAgentLoopContext,
 	prompts: Message[],
 	config: RunAgentLoopConfig,
@@ -140,7 +138,6 @@ async function runAgentLoopInternal(
 		newMessages,
 		iteration: 0,
 		pendingMessages: [],
-		hasMoreToolCalls: true,
 		settings,
 		registry: createToolRegistry(
 			context,
@@ -151,10 +148,7 @@ async function runAgentLoopInternal(
 		performedToolWork: false,
 		toolFailures: 0,
 		stagnationNudges: 0,
-		contextWasCompacted: false,
-		acceptanceFailed: false,
 		cachedVerificationResults: undefined,
-		resolvedAcceptance: null,
 		resolved: resolveEffectiveAcceptance({ explicit: undefined }),
 		turn: { turnId: "" },
 	};
@@ -197,21 +191,18 @@ async function runAgentLoopInternal(
 		ctx.messages = withSystemPrompt(context.systemPrompt, ctx.messages);
 	}
 	if (executionPolicy.embeddedPoliciesEnabled) {
-		ctx.resolved = resolveAcceptance(ctx);
+		ctx.resolved = resolveEffectiveAcceptance({
+			explicit: ctx.config.getAcceptanceConfig?.() ?? ctx.config.acceptance,
+		});
 	}
 
 	while (ctx.iteration < ctx.maxIterations) {
 		const abort = await checkRunAbort(ctx);
 		if (abort.kind === "finish") return finishRun(ctx, abort);
 
-		const turn = await runPhaseSequence(ctx, TURN_PHASES);
-		if (Array.isArray(turn)) return turn;
-		if (
-			ctx.iteration < ctx.maxIterations &&
-			turn.kind !== "break" &&
-			(ctx.hasMoreToolCalls || ctx.pendingMessages.length > 0)
-		)
-			continue;
+		const turn = await runPhaseSequence(ctx);
+		if (turn.kind === "finish") return finishRun(ctx, turn);
+		if (turn.kind !== "break" && ctx.iteration < ctx.maxIterations) continue;
 
 		const settled = await settleRun(ctx);
 		if (settled.kind === "finish") return finishRun(ctx, settled);
@@ -220,13 +211,4 @@ async function runAgentLoopInternal(
 	}
 
 	return finalizeRun(ctx);
-}
-
-export function runAgentLoop(
-	context: RunAgentLoopContext,
-	prompts: Message[],
-	config: RunAgentLoopConfig,
-	emit: AgentEventSink,
-): Promise<Message[]> {
-	return runAgentLoopInternal(context, prompts, config, emit);
 }

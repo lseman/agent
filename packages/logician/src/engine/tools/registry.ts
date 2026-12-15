@@ -38,12 +38,7 @@ const DEFAULT_MAX_RESULT_CHARS = DEFAULT_TRUNCATION.toolResultMaxChars;
 /** Name of the always-on tool used to resolve deferred tools' full schemas. */
 const SEARCH_TOOLS_NAME = "search_tools";
 
-/**
- * Tools whose full JSON schema is withheld from the provider request until
- * search_tools resolves them. MCP servers (playwright, github, ...) can each
- * contribute dozens of tools; shipping every schema on every turn regardless
- * of relevance is the actual context-bloat source, not the small built-in set.
- */
+/** Explicit visibility overrides the default for MCP tools. */
 function isDeferredByDefault(tool: Tool): boolean {
 	return tool.deferred ?? tool.origin?.kind === "mcp";
 }
@@ -581,24 +576,23 @@ export class ToolRegistry {
 		setBashDebugger(on);
 	}
 
-	toToolDefinitions(): Record<string, unknown>[] {
-		// Deferred, unresolved tools are excluded from the request entirely —
-		// the always-on search_tools tool (auto-registered with the first
-		// deferred tool) advertises them and promotes matches into this
-		// array once the model asks by name/topic.
-		const deferredNames = new Set(this.deferredTools().map(tool => tool.name));
+	/** A named tool choice needs its schema even before discovery. Keep it request-local. */
+	toToolDefinitions(toolChoice?: string): Record<string, unknown>[] {
 		return this.list()
-			.filter(tool => !deferredNames.has(tool.name))
-			.map(tool => {
-				const fn: Record<string, unknown> = {
+			.filter(
+				tool =>
+					!isDeferredByDefault(tool) ||
+					this.resolvedDeferred.has(tool.name) ||
+					tool.name === toolChoice,
+			)
+			.map(tool => ({
+				type: "function",
+				function: {
 					name: tool.name,
 					description: tool.description,
 					parameters: normalizeProviderToolSchema(tool.parameters),
-				};
-				if (tool.promptSnippet) fn.promptSnippet = tool.promptSnippet;
-				if (tool.label) fn.label = tool.label;
-				return { type: "function" as const, function: fn };
-			});
+				},
+			}));
 	}
 
 	/** Return tool info for system prompt tool list section. */

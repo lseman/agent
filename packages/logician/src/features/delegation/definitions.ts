@@ -300,6 +300,7 @@ function resolveChildTools(def: AgentDefinition, parentTools: Tool[]): Tool[] {
 export function createSpawnAgentTool(deps: SpawnAgentDeps): Tool {
 	return {
 		name: "spawn_agent",
+		deferred: true,
 		description:
 			"Delegate a self-contained task to a subagent with its own context " +
 			"window. The subagent works autonomously and returns only its final " +
@@ -366,6 +367,7 @@ function truncateResult(text: string, maxChars: number): string {
 export function createSpawnAgentsTool(deps: SpawnAgentDeps): Tool {
 	return {
 		name: "spawn_agents",
+		deferred: true,
 		description:
 			"Spawn multiple subagents concurrently, bounded by maxParallelAgents. " +
 			"Returns results in the same order as the input tasks. " +

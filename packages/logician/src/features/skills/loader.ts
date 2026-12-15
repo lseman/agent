@@ -194,8 +194,9 @@ export function formatSkillCatalog(
 	skills: Skill[],
 	options: { maxChars?: number } = {},
 ): string {
+	if (!skills.length) return "";
 	const maxChars = options.maxChars ?? 8_000;
-	const fullEntries = skills.map(skill => formatCatalogEntry(skill));
+
 	const nameEntries = skills.map(
 		skill =>
 			`  <skill name="${escapeXml(skill.name)}" slash_command="/${escapeXml(skill.slashName)}" />`,
@@ -206,18 +207,17 @@ export function formatSkillCatalog(
 		"Use read_skill with an exact name to load another skill.\n";
 	const footer = "\n</available-skills>";
 	const entries: string[] = [];
-	let used = header.length + footer.length;
-	for (let index = 0; index < skills.length; index++) {
-		const remainingNames = nameEntries
-			.slice(index + 1)
-			.reduce((sum, entry) => sum + entry.length + 1, 0);
-		const full = fullEntries[index];
-		const entry =
-			used + full.length + 1 + remainingNames <= maxChars
-				? full
-				: nameEntries[index];
-		entries.push(entry);
-		used += entry.length + 1;
+	// Reserve space for all names before spending the remaining budget on descriptions.
+	let remaining =
+		maxChars - header.length - footer.length - nameEntries.join("\n").length;
+	for (const [index, skill] of skills.entries()) {
+		const name = nameEntries[index];
+		const full = formatCatalogEntry(skill);
+		const extra = full.length - name.length;
+		if (extra <= remaining) {
+			entries.push(full);
+			remaining -= extra;
+		} else entries.push(name);
 	}
 	return header + entries.join("\n") + footer;
 }

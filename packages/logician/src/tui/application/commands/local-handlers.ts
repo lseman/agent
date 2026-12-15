@@ -19,6 +19,35 @@ export function createLocalHandlers(
 	};
 
 	return {
+		hooks: async (args: string) => {
+			const {
+				hooksCommand,
+				inspectHooks,
+				testSelectedHook,
+				toggleSelectedHook,
+			} = await import("../../../features/hooks/commands.ts");
+			const { splitPluginArgs } = await import(
+				"../../../adapters/claude-code/runtime.ts"
+			);
+			try {
+				const parts = splitPluginArgs(args);
+				const cwd = process.cwd();
+				if (!parts.length || parts[0] === "manage") {
+					const { openHookManager } = await import(
+						"../../overlays/hook-manager.ts"
+					);
+					const report = await inspectHooks(cwd);
+					openHookManager(ctx.tui, report.hooks, report.diagnostics.length, {
+						toggle: toggleSelectedHook,
+						test: (hook, file) => testSelectedHook(hook, file, cwd),
+					});
+					return undefined;
+				}
+				return await hooksCommand(parts, cwd);
+			} catch (error) {
+				return error instanceof Error ? error.message : String(error);
+			}
+		},
 		setThinking: (level: unknown) => {
 			const lvl = typeof level === "string" ? level : String(level);
 			ctx.applyThinkingLevel(lvl);

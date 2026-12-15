@@ -3,7 +3,10 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { runPluginBackend } from "../../adapters/claude-code/runtime.ts";
+import {
+	type PluginRuntime,
+	runPluginBackend,
+} from "../../adapters/claude-code/runtime.ts";
 import { updateConfigFile } from "../../configuration/config-store.ts";
 import type { Tool } from "../../engine/index.ts";
 import { parseJsonWithComments } from "../../utilities/json-utils.ts";
@@ -135,12 +138,12 @@ function expandPluginRoot<T>(value: T, root: string): T {
  * namespaced plugin_<plugin>_<server> (Claude Code convention) and get
  * CLAUDE_PLUGIN_ROOT in their environment.
  */
-async function loadPluginMcpServerConfigs(): Promise<
-	Record<string, McpServerConfig>
-> {
+async function loadPluginMcpServerConfigs(
+	command: typeof runPluginBackend = runPluginBackend,
+): Promise<Record<string, McpServerConfig>> {
 	const out: Record<string, McpServerConfig> = {};
 	try {
-		const registry = await runPluginBackend("list", []);
+		const registry = await command("list", []);
 		for (const plugin of registry.plugins || []) {
 			if (plugin.enabled === false || plugin.on_disk === false) continue;
 			const installPath = String(plugin.install_path || "");
@@ -247,13 +250,15 @@ export class McpServerRegistry {
 
 	constructor(
 		options: {
+			plugins?: Pick<PluginRuntime, "command">;
 			loadPluginConfigs?: () => Promise<Record<string, McpServerConfig>>;
 			createClient?: typeof createMcpClient;
 		} = {},
 	) {
 		this.createClient = options.createClient ?? createMcpClient;
 		this.pluginConfigLoader =
-			options.loadPluginConfigs ?? loadPluginMcpServerConfigs;
+			options.loadPluginConfigs ??
+			(() => loadPluginMcpServerConfigs(options.plugins?.command));
 	}
 
 	private async resolveConfigs(cwd: string): Promise<ResolvedMcpConfigs> {

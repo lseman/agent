@@ -19,7 +19,7 @@ function context(): RenderCtx {
 	};
 }
 
-test("tool output ends at the bottom border without trailing blank rows", () => {
+test("tool output ends at the last result row or expanded bottom border", () => {
 	initTheme("dark");
 	for (const expanded of [false, true]) {
 		for (const ending of ["", "\n", "\n \n"]) {
@@ -35,7 +35,8 @@ test("tool output ends at the bottom border without trailing blank rows", () => 
 				80,
 				expanded,
 			);
-			expect(lines.at(-2)).toContain("last");
+			expect(lines.at(expanded ? -2 : -1)).toContain("last");
+			expect(lines[0].includes("┌")).toBe(expanded);
 			const first = lines.findIndex(line => line.includes("first"));
 			const last = lines.findIndex(line => line.includes("last"));
 			expect(last - first).toBe(2);

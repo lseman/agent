@@ -61,7 +61,7 @@ export interface TtsrCoordinatorCallbacks {
 
 export class TtsrCoordinator {
 	readonly #manager: TtsrManager | undefined;
-	readonly #abortController = new AbortController();
+	#abortController = new AbortController();
 	readonly #emit: AgentEventSink;
 	/** Injection content accumulated since the last abort. */
 	#pendingInjections: TtsrRule[] = [];
@@ -109,9 +109,6 @@ export class TtsrCoordinator {
 		this.#abortPending = false;
 		this.#pendingInjections = [];
 		this.#activeToolCallId = undefined;
-		// Only reset the abort controller if we're not already aborting;
-		// a mid-stream abort needs to keep the signal alive until the
-		// retry loop catches the error.
 	}
 
 	/** Check a text delta and abort if a rule matches. */
@@ -269,9 +266,8 @@ export class TtsrCoordinator {
 
 	/** Release the abort and prepare for the next turn. */
 	release(): void {
-		this.#abortPending = false;
-		this.#pendingInjections = [];
-		this.#activeToolCallId = undefined;
+		this.reset();
+		if (this.signal.aborted) this.#abortController = new AbortController();
 	}
 
 	// ── Private ────────────────────────────────────────────────────────────

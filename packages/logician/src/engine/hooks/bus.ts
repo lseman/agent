@@ -42,89 +42,31 @@ import type {
 	TransformContext,
 	TransformContextResult,
 } from "../contracts/messages.ts";
-import {
-	CancellationError,
-	CancellationScope,
-} from "../lifecycle/cancellation-scope.ts";
+import { CancellationError } from "../lifecycle/cancellation-scope.ts";
 
-export type HookEventName = keyof AgentHooks;
+import { HookPolicyError } from "./diagnostics.ts";
+import { invokeHook } from "./invoke.ts";
 
-export interface HookRegistration {
-	/** Stable identity used for diagnostics and duplicate detection. */
-	id?: string | undefined;
-	source?: string | undefined;
-	/** Optional deadline for this handler. Timed-out handlers are skipped. */
-	timeoutMs?: number | undefined;
-}
+import { type HookEntry, HookRegistry } from "./registry.ts";
+import type {
+	HookBusOptions,
+	HookEventName,
+	HookRegistration,
+	PolicyEvaluation,
+	PolicyModule,
+} from "./types.ts";
 
-export type PolicyModuleKind = "deterministic" | "prompt" | "agent";
-
-/**
- * A named bundle of lifecycle policy. The kind describes how the host-backed
- * handlers reach their decisions; the hook bus only owns ordering, deadlines,
- * cancellation, and diagnostics.
- */
-export interface PolicyModule {
-	id: string;
-	description: string;
-	kind: PolicyModuleKind;
-	hooks: AgentHooks;
-	timeoutMs?: number | undefined;
-	enabled?: boolean | undefined;
-}
-
-export interface PolicyEvaluation {
-	policyId: string;
-	kind: PolicyModuleKind;
-	event: HookEventName;
-	durationMs: number;
-	status: "completed" | "failed" | "timed_out";
-}
-
-export interface HookBusOptions {
-	onError?:
-		| ((error: Error, event: HookEventName, source?: string) => void)
-		| undefined;
-	onPolicyEvaluation?: ((evaluation: PolicyEvaluation) => void) | undefined;
-}
-
-interface Entry<H> {
-	handler: H;
-	id: string;
-	source?: string | undefined;
-	timeoutMs?: number | undefined;
-	policy?: Pick<PolicyModule, "id" | "kind"> | undefined;
-}
-
-type BeforeHandler = NonNullable<AgentHooks["beforeToolCall"]>;
-type AfterHandler = NonNullable<AgentHooks["afterToolCall"]>;
-type PrepareHandler = NonNullable<AgentHooks["prepareNextTurn"]>;
-type TransformHandler = NonNullable<AgentHooks["transformContext"]>;
-type ProviderRequestHandler = NonNullable<AgentHooks["beforeProviderRequest"]>;
-type ProviderPayloadHandler = NonNullable<AgentHooks["beforeProviderPayload"]>;
-type AfterProviderHandler = NonNullable<AgentHooks["afterProviderResponse"]>;
-type StopHandler = NonNullable<AgentHooks["shouldStopAfterTurn"]>;
-type SteeringHandler = NonNullable<AgentHooks["getSteeringMessages"]>;
-type FollowUpHandler = NonNullable<AgentHooks["getFollowUpMessages"]>;
-type ToolChoiceHandler = NonNullable<AgentHooks["getToolChoice"]>;
-type AgentStartHandler = NonNullable<AgentHooks["beforeAgentStart"]>;
-type CompactHandler = NonNullable<AgentHooks["beforeCompact"]>;
+export type {
+	HookBusOptions,
+	HookEventName,
+	HookRegistration,
+	PolicyEvaluation,
+	PolicyModule,
+	PolicyModuleKind,
+} from "./types.ts";
 
 export class HookBus {
-	private before: Entry<BeforeHandler>[] = [];
-	private after: Entry<AfterHandler>[] = [];
-	private prepare: Entry<PrepareHandler>[] = [];
-	private transform: Entry<TransformHandler>[] = [];
-	private providerRequest: Entry<ProviderRequestHandler>[] = [];
-	private providerPayload: Entry<ProviderPayloadHandler>[] = [];
-	private afterProvider: Entry<AfterProviderHandler>[] = [];
-	private stop: Entry<StopHandler>[] = [];
-	private steering: Entry<SteeringHandler>[] = [];
-	private toolChoice: Entry<ToolChoiceHandler>[] = [];
-	private followUp: Entry<FollowUpHandler>[] = [];
-	private agentStart: Entry<AgentStartHandler>[] = [];
-	private compact: Entry<CompactHandler>[] = [];
-	private nextAnonymousId = 0;
+	private readonly registry = new HookRegistry();
 
 	private onError?: HookBusOptions["onError"] | undefined;
 	private onPolicyEvaluation?: HookBusOptions["onPolicyEvaluation"] | undefined;
@@ -134,74 +76,30 @@ export class HookBus {
 		this.onPolicyEvaluation = options.onPolicyEvaluation;
 	}
 
-	// Register one handler for an event, run in registration order. Returns an unsubscribe function.
 	on<E extends HookEventName>(
 		event: E,
 		handler: NonNullable<AgentHooks[E]>,
-		reg: HookRegistration = {},
+		registration: HookRegistration = {},
 	): () => void {
-		const list = this.listFor(event) as Entry<AgentHooks[E]>[];
-		const id = reg.id ?? `${String(event)}#${++this.nextAnonymousId}`;
-		if (this.hasHandlerId(id))
-			throw new Error(`Duplicate hook handler id: ${id}`);
-		const entry = { handler, id, source: reg.source, timeoutMs: reg.timeoutMs };
-		list.push(entry);
-		return () => {
-			const i = list.indexOf(entry);
-			if (i >= 0) list.splice(i, 1);
-		};
+		return this.registry.on(event, handler, registration);
 	}
 
 	registerPolicy(policy: PolicyModule): () => void {
 		if (policy.enabled === false) return () => {};
-		const offs: Array<() => void> = [];
-		for (const event of Object.keys(policy.hooks) as HookEventName[]) {
-			const handler = policy.hooks[event];
-			if (!handler) continue;
-			const list = this.listFor(event) as Entry<typeof handler>[];
-			const id = `${policy.id}:${event}`;
-			if (this.hasHandlerId(id))
-				throw new Error(`Duplicate hook handler id: ${id}`);
-			const entry: Entry<typeof handler> = {
-				handler,
-				id,
+		return this.registry.register(
+			policy.hooks,
+			{
+				id: policy.id,
 				source: policy.id,
 				timeoutMs: policy.timeoutMs,
-				policy: { id: policy.id, kind: policy.kind },
-			};
-			list.push(entry);
-			offs.push(() => {
-				const index = list.indexOf(entry);
-				if (index >= 0) list.splice(index, 1);
-			});
-		}
-		return () =>
-			offs.forEach(off => {
-				off();
-			});
+				failurePolicy: policy.failurePolicy,
+			},
+			{ id: policy.id, kind: policy.kind },
+		);
 	}
 
-	// Register a whole AgentHooks object at once (each present handler).
-	register(hooks: AgentHooks, reg: HookRegistration = {}): () => void {
-		const offs: Array<() => void> = [];
-		try {
-			for (const event of Object.keys(hooks) as HookEventName[]) {
-				const handler = hooks[event];
-				if (!handler) continue;
-				offs.push(
-					this.on(event, handler, {
-						...reg,
-						...(reg.id ? { id: `${reg.id}:${event}` } : {}),
-					}),
-				);
-			}
-		} catch (error) {
-			for (const off of offs) off();
-			throw error;
-		}
-		return () => {
-			for (const off of offs) off();
-		};
+	register(hooks: AgentHooks, registration: HookRegistration = {}): () => void {
+		return this.registry.register(hooks, registration);
 	}
 
 	// Single composed AgentHooks for the runner. Each event runs its
@@ -236,13 +134,13 @@ export class HookBus {
 		const additions: typeof messages = [];
 		let systemPrompt = ctx.systemPrompt;
 		let changed = false;
-		for (const { handler, id, source } of this.agentStart) {
+		for (const entry of this.registry.entries("beforeAgentStart")) {
+			const { handler } = entry;
 			const result = await this.guard(
 				scopedSignal =>
 					handler({ ...ctx, messages, systemPrompt }, scopedSignal),
 				"beforeAgentStart",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (result?.messages) {
@@ -262,15 +160,23 @@ export class HookBus {
 		ctx: BeforeToolCallContext,
 		signal?: AbortSignal,
 	): Promise<BeforeToolCallResult | undefined> {
-		if (!this.before.length) return undefined;
+		if (!this.registry.hasHandlers("beforeToolCall")) return undefined;
 		let current = ctx;
 		let rewritten: Record<string, unknown> | undefined;
-		for (const { handler, id, source } of this.before) {
+		for (const entry of this.registry.entries("beforeToolCall")) {
+			const { handler } = entry;
 			const r = await this.guard(
-				scopedSignal => handler(current, scopedSignal),
+				async scopedSignal => {
+					try {
+						return await handler(current, scopedSignal);
+					} catch (error) {
+						if (error instanceof HookPolicyError)
+							return { content: error.message, isError: true };
+						throw error;
+					}
+				},
 				"beforeToolCall",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (!r) continue;
@@ -290,16 +196,16 @@ export class HookBus {
 		ctx: AfterToolCallContext,
 		signal?: AbortSignal,
 	): Promise<AfterToolCallResult | undefined> {
-		if (!this.after.length) return undefined;
+		if (!this.registry.hasHandlers("afterToolCall")) return undefined;
 		let current = ctx;
 		let modified = false;
 		let terminate = false;
-		for (const { handler, id, source } of this.after) {
+		for (const entry of this.registry.entries("afterToolCall")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler(current, scopedSignal),
 				"afterToolCall",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (!r) continue;
@@ -322,15 +228,15 @@ export class HookBus {
 		ctx: PrepareNextTurnContext,
 		signal?: AbortSignal,
 	): Promise<PrepareNextTurnResult | undefined> {
-		if (!this.prepare.length) return undefined;
+		if (!this.registry.hasHandlers("prepareNextTurn")) return undefined;
 		let messages = ctx.messages;
 		let compacted = false;
-		for (const { handler, id, source } of this.prepare) {
+		for (const entry of this.registry.entries("prepareNextTurn")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler({ ...ctx, messages }, scopedSignal),
 				"prepareNextTurn",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r?.messages) {
@@ -347,14 +253,14 @@ export class HookBus {
 		ctx: TransformContext,
 		signal?: AbortSignal,
 	): Promise<TransformContextResult | undefined> {
-		if (!this.transform.length) return undefined;
+		if (!this.registry.hasHandlers("transformContext")) return undefined;
 		let messages = ctx.messages;
-		for (const { handler, id, source } of this.transform) {
+		for (const entry of this.registry.entries("transformContext")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler({ ...ctx, messages }, scopedSignal),
 				"transformContext",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r?.messages) messages = r.messages;
@@ -366,19 +272,19 @@ export class HookBus {
 		ctx: BeforeProviderRequestContext,
 		signal?: AbortSignal,
 	): Promise<BeforeProviderRequestResult | undefined> {
-		if (!this.providerRequest.length) return undefined;
+		if (!this.registry.hasHandlers("beforeProviderRequest")) return undefined;
 		const collectedHeaders: Record<string, string | undefined> = {};
 		let timeoutMs: number | undefined;
 		let maxRetries: number | undefined;
 		let cacheRetention: string | undefined;
 		let metadata: Record<string, unknown> | undefined;
 		let transport: string | undefined;
-		for (const { handler, id, source } of this.providerRequest) {
+		for (const entry of this.registry.entries("beforeProviderRequest")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler(ctx, scopedSignal),
 				"beforeProviderRequest",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (!r) continue;
@@ -415,14 +321,14 @@ export class HookBus {
 		ctx: BeforeProviderPayloadContext,
 		signal?: AbortSignal,
 	): Promise<BeforeProviderPayloadResult | undefined> {
-		if (!this.providerPayload.length) return undefined;
+		if (!this.registry.hasHandlers("beforeProviderPayload")) return undefined;
 		let payload = ctx.payload;
-		for (const { handler, id, source } of this.providerPayload) {
+		for (const entry of this.registry.entries("beforeProviderPayload")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler({ ...ctx, payload }, scopedSignal),
 				"beforeProviderPayload",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r?.payload) payload = r.payload;
@@ -434,12 +340,12 @@ export class HookBus {
 		ctx: AfterProviderResponseContext,
 		signal?: AbortSignal,
 	): Promise<void> {
-		for (const { handler, id, source } of this.afterProvider) {
+		for (const entry of this.registry.entries("afterProviderResponse")) {
+			const { handler } = entry;
 			await this.guard(
 				scopedSignal => handler(ctx, scopedSignal),
 				"afterProviderResponse",
-				source,
-				id,
+				entry,
 				signal,
 			);
 		}
@@ -449,12 +355,12 @@ export class HookBus {
 		ctx: ShouldStopAfterTurnContext,
 		signal?: AbortSignal,
 	): Promise<boolean | undefined> {
-		for (const { handler, id, source } of this.stop) {
+		for (const entry of this.registry.entries("shouldStopAfterTurn")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal => handler(ctx, scopedSignal),
 				"shouldStopAfterTurn",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r === true) return true;
@@ -467,7 +373,8 @@ export class HookBus {
 		signal?: AbortSignal,
 	): Promise<Message[] | undefined> {
 		const out: Message[] = [];
-		for (const { handler, id, source } of this.steering) {
+		for (const entry of this.registry.entries("getSteeringMessages")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal =>
 					handler(
@@ -475,8 +382,7 @@ export class HookBus {
 						scopedSignal,
 					),
 				"getSteeringMessages",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r?.length) out.push(...r);
@@ -489,12 +395,12 @@ export class HookBus {
 		signal?: AbortSignal,
 	): Promise<ToolChoiceDirective | undefined> {
 		let choice: ToolChoiceDirective | undefined;
-		for (const { handler, id, source } of this.toolChoice) {
+		for (const entry of this.registry.entries("getToolChoice")) {
+			const { handler } = entry;
 			const result = await this.guard(
 				scopedSignal => handler(ctx, scopedSignal),
 				"getToolChoice",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (result !== undefined) choice = result;
@@ -507,7 +413,8 @@ export class HookBus {
 		signal?: AbortSignal,
 	): Promise<Message[] | undefined> {
 		const out: Message[] = [];
-		for (const { handler, id, source } of this.followUp) {
+		for (const entry of this.registry.entries("getFollowUpMessages")) {
+			const { handler } = entry;
 			const r = await this.guard(
 				scopedSignal =>
 					handler(
@@ -518,8 +425,7 @@ export class HookBus {
 						scopedSignal,
 					),
 				"getFollowUpMessages",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (r?.length) out.push(...r);
@@ -532,12 +438,12 @@ export class HookBus {
 		signal?: AbortSignal,
 	): Promise<BeforeCompactResult | undefined> {
 		let summary: string | undefined;
-		for (const { handler, id, source } of this.compact) {
+		for (const entry of this.registry.entries("beforeCompact")) {
+			const { handler } = entry;
 			const result = await this.guard(
 				scopedSignal => handler(ctx, scopedSignal),
 				"beforeCompact",
-				source,
-				id,
+				entry,
 				signal,
 			);
 			if (result?.cancel) return { cancel: true };
@@ -548,121 +454,51 @@ export class HookBus {
 
 	// ── Internals ──────────────────────────────────────────────────────────
 
-	private listFor(event: HookEventName): Entry<unknown>[] {
-		switch (event) {
-			case "beforeAgentStart":
-				return this.agentStart as Entry<unknown>[];
-			case "beforeToolCall":
-				return this.before as Entry<unknown>[];
-			case "afterToolCall":
-				return this.after as Entry<unknown>[];
-			case "prepareNextTurn":
-				return this.prepare as Entry<unknown>[];
-			case "transformContext":
-				return this.transform as Entry<unknown>[];
-			case "beforeProviderRequest":
-				return this.providerRequest as Entry<unknown>[];
-			case "beforeProviderPayload":
-				return this.providerPayload as Entry<unknown>[];
-			case "afterProviderResponse":
-				return this.afterProvider as Entry<unknown>[];
-			case "shouldStopAfterTurn":
-				return this.stop as Entry<unknown>[];
-			case "getSteeringMessages":
-				return this.steering as Entry<unknown>[];
-			case "getToolChoice":
-				return this.toolChoice as Entry<unknown>[];
-			case "getFollowUpMessages":
-				return this.followUp as Entry<unknown>[];
-			case "beforeCompact":
-				return this.compact as Entry<unknown>[];
-		}
-		return [];
-	}
-
 	// Runs a handler scoped to the parent abort signal; a thrown handler is
 	// caught, reported via onError, and skipped rather than aborting the chain.
 	private async guard<T>(
 		fn: (signal: AbortSignal) => T | Promise<T>,
 		event: HookEventName,
-		source: string | undefined,
-		_id: string,
+		entry: HookEntry<unknown>,
 		parentSignal?: AbortSignal,
 	): Promise<T | undefined> {
-		const entry = this.allEntries().find(candidate => candidate.id === _id);
+		if (!this.registry.contains(entry)) return undefined;
+		const { id, source } = entry;
 		const started = performance.now();
-		const scope = new CancellationScope({
-			operation: `hook ${event}${source ? ` (${source})` : ""}`,
-			parent: parentSignal,
-			timeoutMs: entry?.timeoutMs,
-		});
+		let status: PolicyEvaluation["status"] = "completed";
 		try {
-			const result = await scope.run(
-				signal => {
-					const work = Promise.resolve(fn(signal));
-					let onAbort: (() => void) | undefined;
-					const cancelled = new Promise<never>((_resolve, reject) => {
-						if (signal.aborted) reject(signal.reason);
-						else {
-							onAbort = () => reject(signal.reason);
-							signal.addEventListener("abort", onAbort, {
-								once: true,
-							});
-						}
-					});
-					return Promise.race([work, cancelled]).finally(() => {
-						if (onAbort) signal.removeEventListener("abort", onAbort);
-					});
+			return await invokeHook(
+				{
+					id,
+					event,
+					source,
+					timeoutMs: entry.timeoutMs,
+					failurePolicy: entry.failurePolicy,
 				},
-				{ rejectOnAbort: false },
-			);
-			if (entry?.policy)
-				this.onPolicyEvaluation?.({
-					policyId: entry.policy.id,
-					kind: entry.policy.kind,
-					event,
-					durationMs: performance.now() - started,
-					status: "completed",
-				});
-			return result;
-		} catch (e) {
-			const error = e as Error;
-			if (entry?.policy)
-				this.onPolicyEvaluation?.({
-					policyId: entry.policy.id,
-					kind: entry.policy.kind,
-					event,
-					durationMs: performance.now() - started,
-					status:
-						scope.signal.reason instanceof CancellationError &&
-						scope.signal.reason.kind === "timeout"
+				fn,
+				parentSignal,
+				error => {
+					status =
+						error instanceof CancellationError && error.kind === "timeout"
 							? "timed_out"
-							: "failed",
+							: "failed";
+					this.onError?.(error, event, source);
+				},
+			);
+		} catch (error) {
+			if (parentSignal?.aborted) return undefined;
+			if (event === "beforeToolCall" && error instanceof HookPolicyError)
+				return { content: error.message, isError: true } as T;
+			throw error;
+		} finally {
+			if (entry.policy)
+				this.onPolicyEvaluation?.({
+					policyId: entry.policy.id,
+					kind: entry.policy.kind,
+					event,
+					durationMs: performance.now() - started,
+					status,
 				});
-			this.onError?.(error, event, source);
-			return undefined;
 		}
-	}
-
-	private allEntries(): Array<Entry<unknown>> {
-		return [
-			...this.agentStart,
-			...this.before,
-			...this.after,
-			...this.prepare,
-			...this.transform,
-			...this.providerRequest,
-			...this.providerPayload,
-			...this.afterProvider,
-			...this.stop,
-			...this.steering,
-			...this.toolChoice,
-			...this.followUp,
-			...this.compact,
-		] as Array<Entry<unknown>>;
-	}
-
-	private hasHandlerId(id: string): boolean {
-		return this.allEntries().some(entry => entry.id === id);
 	}
 }

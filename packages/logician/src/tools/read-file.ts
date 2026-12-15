@@ -39,16 +39,7 @@ export function createReadTool(router?: InternalUrlRouter): Tool {
 		// Reads update file tracking and may resolve mutable device/resource catalogs.
 		cacheable: false,
 		executionMode: "parallel",
-		description:
-			"Read a text file, directory, or internal resource URL. " +
-			"All text uses numbered lines with offset/limit pagination, bounded to " +
-			DEFAULT_MAX_LINES +
-			" lines or " +
-			formatSize(DEFAULT_MAX_BYTES) +
-			". " +
-			"Direct file reads also include [path#4hex] edit anchors; resource URLs are read-only. Unsupported URLs return an error. Prefix literal paths containing :// with ./. " +
-			"Supports .zip-family (.zip, .jar, .war, .ear, .apk) and .tar-family (.tar, .tar.gz, .tgz) archive entries via archive.ext:path/inside/archive (bare archive.ext lists entries; other archive formats are not supported). " +
-			"Supports SQLite via db.sqlite:table (schema + sample rows, bare db.sqlite lists tables) and db.sqlite:table:rowid (one row); non-rowid primary-key lookups are not supported.",
+		description: `Read numbered text, directories or internal URLs, up to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}. Direct files include [path#TAG] edit anchors. List ZIP/TAR entries or SQLite tables by reading the container. Use archive.ext:member or db.sqlite:table[:rowid] for details.`,
 		promptSnippet:
 			"Read files, directories, archives, SQLite, internal URLs with offset/limit pagination",
 		promptGuidelines: [

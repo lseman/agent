@@ -92,6 +92,7 @@ export interface WidgetData {
 	id: WidgetId;
 	label?: string; // optional label prefix (e.g. "ctx", "dir")
 	text: string; // main visible text (may contain ANSI)
+	compactText?: string; // short form when the row is crowded
 	icon?: string; // icon glyph to prepend
 	empty?: boolean; // if true, widget renders as nothing
 }
@@ -144,15 +145,15 @@ function buildDefaultLayouts(): Record<BuiltinWidgetId, WidgetLayout> {
 			enabled: true,
 			row: 0,
 			position: 0,
-			align: "right",
+			align: "middle",
 			fill: "none",
 		},
-		model: { enabled: true, row: 0, position: 1, align: "left", fill: "none" },
+		model: { enabled: true, row: 0, position: 7, align: "right", fill: "none" },
 		"context-bar": {
 			enabled: true,
 			row: 0,
-			position: 2,
-			align: "left",
+			position: 12,
+			align: "right",
 			fill: "none",
 		},
 		location: {
@@ -178,33 +179,33 @@ function buildDefaultLayouts(): Record<BuiltinWidgetId, WidgetLayout> {
 			fill: "none",
 		},
 
-		// Row 0 — middle group (optional details)
+		// Row 0 — reasoning controls and workspace modes
 		thinking: {
 			enabled: true,
 			row: 0,
-			position: 0,
-			align: "middle",
+			position: 8,
+			align: "right",
 			fill: "none",
 		},
 		"inference-mode": {
 			enabled: true,
 			row: 0,
-			position: 2,
-			align: "middle",
+			position: 9,
+			align: "right",
 			fill: "none",
 		},
 		sandbox: {
 			enabled: true,
 			row: 0,
-			position: 3,
-			align: "middle",
+			position: 6,
+			align: "left",
 			fill: "none",
 		},
 		permission: {
 			enabled: true,
 			row: 0,
-			position: 4,
-			align: "middle",
+			position: 1,
+			align: "left",
 			fill: "none",
 		},
 
@@ -212,14 +213,14 @@ function buildDefaultLayouts(): Record<BuiltinWidgetId, WidgetLayout> {
 		"token-flow": {
 			enabled: true,
 			row: 0,
-			position: 0,
+			position: 4,
 			align: "right",
 			fill: "none",
 		},
 		"cache-read": {
 			enabled: true,
 			row: 0,
-			position: 2,
+			position: 5,
 			align: "right",
 			fill: "none",
 		},
@@ -305,14 +306,14 @@ function buildDefaultLayouts(): Record<BuiltinWidgetId, WidgetLayout> {
 			fill: "none",
 		},
 		graphician: {
-			enabled: true,
+			enabled: false,
 			row: 0,
 			position: 10,
 			align: "right",
 			fill: "none",
 		},
 		fffgrep: {
-			enabled: true,
+			enabled: false,
 			row: 0,
 			position: 11,
 			align: "right",
@@ -322,8 +323,8 @@ function buildDefaultLayouts(): Record<BuiltinWidgetId, WidgetLayout> {
 		"execution-profile": {
 			enabled: true,
 			row: 0,
-			position: 6,
-			align: "middle",
+			position: 2,
+			align: "left",
 			fill: "none",
 		},
 	};

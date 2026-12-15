@@ -4,7 +4,7 @@
 // (status/plugins/mcp/theme). Extracted from the constructor's
 // inline slash-command wiring block.
 
-import type { AgentRuntime, LoopRunner } from "../../../application/index.ts";
+import type { LoopRunner, RuntimeClient } from "../../../application/index.ts";
 import type {
 	Transcript,
 	TuiSessionService,
@@ -17,7 +17,27 @@ import type { TuiHandle } from "../../terminal/core.ts";
 
 export interface SlashCommandsCtx {
 	tui: TuiHandle;
-	bridge: AgentRuntime;
+	bridge: Pick<
+		RuntimeClient,
+		| "branchSummary"
+		| "compact"
+		| "cycleSandboxMode"
+		| "discardBranch"
+		| "fork"
+		| "getConfig"
+		| "getContext"
+		| "getPermissionMode"
+		| "getSettingsData"
+		| "getState"
+		| "models"
+		| "rewind"
+		| "runPluginCommand"
+		| "sendSlash"
+		| "setPermissionMode"
+		| "spawnAgentDirectly"
+		| "updateSettings"
+		| "useConversationSession"
+	>;
 	transcript: Transcript;
 	transcriptDisplay: TranscriptDisplay;
 	statusPanel: StatusBar;

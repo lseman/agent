@@ -1,12 +1,15 @@
+import { resolveAgentSettings } from "../../configuration/agent-settings.ts";
 import { shouldRunAcceptanceFinalization } from "../../guards/acceptance-contract.ts";
+import { resolveTokenEncoding } from "../../providers/messages.ts";
+import { selectNextTurnConfig } from "../config.ts";
 import { runCancellableHook } from "../hooks.ts";
-
-import { emitMessagePair } from "../messages.ts";
+import { withSystemPrompt } from "../messages.ts";
+import { createToolRegistry } from "../tools/registry.ts";
+import { installCompactedMessages } from "./context.ts";
 
 import { checkRunAbort } from "./outcomes.ts";
-import { prepareTurnContext } from "./preparation.ts";
 import { drainFollowUps, drainSteering } from "./steering.ts";
-import { checkStopRules, intervene } from "./support.ts";
+import { appendMessages, checkStopRules, intervene } from "./support.ts";
 import {
 	BREAK,
 	CONTINUE,
@@ -22,14 +25,8 @@ export async function beginTurn(ctx: TurnContext): Promise<PhaseOutcome> {
 	ctx.turn = { turnId };
 	await ctx.emit({ type: "turn_start", turnId });
 
-	if (ctx.pendingMessages.length > 0) {
-		for (const pending of ctx.pendingMessages) {
-			ctx.messages.push(pending);
-			ctx.newMessages.push(pending);
-			await emitMessagePair(ctx.emit, turnId, pending);
-		}
-		ctx.pendingMessages = [];
-	}
+	await appendMessages(ctx, ctx.pendingMessages);
+	ctx.pendingMessages = [];
 	return CONTINUE;
 }
 
@@ -50,7 +47,58 @@ export async function endTurn(ctx: TurnContext): Promise<PhaseOutcome> {
 
 /** Refresh run wiring and prepare canonical context before polling steering. */
 export async function prepareNextTurn(ctx: TurnContext): Promise<PhaseOutcome> {
-	await prepareTurnContext(ctx);
+	const refreshed = ctx.config.refreshNextTurnConfig
+		? await runCancellableHook(
+				"refresh next turn config",
+				ctx.config.signal,
+				signal => ctx.config.refreshNextTurnConfig?.(signal),
+			)
+		: undefined;
+	if (ctx.config.signal?.aborted) return checkRunAbort(ctx);
+	const refreshedConfig = refreshed
+		? selectNextTurnConfig(refreshed)
+		: undefined;
+	if (refreshedConfig) {
+		Object.assign(ctx.config, refreshedConfig);
+		ctx.tokenEncoding = resolveTokenEncoding(ctx.config.backend.model);
+		ctx.settings = resolveAgentSettings(ctx.config);
+		if ("systemPrompt" in refreshedConfig) {
+			ctx.context.systemPrompt = refreshedConfig.systemPrompt;
+			ctx.messages = withSystemPrompt(ctx.context.systemPrompt, ctx.messages);
+		}
+		if (refreshedConfig.tools !== undefined) {
+			ctx.context.tools = refreshedConfig.tools;
+		}
+		ctx.registry = createToolRegistry(
+			ctx.context,
+			ctx.config,
+			ctx.cache,
+			ctx.context.tools ?? ctx.config.tools ?? [],
+			ctx.registry,
+		);
+		// Model/system prompt changed — invalidate the append-only context.
+		ctx.appendOnlyContext.reset();
+	}
+
+	const hooks = ctx.config.hooks;
+	if (!hooks?.prepareNextTurn) return checkRunAbort(ctx);
+	const prepared = await runCancellableHook(
+		"prepareNextTurn",
+		ctx.config.signal,
+		signal =>
+			hooks.prepareNextTurn?.(
+				{
+					messages: ctx.messages,
+					iteration: ctx.iteration,
+					hadToolCalls: !!ctx.turn.toolCalls?.length,
+				},
+				signal,
+			),
+	);
+	if (!prepared?.messages) return checkRunAbort(ctx);
+	if (prepared.compacted)
+		await installCompactedMessages(ctx, prepared.messages);
+	else ctx.messages = prepared.messages;
 	return checkRunAbort(ctx);
 }
 
@@ -98,17 +146,14 @@ export async function decideTurnContinuation(
 				});
 			}
 			ctx.pendingMessages = followUpsOnTerminate;
-			ctx.hasMoreToolCalls = false;
+
 			// Re-enter inner loop with follow-up messages
 			return REENTER;
 		}
 		return { kind: "finish", status: "completed", source: "runtime" };
 	}
 
-	// only invoke shouldStopAfterTurn when no tool calls ran.
-	// Tool turns always continue unless the hook is explicitly wired to stop
-	// on tool turns — checking it unconditionally causes premature exits when
-	// hooks have stale state from a previous no-tool turn.
+	// Stop hooks only run after text-only replies.
 	const stop =
 		toolCalls.length === 0 && ctx.config.hooks?.shouldStopAfterTurn
 			? ((await runCancellableHook(
@@ -127,22 +172,11 @@ export async function decideTurnContinuation(
 			: false;
 	const abort = await checkRunAbort(ctx);
 	if (abort.kind !== "continue") return abort;
-	// Acceptance stop rules take priority
-	let acceptanceStop = false;
-	if (!stop && shouldRunAcceptanceFinalization(ctx.resolved)) {
-		acceptanceStop = checkStopRules(ctx);
-	}
-	if (stop || acceptanceStop) {
-		if (stop) return { kind: "finish", status: "completed", source: "runtime" };
+	if (stop) return { kind: "finish", status: "completed", source: "runtime" };
+	if (shouldRunAcceptanceFinalization(ctx.resolved) && checkStopRules(ctx)) {
 		ctx.runController.requestAcceptanceStop();
 		return BREAK;
 	}
-	// If no tools ran and the model hasn't asked us to stop, there's
-	// nothing left to do — exit the loop. This matches oh-my-pi's
-	// natural termination: the inner loop exits when hasMoreToolCalls
-	// is false and pendingMessages is empty, then the outer loop
-	// falls through to stop policies. We must return BREAK so the
-	// inner loop exits cleanly instead of looping forever.
 	if (toolCalls.length === 0 && !ctx.softToolManager.stateValue.requirement) {
 		return BREAK;
 	}

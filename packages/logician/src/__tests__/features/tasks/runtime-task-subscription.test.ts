@@ -41,7 +41,7 @@ test("runtimes isolate todo tools, events, conversation changes, and stopped sub
 		first.useConversationSession("B");
 		expect(await view(a)).toBe("No tasks.");
 		await b.execute(init, {});
-		first.reset();
+		await first.reset();
 		expect(await view(b)).toContain("Own task");
 		await first.stop();
 		const stoppedSequence = first.events.snapshot().at(-1)?.sequence ?? 0;

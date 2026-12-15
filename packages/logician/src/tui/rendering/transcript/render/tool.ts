@@ -121,21 +121,19 @@ const SIMPLE_TOOL_NAMES = new Set([
 ]);
 
 function isSimpleTool(toolName: string, simpleTools?: string[]): boolean {
-	const merged = new Set<string>(SIMPLE_TOOL_NAMES);
-	// Merge user-config tools into the default set.
-	if (simpleTools) {
-		for (const t of simpleTools) {
-			merged.add(t);
-		}
-	}
-	if (merged.has(toolName)) return true;
-	// MCP tools always get the card layout — their structured results need
-	// the block rendering to be readable.
-	if (toolName.startsWith("mcp__")) return false;
-	// spawn_agent(s) already have their own subagent rendering.
-	if (toolName === "spawn_agent" || toolName === "spawn_agents") return false;
-	// Everything else is a block tool.
-	return false;
+	return SIMPLE_TOOL_NAMES.has(toolName) || !!simpleTools?.includes(toolName);
+}
+
+/** Expanded details and nested activity retain a frame. Compact rows start at the header. */
+export function hasToolFrame(
+	name: string,
+	expanded: boolean,
+	simpleTools?: string[],
+): boolean {
+	return (
+		(expanded || name === "spawn_agent" || name === "spawn_agents") &&
+		!isSimpleTool(name, simpleTools)
+	);
 }
 
 import {
@@ -203,10 +201,10 @@ export function renderTool(
 				? "borderMuted"
 				: "toolRunning";
 	const lines: string[] = [];
-	lines.push(blockTop(borderColor, width));
-	// Every exit path below must close the box that was just opened.
+	const framed = hasToolFrame(tool.tool_name, expanded, ctx.simpleTools);
+	if (framed) lines.push(blockTop(borderColor, width));
 	const finish = (): string[] => {
-		lines.push(blockBottom(borderColor, width));
+		if (framed) lines.push(blockBottom(borderColor, width));
 		return lines;
 	};
 	// Content width available inside the box: 2 border columns + 1 space of
@@ -272,16 +270,21 @@ export function renderTool(
 	const middle = summary ? `${DIM}${summary}${RESET}` : "";
 
 	const right = elapsed ? `${DIM}${elapsed}${RESET}` : "";
-	let row = [base, middle].filter(Boolean).join(` ${DIM}·${RESET} `);
+	let row = `${theme.fg("muted", expanded ? "▾" : "▸")} ${[base, middle].filter(Boolean).join(` ${DIM}·${RESET} `)}`;
 	if (right) {
 		const available = Math.max(1, contentWidth);
-		const gap = available - visibleWidth(row) - visibleWidth(right);
-		row = gap >= 2 ? `${row}${" ".repeat(gap)}${right}` : `${row} ${right}`;
+		const labelWidth = Math.max(1, available - visibleWidth(right) - 2);
+		row = clampLineToWidth(row, labelWidth);
+		const gap = Math.max(
+			1,
+			available - visibleWidth(row) - visibleWidth(right),
+		);
+		row = `${row}${" ".repeat(gap)}${right}`;
 	}
 	lines.push(
 		blockLine(borderColor, clampLineToWidth(row, contentWidth), width),
 	);
-	lines.push(blockDivider(borderColor, width, "Output"));
+	if (framed) lines.push(blockDivider(borderColor, width, "Output"));
 
 	// Edits keep their compact diff preview. File writes and appends report
 	// their live line count in the header and reveal content on expand.
@@ -438,20 +441,28 @@ function renderSimpleTool(
 	const elapsed =
 		tool.durationMs !== undefined ? formatDurationMs(tool.durationMs) : "";
 
-	// Build the one-liner:  › read  /path/to/file  done
-	const base = `${glyph} ${theme.fg("toolTitle", tool.tool_name)} ${
-		summary
-			? hyperlinkedFilePath(summary, `${DIM}${summary}${RESET}`)
-			: DIM + summary + RESET
-	} ${status}`;
-	const right = elapsed ? `${DIM}${elapsed}${RESET}` : "";
-	let row = base;
-	if (right) {
-		const gap =
-			Math.max(1, width - 4) - visibleWidth(row) - visibleWidth(right);
-		row = gap >= 2 ? `${row}${" ".repeat(gap)}${right}` : `${row} ${right}`;
-	}
-	lines.push(padToLine(row, width));
+	// Keep the outcome and timing aligned even when the path is very long.
+	const title = `${theme.fg("muted", expanded ? "▾" : "▸")} ${glyph} ${theme.fg("toolTitle", tool.tool_name)}`;
+	const available = Math.max(0, width - 4 - visibleWidth(title));
+	const timing =
+		elapsed && available >= visibleWidth(status) + visibleWidth(elapsed) + 4
+			? `  ${theme.fg("muted", elapsed)}`
+			: "";
+	const tail = status + timing;
+	const room = available - visibleWidth(tail) - 4;
+	const clipped =
+		room > 1 && visibleWidth(summary) > room
+			? `${clampLineToWidth(summary, room - 1)}…`
+			: summary;
+	const detail =
+		summary && room > 1
+			? `  ${hyperlinkedFilePath(summary, theme.fg("muted", clipped))}`
+			: "";
+	const gap = Math.max(
+		1,
+		available - visibleWidth(detail) - visibleWidth(tail),
+	);
+	lines.push(padToLine(title + detail + " ".repeat(gap) + tail, width));
 
 	// Expanded: show the result content as plain lines (no box).
 	if (expanded) {
@@ -475,8 +486,14 @@ function renderSimpleTool(
 /** Compose a line of exactly `width` visible columns, left-padded with
  * two spaces for the focus-cursor prefix slot. */
 function padToLine(content: string, width: number): string {
-	const padded = content.padEnd(width - 2, " ");
-	return `  ${padded}`;
+	const inner = Math.max(0, width - 2);
+	const line = clampLineToWidth(content, inner);
+	return (
+		" ".repeat(Math.min(2, width)) +
+		line +
+		RESET +
+		" ".repeat(Math.max(0, inner - visibleWidth(line)))
+	);
 }
 
 function sanitizeToolForDisplay(
@@ -625,7 +642,7 @@ function toolSummary(tool: ToolExecution): string {
 		return compactText(stringArg(args, "command") || "");
 	}
 	if (tool.tool_name === "read") {
-		return path ? hyperlinkedFilePath(path, path) : "";
+		return path ?? "";
 	}
 	if (tool.tool_name === "rg_search") {
 		return compactText(stringArg(args, "pattern") || "");

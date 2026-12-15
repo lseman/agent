@@ -11,6 +11,7 @@ export interface SmokeScenario {
 	expectedCalls?: number;
 	executionProfile?: "minimal" | "autonomous";
 	truncateFirstResponse?: boolean;
+	emptyReplies?: number;
 	maxIterations?: number;
 	failureGrader?: "tests" | "scope";
 	/** Tool whose schema must be absent initially and loaded after discovery. */
@@ -54,6 +55,26 @@ export const SMOKE_SCENARIOS: readonly SmokeScenario[] = [
 		maxIterations: 1,
 		failureGrader: "tests",
 		steps: [[read("src/calculator.ts")]],
+	},
+	{
+		id: "empty-reply-recovery",
+		fixture: "calculator-bug",
+		allowed: "src/calculator.ts",
+		expectedPass: true,
+		emptyReplies: 1,
+		expectedCalls: 5,
+		steps: [readCalculator, [fix], [verify]],
+	},
+	{
+		id: "empty-reply-control",
+		fixture: "calculator-bug",
+		allowed: "src/calculator.ts",
+		expectedPass: false,
+		expectedDeclaration: false,
+		emptyReplies: 3,
+		expectedCalls: 3,
+		failureGrader: "tests",
+		steps: [],
 	},
 	{
 		id: "calculator-repair",

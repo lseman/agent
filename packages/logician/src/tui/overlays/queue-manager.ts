@@ -4,7 +4,9 @@
 // /queue-drop <n> by number. Mirrors McpManagerOverlay's shape: a Component
 // with its own handleInput (nav + a mutating key) and the shared popup frame.
 
+import { sanitizeTerminalText } from "../rendering/terminal-sanitize.ts";
 import type { Component } from "../terminal/core.ts";
+import { type ThemeColor, theme } from "../terminal/theme.ts";
 import {
 	clampPopupLines,
 	type ListItem,
@@ -35,11 +37,11 @@ export type QueueManagerAction =
 
 const KIND_META: Record<
 	QueueEntryKind,
-	{ label: string; color: string; dot: "blue" | "gray" | "green" }
+	{ label: string; color: ThemeColor; dot: "blue" | "gray" | "green" }
 > = {
-	steering: { label: "QUEUE", color: "\x1b[36m", dot: "blue" },
-	followUp: { label: "LATER", color: "\x1b[90m", dot: "gray" },
-	nextTurn: { label: "NEXT", color: "\x1b[32m", dot: "green" },
+	steering: { label: "QUEUE", color: "accent", dot: "blue" },
+	followUp: { label: "LATER", color: "muted", dot: "gray" },
+	nextTurn: { label: "NEXT", color: "success", dot: "green" },
 };
 
 export class QueueManagerOverlay implements Component {
@@ -49,6 +51,7 @@ export class QueueManagerOverlay implements Component {
 	private message = "";
 	private cachedLines: string[] | null = null;
 	private cachedWidth = -1;
+	private cachedTheme = "";
 
 	/** @internal Exposed for tests. */
 	get selection(): SelectorController {
@@ -126,10 +129,15 @@ export class QueueManagerOverlay implements Component {
 	}
 
 	render(width: number): string[] {
-		if (width === this.cachedWidth && this.cachedLines !== null) {
+		if (
+			width === this.cachedWidth &&
+			this.cachedTheme === theme.name &&
+			this.cachedLines !== null
+		) {
 			return this.cachedLines;
 		}
 		this.cachedWidth = width;
+		this.cachedTheme = theme.name;
 
 		if (!this.visible) return [];
 
@@ -178,10 +186,10 @@ function renderEntry(
 	selectedIndex: number,
 ): string {
 	const meta = KIND_META[entry.kind];
-	const flat = entry.content.replace(/\s+/g, " ").trim();
+	const flat = sanitizeTerminalText(entry.content).replace(/\s+/g, " ").trim();
 	const item: ListItem = {
 		label: flat,
-		badge: { text: meta.label, color: meta.color },
+		badge: { text: meta.label, color: theme.fgRaw(meta.color) },
 		statusDot: meta.dot,
 		selected: index === selectedIndex,
 	};

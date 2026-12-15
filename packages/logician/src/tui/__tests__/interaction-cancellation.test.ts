@@ -82,3 +82,34 @@ test("permission withdrawal preserves newer prompts and closes its matching over
 	expect(removed).toBe(1);
 	expect(ctx.turnState.phase).toBe("idle");
 });
+
+test("queue updates refresh an open manager while updating the pinned queue", () => {
+	const snapshots: unknown[] = [];
+	const noop = () => {};
+	const ctx = {
+		turnState: INITIAL_TURN_STATE,
+		workSurface: { setPhase: noop },
+		statusPanel: { update: noop, startAnimation: noop, stopAnimation: noop },
+		transcriptDisplay: { startAnimation: noop, stopAnimation: noop },
+		tui: { requestRender: noop },
+		steerQueue: { setItems: (...items: unknown[]) => snapshots.push(items) },
+		queueManager: {
+			isVisibleOverlay: () => true,
+			setQueues: (...items: unknown[]) => snapshots.push(items),
+		},
+	} as unknown as BridgeEventHandlerCtx;
+	handleEvent(
+		ctx,
+		{
+			type: "queue_update",
+			steering: ["remaining"],
+			followUp: [],
+			nextTurn: ["send now"],
+		},
+		noop,
+	);
+	expect(snapshots).toEqual([
+		[["remaining"], [], ["send now"]],
+		[["remaining"], [], ["send now"]],
+	]);
+});

@@ -351,3 +351,41 @@ test("steering arriving during preparation reaches the next request with refresh
 	expect(result.at(-1)?.content).toBe("done");
 	expect(backend.calls).toBe(2);
 });
+
+test("a named hook choice exposes just the required deferred schema for one turn", async () => {
+	const seen: string[][] = [];
+	const backend = new FakeBackend(
+		[0, 1].map(index => (_, options) => {
+			seen.push(
+				(options.tools ?? []).map(
+					def => (def.function as { name: string }).name,
+				),
+			);
+			return index === 0
+				? {
+						content: "",
+						toolCalls: [{ id: "forced", name: "noop", arguments: "{}" }],
+						stopReason: "stop" as const,
+					}
+				: textResponse("done");
+		}),
+	);
+	const tools = [
+		{ ...tool, deferred: true },
+		{ ...tool, name: "other", deferred: true },
+	];
+	await runAgentLoop(
+		{ messages: [], tools },
+		prompts,
+		{
+			...config(backend),
+			tools,
+			hooks: {
+				getToolChoice: ({ iteration }) =>
+					iteration === 1 ? { hard: true, toolChoice: "noop" } : undefined,
+			},
+		},
+		() => {},
+	);
+	expect(seen).toEqual([["noop", "search_tools"], ["search_tools"]]);
+});

@@ -42,6 +42,7 @@ import {
 	splitNavigationBatch,
 	TerminalInputBuffer,
 } from "./input/protocol.ts";
+import { selectionClipboardSequence } from "./mouse-selection.ts";
 import { OverlayManager } from "./overlay-manager.ts";
 import type {
 	OverlayAnchor,
@@ -69,6 +70,11 @@ import { parseSizeValue } from "./core-helpers.ts";
 import { theme } from "./theme.ts";
 
 // ── TUI — Differential rendering ────────────────────────────────────────────
+
+interface MouseClickContext {
+	frame: LayoutFrame | null;
+	rects: Array<{ rect: LayoutRect; onClick: () => void }>;
+}
 
 export class TUI extends Container {
 	private renderRequested = false;
@@ -381,22 +387,51 @@ export class TUI extends Container {
 		// spins move proportionally without queuing a render per tick.
 		const mouse = parseSgrMouseInput(data);
 		if (mouse) {
-			let clicked = false;
-			for (const { column, row } of mouse.clicks) {
+			const selection = this.frameCommitter.selection;
+			for (const { column, row, type } of mouse.pointers) {
+				if (type === "press") {
+					this.selectionDismissClick = selection.active;
+					this.mousePressContext = {
+						frame: this.currentLayoutFrame,
+						rects: [...this.paintedOverlayClickRects],
+					};
+					selection.press(column, row);
+					this.requestRender();
+					continue;
+				}
+				if (type === "move") {
+					selection.move(column, row);
+					this.requestRender();
+					continue;
+				}
+				const selected = selection.release(column, row);
+				const clickContext = this.mousePressContext;
+				this.mousePressContext = null;
+				if (selected !== null) {
+					if (selected) this.write(selectionClipboardSequence(selected));
+					this.requestRender();
+					continue;
+				}
+				if (this.selectionDismissClick) {
+					this.selectionDismissClick = false;
+					continue;
+				}
+				if (!clickContext) continue;
 				if (this.layoutRoot) {
-					clicked = this.routeClick(column, row, hasVisibleOverlay) || clicked;
+					this.routeClick(column, row, hasVisibleOverlay, clickContext);
 				} else if (
 					!hasVisibleOverlay &&
 					row >= 0 &&
 					row < this._viewportHeight
 				) {
-					clicked =
-						this.scrollableComponent?.handleMouse?.(column, row) === true ||
-						clicked;
+					this.scrollableComponent?.handleMouse?.(column, row);
 				}
 			}
-			// Pure mouse chunk → apply coalesced scroll once, then stop.
-			if (mouse.wheel.ticks !== 0 && mouse.consumedLength === data.length) {
+
+			// Apply coalesced scrolling, then route any trailing keyboard input.
+			if (mouse.wheel.ticks !== 0) {
+				selection.clear();
+				this.mousePressContext = null;
 				if (this.layoutRoot) {
 					// ScrollView.scrollBy: positive moves toward the end (down),
 					// negative toward the start (up) — same sign as `net` already
@@ -408,10 +443,23 @@ export class TUI extends Container {
 				} else {
 					this.scrollUp(-mouse.wheel.ticks * TUI.WHEEL_STEP);
 				}
+			}
+			if (mouse.consumedLength < data.length) {
+				this.handleInput(data.slice(mouse.consumedLength));
+			}
+			return;
+		}
+
+		if (this.frameCommitter.selection.active) {
+			const selected = this.frameCommitter.selection.text();
+			this.frameCommitter.selection.clear();
+			this.requestRender();
+			// Copy selected text rather than interrupting the current run.
+			if (data === "\x03") {
+				if (selected) this.write(selectionClipboardSequence(selected));
 				return;
 			}
-			if (clicked && mouse.consumedLength === data.length) return;
-			if (mouse.consumedLength === data.length) return;
+			if (data === "\x1b") return;
 		}
 
 		// Fast repeated key presses (PageUp/PageDown/Home/End, held or double-
@@ -1085,8 +1133,12 @@ export class TUI extends Container {
 		column: number,
 		row: number,
 		hasVisibleOverlay: boolean,
+		context: MouseClickContext = {
+			frame: this.currentLayoutFrame,
+			rects: this.paintedOverlayClickRects,
+		},
 	): boolean {
-		for (const { rect, onClick } of this.paintedOverlayClickRects) {
+		for (const { rect, onClick } of context.rects) {
 			if (
 				column >= rect.x &&
 				column < rect.x + rect.width &&
@@ -1099,7 +1151,7 @@ export class TUI extends Container {
 			}
 		}
 		if (hasVisibleOverlay) return false;
-		const frame = this.currentLayoutFrame;
+		const frame = context.frame;
 		const primary = frame?.primaryScrollView;
 		if (!frame || !primary) return false;
 		const child = primary.contentComponent;
@@ -1146,18 +1198,21 @@ export class TUI extends Container {
 	// ── Mouse tracking ───────────────────────────────────────────────────────────
 
 	private mouseEnabled = false;
+	private selectionDismissClick = false;
+	private mousePressContext: MouseClickContext | null = null;
 
 	enableMouse(): void {
 		if (this.mouseEnabled) return;
 		this.write("\x1b[?1006h"); // SGR mouse encoding
-		this.write("\x1b[?1000h"); // button + wheel events only (no motion flood)
+		this.write("\x1b[?1002h"); // button motion for drag selection, plus clicks and wheel
 		this.mouseEnabled = true;
 	}
 
 	disableMouse(): void {
 		if (!this.mouseEnabled) return;
-		this.write("\x1b[?1000l");
+		this.write("\x1b[?1002l\x1b[?1000l");
 		this.write("\x1b[?1006l");
+		this.frameCommitter.selection.clear();
 		this.mouseEnabled = false;
 	}
 

@@ -1268,3 +1268,126 @@ void test("clearHistory rejects active turns before changing canonical history",
 		await running;
 	}
 });
+
+void test("startup prompt overrides last for one run and explicit host changes still refresh", async () => {
+	const observed: unknown[] = [];
+	let harness: AgentSession;
+	const work = () => ({
+		content: "working",
+		stopReason: "stop" as const,
+		toolCalls: [
+			{ id: `tool-${observed.length}`, name: "noop", arguments: "{}" },
+		],
+	});
+	const backend = new FakeBackend([
+		messages => {
+			observed.push(messages[0]?.content);
+			return work();
+		},
+		messages => {
+			observed.push(messages[0]?.content);
+			harness.configure({ systemPrompt: "host update" });
+			return work();
+		},
+		messages => {
+			observed.push(messages[0]?.content);
+			return work();
+		},
+		messages => {
+			observed.push(messages[0]?.content);
+			return textResponse("done");
+		},
+		messages => {
+			observed.push(messages[0]?.content);
+			return textResponse("next run");
+		},
+	]);
+	harness = makeHarness(backend);
+	let starts = 0;
+	harness.configure({
+		executionProfile: "minimal",
+		hooks: {
+			beforeAgentStart: () =>
+				++starts === 1 ? { systemPrompt: "run override" } : undefined,
+		},
+	});
+	await harness.prompt("first");
+	await harness.prompt("second");
+	assert.deepEqual(observed, [
+		"run override",
+		"run override",
+		"host update",
+		"host update",
+		"host update",
+	]);
+	assert.equal(harness.currentConfig.systemPrompt, "host update");
+});
+
+void test("assembled context prompts survive unchanged configuration refresh", async () => {
+	const observed: unknown[] = [];
+	const backend = new FakeBackend([
+		messages => {
+			observed.push(messages[0]?.content);
+			return {
+				content: "working",
+				stopReason: "stop",
+				toolCalls: [{ id: "one", name: "noop", arguments: "{}" }],
+			};
+		},
+		messages => {
+			observed.push(messages[0]?.content);
+			return textResponse("done");
+		},
+	]);
+	const harness = makeHarness(backend);
+	harness.setBeforeAgentStart(() => ({ systemPrompt: "assembled context" }));
+	await harness.prompt("work");
+	assert.deepEqual(observed, ["assembled context", "assembled context"]);
+	assert.equal(harness.currentConfig.systemPrompt, "test");
+});
+
+void test("Send now preserves other queued work and publishes the correction when applied", async () => {
+	const delivered: string[] = [];
+	const backend = new FakeBackend([
+		() => {
+			harness.steerQueue("queued correction");
+			harness.followUp("follow later");
+			harness.steerNow("urgent correction");
+			throw new DOMException("Operation aborted", "AbortError");
+		},
+		messages => {
+			assert.ok(
+				messages.some(
+					m => m.role === "user" && m.content === "urgent correction",
+				),
+			);
+			return textResponse("corrected reply");
+		},
+		() => textResponse("finished queued work"),
+		() => textResponse("finished follow up"),
+	]);
+	const harness = new AgentSession({
+		backend,
+		maxIterations: 8,
+		config: {
+			baseUrl: "http://fake",
+			model: "fake",
+			runtimeHooksEnabled: false,
+			proactiveCompactionEnabled: false,
+			continuationEnabled: false,
+		},
+		onEvent: event => {
+			if (event.type === "steered") delivered.push(String(event.message));
+		},
+	});
+	await harness.prompt("initial");
+	assert.deepEqual(harness.getQueues(), {
+		steering: ["queued correction"],
+		followUp: ["follow later"],
+		nextTurn: ["urgent correction"],
+	});
+	assert.deepEqual(delivered, []);
+	await harness.continueWithNextTurn();
+	assert.deepEqual(delivered, ["urgent correction"]);
+	assert.equal(harness.getQueues().nextTurn.length, 0);
+});

@@ -35,6 +35,7 @@ export class WorkSurface implements Component {
 	private onInvalidate: (() => void) | null = null;
 	private revision = 0;
 	private cachedWidth = -1;
+	private cachedTheme = "";
 	private cachedRevision = -1;
 	private cachedLines: string[] | null = null;
 
@@ -155,11 +156,13 @@ export class WorkSurface implements Component {
 		if (
 			this.cachedLines !== null &&
 			this.cachedWidth === width &&
+			this.cachedTheme === theme.name &&
 			this.cachedRevision === this.revision
 		) {
 			return this.cachedLines;
 		}
 		this.cachedWidth = width;
+		this.cachedTheme = theme.name;
 		this.cachedRevision = this.revision;
 		this.cachedLines = this.renderUncached(width);
 		return this.cachedLines;
@@ -174,44 +177,67 @@ export class WorkSurface implements Component {
 			return [];
 		}
 		const lines: string[] = [];
-		const work = this.workingSet.slice(0, 8).join("  ·  ");
-		if (work) {
-			lines.push(
-				this.line(
-					`${theme.fg("muted", "Working set")}  ${theme.fg("text", work)}${RESET}`,
-					width,
-				),
+		const dot = ` ${theme.fg("separator", "·")} `;
+		if (this.workingSet.length) {
+			const label = `  ${theme.fg("muted", "Working set")}  `;
+			const available = width - visibleWidth(label);
+			const files: string[] = [];
+			for (const file of this.workingSet) {
+				const next = files.concat(file).join(dot);
+				const remaining = this.workingSet.length - files.length - 1;
+				if (
+					visibleWidth(next) + (remaining ? 4 : 0) > available &&
+					files.length
+				)
+					break;
+				files.push(file);
+			}
+			const hidden = this.workingSet.length - files.length;
+			const suffix = hidden ? theme.fg("muted", `  +${hidden}`) : "";
+			const names = clampLineToWidth(
+				files.map(name => theme.fg("text", name)).join(dot),
+				Math.max(0, available - visibleWidth(suffix)),
 			);
+			lines.push(this.line(`${label}${names}${RESET}${suffix}`, width));
 		}
 		if (this.evidence.tools > 0 || this.context) {
+			const { tools, changed, commands, diagnostics, failures } = this.evidence;
 			const label = this.active ? "Activity" : "Run summary";
-			const turnLabel =
-				this.turnCount > 0
-					? `${this.turnCount} turn${this.turnCount === 1 ? "" : "s"}`
-					: "0 turns";
 			const state = this.active
 				? theme.fg("warning", "● running")
-				: theme.fg("success", "✓");
+				: failures
+					? theme.fg("warning", "!")
+					: theme.fg("success", "✓");
+			let line = `  ${theme.fg("muted", label)}  ${state}  `;
+			const count = (n: number, noun: string) =>
+				n ? `${n} ${noun}${n === 1 ? "" : "s"}` : "";
 			const parts = [
-				turnLabel,
-				this.loopIteration > 0 ? `loop ${this.loopIteration}` : "",
-				`${this.evidence.tools} tools`,
-				this.evidence.changed.size
-					? `${this.evidence.changed.size} changed`
+				failures ? theme.fg("error", `${failures} failed`) : "",
+				count(this.turnCount, "turn"),
+				this.loopIteration ? `loop ${this.loopIteration}` : "",
+				count(tools, "tool"),
+				changed.size ? `${changed.size} changed` : "",
+				diagnostics
+					? theme.fg("warning", count(diagnostics, "diagnostic"))
 					: "",
-				this.evidence.commands ? `${this.evidence.commands} commands` : "",
-				this.evidence.diagnostics
-					? `${this.evidence.diagnostics} diagnostics`
-					: "",
-				this.evidence.failures ? `${this.evidence.failures} failed` : "",
+				count(commands, "command"),
 				this.context ? `context ${this.context}` : "",
 			].filter(Boolean);
-			lines.push(
-				this.line(
-					`${theme.fg("muted", label)}  ${state}${RESET}  ${theme.fg("dim", parts.join(" · "))}${RESET}`,
-					width,
-				),
-			);
+			const shown: string[] = [];
+			for (const part of parts) {
+				if (
+					visibleWidth(line) + visibleWidth([...shown, part].join(dot)) <=
+					width
+				)
+					shown.push(part);
+			}
+			if (failures && !shown.includes(parts[0])) {
+				line = `${state}  `;
+				shown.length = 0;
+				shown.push(parts[0]);
+			}
+			line += shown.join(dot);
+			lines.push(this.line(line + RESET, width));
 		}
 		return lines;
 	}

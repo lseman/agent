@@ -44,6 +44,9 @@ Put `DOCS_MCP_TOKEN=...` in `~/.logician/.env`; Logician expands `${NAME}` place
 | `streamable-http` | `url`, optional `headers` | Remote MCP endpoints using POST and SSE responses |
 | `http` | `url`, optional `headers` | Alias accepted for HTTP MCP servers |
 
+Each entry also accepts `protocol: "auto" | "modern" | "legacy"`, described in
+[reference/config.md](../reference/config.md#mcp-protocol-selection). The default, `auto`, probes with the read-only `server/discover` request before falling back to a legacy `initialize` handshake.
+
 ## Loading behavior
 
 MCP discovery normally runs in the background, so a slow server does not block the first user turn. Tools appear as servers finish connecting. Set `mcpEager` when startup must wait for discovery.
@@ -56,4 +59,5 @@ Use `/mcp` to inspect or manage declared servers. `logician doctor --json` valid
 2. Confirm remote endpoints accept `POST` and return JSON or `text/event-stream`.
 3. Verify referenced environment variables are available in `~/.logician/.env` or the parent process.
 4. Increase the server's `timeout` if initialization is legitimately slow.
-5. Restart Logician after editing startup configuration.
+5. If a stdio server dies at startup with `expect initialized request, but received: "server/discover"`, it is a strict legacy server that rejects the `auto` probe instead of answering it. Set `"protocol": "legacy"` on that entry to skip discovery and handshake with `initialize` directly.
+6. Restart Logician after editing startup configuration.

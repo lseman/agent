@@ -1,15 +1,9 @@
-import {
-	claudeToolMatcherName,
-	createClaudeCodeHookLayer,
-} from "../../adapters/claude-code/hooks/adapter.ts";
-import { createHookEvaluator } from "../../adapters/claude-code/hooks/evaluator.ts";
-import {
-	runHookEvent,
-	runSessionStartHooks,
-} from "../../adapters/claude-code/runtime.ts";
 import { ContextLearningStore } from "../../context/context-learning-store.ts";
 import { AgentSession } from "../../engine/agent/agent-session.ts";
+import type { AgentSessionOptions } from "../../engine/agent/types.ts";
+import type { CompactionSettings } from "../../engine/context/compaction/engine/index.ts";
 import type { RuntimeEvent } from "../../engine/contracts/events.ts";
+import type { ExtensionRunner } from "../../engine/extensions/runner.ts";
 import type { AgentConfig, LLMBackend, Message } from "../../engine/index.ts";
 import {
 	type AbortResult,
@@ -17,21 +11,22 @@ import {
 	type SessionStore,
 	type TtsrManager,
 } from "../../engine/index.ts";
-import type { ExtensionRegistry } from "../../features/extensions/extensions.ts";
 
-import type { AgentBridgeOptions } from "../types.ts";
 import { ConversationQueues } from "./conversation-queues.ts";
 
 export interface ConversationSessionDependencies {
+	integration?: Pick<
+		AgentSessionOptions,
+		"pluginHookFactory" | "pluginLifecycle"
+	>;
 	config: () => AgentConfig;
 	taskLedger?: AgentConfig["taskLedger"];
-	ensurePluginsStarted?: ((source: string) => Promise<void>) | undefined;
 	backend: LLMBackend;
-	extensions: () => ExtensionRegistry;
+	extensionRunner: () => ExtensionRunner | undefined;
 	emit: (event: RuntimeEvent) => void;
 	contextChanged: () => void;
 	contextCompacted: (tokens: number) => void;
-	compaction?: AgentBridgeOptions["compaction"];
+	compaction?: Partial<CompactionSettings>;
 	ttsrManager?: TtsrManager | null;
 }
 
@@ -40,6 +35,7 @@ export class ConversationSession {
 	private currentSession: AgentSession | null = null;
 	private sessionId: string;
 	private durableSession?: SessionStore;
+	private readonly backendBinding: Pick<AgentConfig, "model" | "baseUrl">;
 	readonly queues: ConversationQueues;
 
 	constructor(
@@ -47,6 +43,8 @@ export class ConversationSession {
 		initialSessionId: string,
 	) {
 		this.sessionId = initialSessionId;
+		const { model, baseUrl } = dependencies.config();
+		this.backendBinding = { model, baseUrl };
 		this.queues = new ConversationQueues(() => this.currentSession);
 	}
 
@@ -62,8 +60,14 @@ export class ConversationSession {
 	ensure(): AgentSession {
 		if (this.currentSession) return this.currentSession;
 
-		const { backend, emit, extensions } = this.dependencies;
+		const { backend, emit, extensionRunner } = this.dependencies;
 		const config = this.dependencies.config();
+		const selectedBackend =
+			config.model === this.backendBinding.model &&
+			config.baseUrl === this.backendBinding.baseUrl
+				? backend
+				: (backend.withEndpoint?.(config.model, config.baseUrl) ??
+					backend.withModel(config.model));
 		const contextLearning = new ContextLearningStore(
 			config.cwd ?? process.cwd(),
 		);
@@ -72,7 +76,7 @@ export class ConversationSession {
 				...config,
 				taskLedger: this.dependencies.taskLedger ?? config.taskLedger,
 			},
-			backend,
+			backend: selectedBackend,
 			cwd: config.cwd,
 			maxIterations: config.maxIterations,
 			contextLearning: {
@@ -81,76 +85,9 @@ export class ConversationSession {
 			},
 			ttsrManager: this.dependencies.ttsrManager,
 			onEvent: event => emit(event as RuntimeEvent),
-			extensionRunner: extensions().runner ?? undefined,
-			pluginHookFactory: context =>
-				createClaudeCodeHookLayer({
-					enabled: context.enabled,
-					evaluateHook: createHookEvaluator({
-						config: this.dependencies.config,
-						backend: () => this.dependencies.backend,
-						tools: () => context.tools,
-					}),
-					onPermissionRequest: (request, signal) =>
-						this.dependencies.config().onPermissionRequest?.(request, signal) ??
-						Promise.resolve("deny"),
-					sessionId: context.sessionId,
-					transcriptPath: context.transcriptPath,
-					cwd: context.cwd,
-					getMatcherValue: toolName => {
-						const tool = context.tools.find(item => item.name === toolName);
-						return (
-							tool?.hookAliases?.join("|") || claudeToolMatcherName(toolName)
-						);
-					},
-				}),
-			pluginLifecycle: {
-				sessionStart: async (context, source) => {
-					if (this.dependencies.ensurePluginsStarted)
-						return this.dependencies.ensurePluginsStarted(source);
-					await runSessionStartHooks({
-						source,
-						session_id: context.sessionId,
-						transcript_path: context.transcriptPath,
-						cwd: context.cwd,
-					});
-				},
-				sessionEnd: async (context, reason) => {
-					await runHookEvent("SessionEnd", {
-						session_id: context.sessionId,
-						transcript_path: context.transcriptPath,
-						cwd: context.cwd,
-						reason,
-					});
-				},
-				preCompact: async context => {
-					await runHookEvent(
-						"PreCompact",
-						{
-							trigger: context.compactionReason ?? "auto",
-							matcher_value: context.compactionReason ?? "auto",
-							custom_instructions: "",
-							session_id: context.sessionId,
-							transcript_path: context.transcriptPath,
-							cwd: context.cwd,
-						},
-						{ signal: context.signal },
-					);
-				},
-				postCompact: async context => {
-					await runHookEvent(
-						"PostCompact",
-						{
-							trigger: context.compactionReason ?? "auto",
-							matcher_value: context.compactionReason ?? "auto",
-							compact_summary: context.compactionSummary ?? "",
-							session_id: context.sessionId,
-							transcript_path: context.transcriptPath,
-							cwd: context.cwd,
-						},
-						{ signal: context.signal },
-					);
-				},
-			},
+			extensionRunner: extensionRunner(),
+			pluginHookFactory: this.dependencies.integration?.pluginHookFactory,
+			pluginLifecycle: this.dependencies.integration?.pluginLifecycle,
 		});
 
 		session.setSessionId(this.sessionId);

@@ -16,8 +16,8 @@ export async function runExec(args: string[], cwd: string): Promise<void> {
 		for (const warning of runtimeConfig.warnings) {
 			process.stderr.write(`warning: ${warning}\n`);
 		}
-		const { AgentRuntime } = await import("../../application/index.ts");
-		const bridge = new AgentRuntime({
+		const { createAgent } = await import("../../application/index.ts");
+		const bridge = createAgent({
 			...runtimeConfig.bridge,
 			interactive: false,
 		});

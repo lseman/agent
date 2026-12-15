@@ -106,6 +106,7 @@ export async function runCompaction(
 		};
 		pass = await compactToFit(shaken.messages, {
 			triggerTokens: 0,
+			requireReduction: options.reason === "auto",
 			remoteSummarizer,
 			settings: { mode: "remote", ...keep },
 		});
@@ -113,6 +114,7 @@ export async function runCompaction(
 		// Local, deterministic frame rendering — no LLM call.
 		pass = await compactToFit(shaken.messages, {
 			triggerTokens: 0,
+			requireReduction: options.reason === "auto",
 			settings: {
 				mode: "snapcompact",
 				...keep,
@@ -139,6 +141,7 @@ export async function runCompaction(
 		};
 		pass = await compactToFit(shaken.messages, {
 			triggerTokens: 0,
+			requireReduction: options.reason === "auto",
 			summarize,
 			settings: keep,
 		});

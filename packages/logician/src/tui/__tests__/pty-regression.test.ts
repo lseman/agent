@@ -109,6 +109,41 @@ const entry = path.join(
 	"cli",
 	"index.ts",
 );
+
+for (const mouse of ["", "0", "1"]) {
+	void test(`terminal mouse capture defaults on and supports opt-out (LOGICIAN_MOUSE=${mouse || "unset"})`, async () => {
+		const home = mkdtempSync(path.join(tmpdir(), "logician-pty-selection-"));
+		const result = await runInPty({
+			command: bun,
+			args: ["run", entry],
+			cwd: repoRoot,
+			env: {
+				HOME: home,
+				TERM: "xterm-256color",
+				LOGICIAN_TRUST: "always",
+				LOGICIAN_MCP: "0",
+				LOGICIAN_HOOKS: "0",
+				LOGICIAN_MODEL: "test-model",
+				LOGICIAN_MOUSE: mouse,
+			},
+			actions: [{ afterMs: 800, send: "\x03" }],
+			timeoutMs: 4_000,
+			columns: 120,
+			rows: 32,
+		});
+		assert.equal(result.exitCode, 0);
+		assert.match(screenFromPtyResult(result, 120, 32).text(), /READY/);
+		for (const mode of [1000, 1002, 1003, 1006]) {
+			const enabled = result.output.includes(`\x1b[?${mode}h`);
+			assert.equal(enabled, mouse !== "0" && (mode === 1002 || mode === 1006));
+		}
+		if (mouse !== "0") {
+			assert.ok(result.output.includes("\x1b[?1002l\x1b[?1000l"));
+			assert.ok(result.output.includes("\x1b[?1006l"));
+		}
+	});
+}
+
 void test("slash autocomplete allows continued typing and backspace", async () => {
 	const home = mkdtempSync(path.join(tmpdir(), "logician-pty-slash-"));
 	const result = await runInPty({
@@ -520,4 +555,41 @@ void test("TUI handles a Kitty Ctrl+O sequence without corrupting the render", a
 	const screen = screenFromPtyResult(result, 120, 32).text();
 	assert.match(screen, /› Ask Logician/);
 	assert.doesNotMatch(result.output, /TUI render error/);
+});
+
+void test("plain mouse drag highlights and copies text with capture enabled in a real terminal", async () => {
+	const core = path.join(
+		repoRoot,
+		"packages/logician/src/tui/terminal/core.ts",
+	);
+	const script = `import {TUI} from ${JSON.stringify(core)};
+const tui = new TUI(process.stdout);
+tui.setLayoutRoot({render:()=>["SELECT THIS TEXT"]});
+tui.addInputListener(data => { if(data === "\\x03") { tui.stop(); process.exit(0); } return {consume:true}; });
+tui.enableMouse(); tui.start();`;
+	const result = await runInPty({
+		command: bun,
+		args: ["-e", script],
+		cwd: repoRoot,
+		env: { TERM: "xterm-256color", TMUX: "" },
+		actions: [
+			{ afterMs: 300, send: "\x1b[<0;1;1M" },
+			{ afterMs: 50, send: "\x1b[<32;6;1M" },
+			{ afterMs: 50, send: "\x1b[<0;6;1m" },
+			{ afterMs: 50, send: "\x03" },
+			{ afterMs: 50, send: "\x03" },
+		],
+		timeoutMs: 3000,
+		columns: 40,
+		rows: 8,
+	});
+	assert.equal(result.exitCode, 0);
+	assert.ok(result.output.includes("\x1b[?1002h"));
+	assert.ok(result.output.includes("\x1b[7mS\x1b[27m"));
+	assert.ok(
+		result.output.includes(
+			`\x1b]52;c;${Buffer.from("SELECT").toString("base64")}\x07`,
+		),
+	);
+	assert.ok(result.output.includes("\x1b[?1002l"));
 });

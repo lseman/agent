@@ -50,6 +50,7 @@ interface MousePosition {
 
 export interface ParsedMouseInput {
 	clicks: MousePosition[];
+	pointers: Array<MousePosition & { type: "press" | "move" | "release" }>;
 	consumedLength: number;
 	wheel: MousePosition & { ticks: number };
 }
@@ -219,6 +220,7 @@ export function splitNavigationBatch(data: string): string[] | null {
 export function parseSgrMouseInput(data: string): ParsedMouseInput | null {
 	if (!data.startsWith(`${ESCAPE}[<`)) return null;
 	const clicks: MousePosition[] = [];
+	const pointers: ParsedMouseInput["pointers"] = [];
 	let consumedLength = 0;
 	let ticks = 0;
 	let column = 0;
@@ -236,9 +238,18 @@ export function parseSgrMouseInput(data: string): ParsedMouseInput | null {
 		} else if (button === 0 && match[4] === "M") {
 			clicks.push({ column: eventColumn, row: eventRow });
 		}
+		if (button === 0 || button === 32) {
+			pointers.push({
+				column: eventColumn,
+				row: eventRow,
+				type: match[4] === "m" ? "release" : button === 32 ? "move" : "press",
+			});
+		}
 		consumedLength += match[0].length;
 		SGR_MOUSE_EVENT.lastIndex = consumedLength;
 		match = SGR_MOUSE_EVENT.exec(data);
 	}
-	return { clicks, consumedLength, wheel: { column, row, ticks } };
+	return consumedLength > 0
+		? { clicks, pointers, consumedLength, wheel: { column, row, ticks } }
+		: null;
 }

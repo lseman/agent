@@ -24,15 +24,19 @@ export function startScriptedProvider(scenario: SmokeScenario) {
 					),
 				});
 			requests.push(payload);
-			const actions = scenario.steps[calls++];
+			const step = calls++ - (scenario.emptyReplies ?? 0);
+			const actions = scenario.steps[step];
 			const toolCalls = actions?.map((action, index) => ({
 				id: `step-${calls}-${index}`,
 				type: "function",
 				function: { name: action.name, arguments: JSON.stringify(action.args) },
 			}));
-			const content = actions
-				? null
-				: "Completed the requested change and verification.";
+			const content =
+				step < 0
+					? ""
+					: actions
+						? null
+						: "Completed the requested change and verification.";
 			const finish =
 				calls === 1 && scenario.truncateFirstResponse
 					? "length"

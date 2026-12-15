@@ -87,6 +87,8 @@ export interface HarnessPromptOptions {
 }
 
 export interface HarnessTurnSnapshot {
+	/** Host prompt before per-run extension/context/start-hook changes. */
+	configuredSystemPrompt: string | undefined;
 	promptText: string;
 	initialMessages: Message[];
 	config: AgentConfig;

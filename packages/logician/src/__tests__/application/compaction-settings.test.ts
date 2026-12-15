@@ -50,7 +50,7 @@ test("a live compaction toggle survives recreation of the actual session compact
 		{
 			config: () => config,
 			backend,
-			extensions: () => extensions,
+			extensionRunner: () => extensions.runner ?? undefined,
 			compaction,
 			emit: event => {
 				if (event.type === "compaction") compactions++;
@@ -63,7 +63,6 @@ test("a live compaction toggle survives recreation of the actual session compact
 	);
 	const settings = new RuntimeConfiguration({
 		config,
-		backend: { setDefaultThinkingLevel: () => {} },
 		session: () => sessions.current,
 		sessionId: () => "test",
 		tools: {

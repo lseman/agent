@@ -1,3 +1,7 @@
+import {
+	getMcpRegistryInstance,
+	type McpServerRegistry,
+} from "../features/mcp/mcp-server-registry.ts";
 import { AgentProtocolHandler } from "./agent-protocol.ts";
 import type { ArtifactSource } from "./artifact-manager.ts";
 import { ConflictProtocolHandler } from "./conflict-protocol.ts";
@@ -15,6 +19,7 @@ import { SshProtocolHandler } from "./ssh-protocol.ts";
 export function createInternalUrlRouter(
 	skills: Array<{ name: string; content: string; path: string }> = [],
 	artifacts?: ArtifactSource,
+	registry: () => McpServerRegistry | undefined = getMcpRegistryInstance,
 ): InternalUrlRouter {
 	const router = new InternalUrlRouter();
 
@@ -25,13 +30,13 @@ export function createInternalUrlRouter(
 	for (const handler of [
 		skillHandler,
 		new LocalProtocolHandler(artifacts),
-		new McpProtocolHandler(),
+		new McpProtocolHandler(registry),
 		new AgentProtocolHandler(),
 		new LogProtocolHandler(),
 		new SshProtocolHandler(),
 		new ConflictProtocolHandler(),
-		new IssueProtocolHandler(),
-		new PrProtocolHandler(),
+		new IssueProtocolHandler(registry),
+		new PrProtocolHandler(registry),
 		new RuleProtocolHandler(),
 	])
 		router.register(handler);

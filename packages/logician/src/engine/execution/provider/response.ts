@@ -14,15 +14,11 @@
  */
 
 import type {
-	AgentEventSink,
-	AgentMessage,
 	Message,
 	StopReason,
 	ToolCall,
 } from "../../contracts/messages.ts";
-import type { OutputGuard } from "../../guards/output-guard.ts";
 import { isProviderRefusal } from "../../guards/refusal-detection.ts";
-import type { LLMResponse } from "../../providers/backend.ts";
 import {
 	createAssistantMessage,
 	sanitizeToolCallArguments,
@@ -31,31 +27,19 @@ import {
 	parseTextToolCalls,
 	stripTextToolCalls,
 } from "../../providers/text-tool-calls.ts";
-import type { ToolRegistry } from "../../tools/registry.ts";
-import type { AgentLoopConfig } from "../config.ts";
 import { runCancellableHook } from "../hooks.ts";
 import { stopReasonFor } from "../messages.ts";
 
-export interface ProcessResponseResult {
-	success: boolean;
-	toolCalls: ToolCall[];
-	stopReason: StopReason;
-	assistant: Message;
-	performedToolWork: boolean;
-	errorMessage?: string | undefined;
-}
+export type ProcessResponseResult =
+	| {
+			success: true;
+			toolCalls: ToolCall[];
+			stopReason: StopReason;
+			assistant: Message;
+	  }
+	| { success: false; errorMessage: string };
 
-export interface ProcessResponseContext {
-	response: LLMResponse | undefined;
-	registry: ToolRegistry;
-	outputGuard: OutputGuard | null;
-	messages: AgentMessage[];
-	newMessages: Message[];
-	turnId: string;
-	iteration: number;
-	emit: AgentEventSink;
-	config: Pick<AgentLoopConfig, "hooks" | "model" | "signal">;
-}
+import type { TurnContext } from "../phases/types.ts";
 
 /**
  * Process the LLM response: parse, validate, emit events, and return
@@ -65,15 +49,14 @@ export interface ProcessResponseContext {
  * output guard abort. The caller decides how to handle the failure.
  */
 export async function processProviderResponse(
-	ctx: ProcessResponseContext,
+	ctx: TurnContext,
 ): Promise<ProcessResponseResult> {
 	const {
-		response,
+		turn: { response, turnId },
 		registry,
 		outputGuard,
 		messages,
 		newMessages,
-		turnId,
 		iteration,
 		emit,
 		config,
@@ -110,15 +93,9 @@ export async function processProviderResponse(
 
 		return {
 			success: false,
-			toolCalls: [],
-			stopReason: "error",
-			assistant: refusalAssistant,
-			performedToolWork: false,
 			errorMessage: refusal || "Model refused to answer",
 		};
 	}
-
-	const performedToolWork = toolCalls.length > 0;
 
 	const rawStopReason =
 		(response?.stopReason as "stop" | "length" | "error") ?? "stop";
@@ -145,10 +122,6 @@ export async function processProviderResponse(
 	if (config.signal?.aborted)
 		return {
 			success: false,
-			toolCalls: [],
-			stopReason: "error",
-			assistant: { role: "assistant", content: "" },
-			performedToolWork: false,
 			errorMessage: "Operation aborted",
 		};
 
@@ -163,10 +136,6 @@ export async function processProviderResponse(
 			await emit({ type: "error", message });
 			return {
 				success: false,
-				toolCalls: [],
-				stopReason: "error",
-				assistant: { role: "assistant", content: message } as Message,
-				performedToolWork: false,
 				errorMessage: message,
 			};
 		}
@@ -196,10 +165,6 @@ export async function processProviderResponse(
 		});
 		return {
 			success: false,
-			toolCalls,
-			stopReason,
-			assistant,
-			performedToolWork,
 			errorMessage,
 		};
 	}
@@ -209,6 +174,5 @@ export async function processProviderResponse(
 		toolCalls,
 		stopReason,
 		assistant,
-		performedToolWork,
 	};
 }

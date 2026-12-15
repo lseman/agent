@@ -7,8 +7,10 @@
 import { SessionRegistry, type SessionStore } from "../engine/index.ts";
 import type { Turn } from "../transcript/transcript.ts";
 import {
+	buildTurnTree,
 	loadTurns as loadTurnsFromSession,
 	saveTurn as saveTurnToSession,
+	type TuiSessionTreeNode,
 } from "../transcript/turn-entries.ts";
 
 export interface TuiSessionSummary {
@@ -19,93 +21,8 @@ export interface TuiSessionSummary {
 	messageCount: number;
 }
 
-export interface TuiSessionTreeNode {
-	id: string;
-	parentId?: string;
-	label: string;
-	preview: string;
-	timestamp: number;
-	isCurrent: boolean;
-	hasChildren: boolean;
-}
-
-/** Derive a compact topic label from the first completed user/agent exchange. */
-export function isGeneratedSessionTitle(name: string): boolean {
-	return name === "Untitled Session" || name === "New Session";
-}
-
-/** Derive a compact topic label from the first completed user/agent exchange. */
-export function inferSessionTitle(
-	content: string,
-	agentResponse = "",
-	maxLength = 60,
-): string | null {
-	if (!content?.trim()) return null;
-	if (/^(?:hi|hello|hey|thanks|thank you|ok|okay)[!. ]*$/i.test(content.trim()))
-		return null;
-	const userTopic = extractSessionTopic(content);
-	const responseTopic = extractSessionTopic(agentResponse, true);
-	const userWords = userTopic?.split(/\s+/) || [];
-	const userIsVague =
-		!userTopic ||
-		userWords.length < 4 ||
-		/^(?:do|fix|change|update|add|remove|clean|check|try|yes|no)\s+(?:it|this|that|these|those)\b/i.test(
-			userTopic,
-		);
-	const topic =
-		userIsVague && responseTopic ? responseTopic : userTopic || responseTopic;
-	if (!topic) return null;
-
-	const firstClause =
-		topic.split(/(?<=[.!?])\s+|\s+[—–]\s+|;\s+/)[0]?.trim() || topic;
-	const words = firstClause.split(" ");
-	let title = words.slice(0, 10).join(" ");
-	if (words.length > 10 || title.length > maxLength) {
-		title = `${title.slice(0, maxLength - 1).trimEnd()}…`;
-	}
-	return title.charAt(0).toUpperCase() + title.slice(1);
-}
-
-function extractSessionTopic(
-	content: string | null | undefined,
-	fromAgent = false,
-): string | null {
-	if (!content) return null;
-	const lines = content
-		.split(/\r?\n/)
-		.map(line => line.trim())
-		.filter(line => line.length > 0)
-		.filter(
-			line =>
-				!/^#{1,6}\s*(?:files? mentioned(?: by the user)?|my request for codex)\s*:?$/i.test(
-					line,
-				),
-		)
-		.filter(line => !/^(?:file|attachment):\s*[/\\]/i.test(line));
-	let topic = lines.find(line => !/^[-*]\s*[/\\]/.test(line)) || "";
-	topic = topic
-		.replace(/^#{1,6}\s*/, "")
-		.replace(/^(?:my request for codex|request)\s*:\s*/i, "")
-		.replace(/^(?:please\s+)?(?:can|could|would)\s+you\s+/i, "")
-		.replace(/^(?:please\s+)?(?:we|i)\s+(?:need|want)\s+(?:you\s+)?to\s+/i, "")
-		.replace(
-			fromAgent
-				? /^(?:i(?:'ve| have)?\s+)?(?:implemented|fixed|updated|added|removed|changed|completed)\s+/i
-				: /$^/,
-			"",
-		)
-		.replace(/^please\s+/i, "")
-		.replace(/\s+/g, " ")
-		.trim();
-
-	if (
-		!topic ||
-		/^(?:hi|hello|hey|thanks|thank you|ok|okay)[!. ]*$/i.test(topic)
-	) {
-		return null;
-	}
-	return topic;
-}
+export type { TuiSessionTreeNode } from "../transcript/turn-entries.ts";
+export { inferSessionTitle, isGeneratedSessionTitle } from "./session-title.ts";
 
 export class TuiSessionService {
 	private manager: SessionRegistry;
@@ -218,55 +135,7 @@ export class TuiSessionService {
 	getTurnTree(sessionId: string): TuiSessionTreeNode[] {
 		const session = this.open(sessionId);
 		if (!session) return [];
-		const entries = session.loadEntries();
-		const byId = new Map(entries.map(entry => [entry.id, entry]));
-		const turns = entries.filter(
-			entry => entry.type === "custom" && entry.customType === "tui_turn",
-		);
-		// Narrow to CustomSessionEntry so `.data` is accessible
-		const turnsTyped = turns as Array<{
-			type: "custom";
-			id: string;
-			parentId?: string;
-			timestamp: number;
-			customType: string;
-			data: Turn;
-		}>;
-		const turnIds = new Set(turnsTyped.map(entry => entry.id));
-		const nearestTurn = (start?: string): string | undefined => {
-			let id = start;
-			while (id) {
-				if (turnIds.has(id)) return id;
-				id = byId.get(id)?.parentId;
-			}
-			return undefined;
-		};
-		const children = new Map<string | undefined, typeof turnsTyped>();
-		for (const entry of turnsTyped) {
-			const parentId = nearestTurn(entry.parentId);
-			const siblings = children.get(parentId) ?? [];
-			siblings.push(entry);
-			children.set(parentId, siblings);
-		}
-		const currentTurnId = nearestTurn(session.getLeafEntryId());
-		const result: TuiSessionTreeNode[] = [];
-		const visit = (entry: (typeof turnsTyped)[number]): void => {
-			const turn = entry.data;
-			const content = turn.userMessage?.content?.trim() || "(empty turn)";
-			const childEntries = children.get(entry.id) ?? [];
-			result.push({
-				id: entry.id,
-				parentId: nearestTurn(entry.parentId),
-				label: content.split(/\r?\n/, 1)[0]?.slice(0, 72) || "(empty turn)",
-				preview: content,
-				timestamp: entry.timestamp,
-				isCurrent: entry.id === currentTurnId,
-				hasChildren: childEntries.length > 0,
-			});
-			for (const child of childEntries) visit(child);
-		};
-		for (const root of children.get(undefined) ?? []) visit(root);
-		return result;
+		return buildTurnTree(session.loadEntries(), session.getLeafEntryId());
 	}
 
 	/** Select a persisted turn as the active leaf and return its transcript path. */

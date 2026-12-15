@@ -8,6 +8,14 @@ description: High-level architecture of the Logician system.
 Logician has one TypeScript application package and one native build package.
 The application keeps execution, composition and presentation in separate modules.
 
+The terminal and headless entry points construct the same application harness
+through `createAgent`. Clients depend on `ExecutionClient`, `SessionClient`, or
+projections of `RuntimeClient`; concrete runtime construction stays in
+`packages/logician/src/application/harness.ts`. Explicit initialization and first
+submission share one `RuntimeLifecycle` startup path. Host `AgentHooks` use the
+existing engine hook bus. See [Embed the coding harness](../guides/embedding.md)
+for client contracts, lifecycle ordering, and native interception.
+
 ## Module ownership
 
 ```mermaid
@@ -32,6 +40,22 @@ interactive commands. These are module and import guarantees; they do not
 require separate workspace packages. See [Packages and modules](./packages.md)
 and [Extensions](../guides/plugins.md).
 
+
+Provider construction is an application dependency (`RuntimeDependencies`), not
+an execution-loop policy. Settings update configuration and request options rather
+than mutating a concrete HTTP backend. Conversation ownership consumes engine
+integration contracts; Claude protocol translation lives in
+`packages/logician/src/adapters/claude-code/session.ts`.
+
+Hook composition has three internal responsibilities:
+`packages/logician/src/engine/hooks/types.ts` defines contracts,
+`packages/logician/src/engine/hooks/registry.ts` owns registration identity and
+lifetime, and `packages/logician/src/engine/hooks/bus.ts` owns event reducers and
+invocation policy. Public hook imports remain unchanged.
+
+`RuntimeLifecycle` serializes reset/reload mutations and gates startup behind
+those transitions. Reset is awaitable. Runtime busy checks include active
+transitions, while shutdown invalidates older work before releasing resources.
 
 ## Module details
 
@@ -87,6 +111,23 @@ exported as `@logician/logician/engine/protocol`; its event vocabulary is export
 ordered protocol notifications before they cross the application boundary.
 The TUI and headless clients subscribe through `AgentRuntime.events` rather
 than depending on runtime internals.
+
+`application/client.ts` declares the client contracts independently of the
+concrete runtime. `ExecutionClient` covers submission, initialization, event
+subscriptions, interaction responses, outcome inspection, and shutdown.
+`SessionClient` adds conversation control; `RuntimeCommandClient` exposes command
+and prompt display data plus invocation. AgentRuntime implements these contracts.
+Headless execution, TUI session management, and TUI command contributions consume
+them directly. Other TUI modules still use the compatibility facade and can
+migrate as their concerns change. The contracts are type-only exports from the
+application entry point and add no runtime wrapper or second lifecycle.
+
+Tool construction lives in `tools/default-tools.ts`; provider visibility defaults
+live in `tools/visibility.ts`, which imports no tool implementations. ToolRouter
+applies that policy to admitted tools, preserving explicit `deferred` flags and
+stable tool identities. Visibility controls schema advertisement, not activation,
+permissions, or execution: deferred tools remain registered and discoverable.
+
 
 ### application modules
 
@@ -155,6 +196,25 @@ AgentRuntime composes it directly; there is no AgentCoordinator wrapper.
 These seams keep orchestration policy out of the presentation layer and avoid
 making the facade the owner of every subsystem. Tests exercise each module
 through the same interface used by `AgentRuntime`.
+
+The fixed capabilities in `application/capability-context.ts` are constructed as
+a typed object, without a registration container. Native extension loading starts
+at explicit initialization or first submission, and concurrent callers join the
+same load. MCP discovery starts through those lifecycle paths in the background;
+construction and status inspection do not initiate connections. Shutdown closes
+extension admission and invalidates pending registrations.
+
+Each runtime binds its plugin operations to an environment snapshot and passes
+them to conversation hooks, plugin lifecycle, skill discovery, and plugin MCP
+configuration discovery. Internal URL handlers receive that runtime's MCP registry
+directly. Standalone compatibility defaults remain available, but constructing a
+runtime does not replace them or redirect another runtime's resources.
+
+Between model/tool turns, `engine/execution/config.ts` defines an explicit
+`NextTurnConfig` projection. Request settings, tools, permissions, and model
+wiring can refresh; run budgets, iteration limits, policy, and settlement
+callbacks stay fixed until the next run. Model refresh also recomputes the
+tokenizer family. Cancellation discards late refresh results.
 
 `packages/logician/src/application/lifecycle/runtime-work.ts` owns worker
 membership for busy checks, cancellation, and shutdown admission. Cancellation

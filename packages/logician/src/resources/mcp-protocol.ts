@@ -4,7 +4,10 @@
 //   mcp://                          — list configured MCP servers
 //   mcp://<server>/<resource-uri>   — read a resource from a specific server
 
-import { getMcpRegistryInstance } from "../features/mcp/mcp-server-registry.ts";
+import {
+	getMcpRegistryInstance,
+	type McpServerRegistry,
+} from "../features/mcp/mcp-server-registry.ts";
 import type {
 	InternalResource,
 	InternalUrl,
@@ -14,9 +17,14 @@ import type {
 export class McpProtocolHandler implements ProtocolHandler {
 	readonly scheme = "mcp";
 	readonly immutable = true;
+	constructor(
+		private readonly registry: () =>
+			| McpServerRegistry
+			| undefined = getMcpRegistryInstance,
+	) {}
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
-		const registry = getMcpRegistryInstance();
+		const registry = this.registry();
 		if (!registry) {
 			if (url.target && url.target !== "/") {
 				throw new Error("MCP server registry is not available");

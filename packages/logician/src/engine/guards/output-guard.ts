@@ -70,6 +70,14 @@ const DEFAULT_CONFIG: Required<Omit<OutputGuardConfig, "onEvent">> = {
 };
 
 export class OutputGuard {
+	static readonly defaultEmptyResponseLimit = DEFAULT_CONFIG.maxEmptyResponses;
+	get emptyResponseLimit(): number {
+		const limit = this.config.maxEmptyResponses;
+		return Number.isFinite(limit)
+			? Math.max(1, Math.floor(limit))
+			: DEFAULT_CONFIG.maxEmptyResponses;
+	}
+
 	private config: Required<Omit<OutputGuardConfig, "onEvent">>;
 	private readonly onEvent: OutputGuardConfig["onEvent"];
 	private retryCount = 0;

@@ -1,9 +1,13 @@
 import { test, vi } from "bun:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { channel } from "node:diagnostics_channel";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionStore } from "../../persistence/session-store.ts";
+import {
+	type SessionDurabilityDiagnostic,
+	SessionStore,
+} from "../../persistence/session-store.ts";
 
 const msg = (content: string) => ({
 	role: "user" as const,
@@ -12,6 +16,54 @@ const msg = (content: string) => ({
 });
 
 const NEAR_NEVER_MS = 60_000;
+
+test("failed scheduled metadata flush reports degradation and retries on recovery", () => {
+	const dir = mkdtempSync(join(tmpdir(), "logician-flush-failure-"));
+	const diagnostics: SessionDurabilityDiagnostic[] = [];
+	const published: unknown[] = [];
+	const topic = channel("logician.session.durability");
+	const subscriber = (event: unknown) => published.push(event);
+	topic.subscribe(subscriber);
+	const store = new SessionStore("failure", {
+		baseDir: dir,
+		flushDelayMs: 10,
+		onDurabilityChange: diagnostic => {
+			diagnostics.push(diagnostic);
+			throw new Error("observer failure");
+		},
+	});
+	vi.useFakeTimers();
+	try {
+		store.append(msg("survives failure"));
+		const metaPath = join(store.dirPath, "meta.json");
+		rmSync(metaPath);
+		mkdirSync(metaPath);
+		vi.advanceTimersByTime(20);
+		assert.deepEqual(
+			diagnostics.map(d => d.status),
+			["degraded"],
+		);
+		assert.equal(diagnostics[0]?.sessionId, "failure");
+		assert.ok(diagnostics[0]?.error instanceof Error);
+		assert.throws(() => store.flush());
+		assert.equal(diagnostics.length, 1);
+		rmSync(metaPath, { recursive: true });
+		store.flush();
+		assert.deepEqual(
+			diagnostics.map(d => d.status),
+			["degraded", "recovered"],
+		);
+		assert.equal(store.getMeta().messageCount, 1);
+		store.flush();
+		assert.equal(diagnostics.length, 2);
+		assert.deepEqual(published, diagnostics);
+	} finally {
+		topic.unsubscribe(subscriber);
+		vi.useRealTimers();
+		store.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 test("journal writes are immediate; metadata coalesces until flush", () => {
 	const dir = mkdtempSync(join(tmpdir(), "logician-flush-"));
@@ -99,6 +151,57 @@ test("truncate settles coalesced state before rewriting", () => {
 		["m3", "m4"],
 	);
 	assert.equal(store.getMeta().messageCount, 2);
+});
+
+test("truncate zero clears durable history and permits a new root", () => {
+	const dir = mkdtempSync(join(tmpdir(), "logician-truncate-zero-"));
+	const store = new SessionStore("zero", { baseDir: dir });
+	try {
+		store.append(msg("removed"));
+		store.truncate(0);
+		assert.deepEqual(store.load(), []);
+		assert.equal(store.getMeta().messageCount, 0);
+		assert.equal(store.getLeafEntryId(), undefined);
+		const reopened = new SessionStore("zero", { baseDir: dir });
+		assert.deepEqual(reopened.load(), []);
+		reopened.close();
+		store.append(msg("new root"));
+		store.close();
+		const restored = new SessionStore("zero", { baseDir: dir });
+		assert.deepEqual(
+			restored.load().map(message => message.content),
+			["new root"],
+		);
+		assert.equal(restored.loadEntries()[0]?.parentId, undefined);
+		restored.close();
+	} finally {
+		store.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("truncate rejects invalid retention counts before changing history", () => {
+	const dir = mkdtempSync(join(tmpdir(), "logician-truncate-invalid-"));
+	const store = new SessionStore("invalid", { baseDir: dir });
+	try {
+		store.append(msg("preserved"));
+		for (const count of [
+			-1,
+			0.5,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.MAX_SAFE_INTEGER + 1,
+		]) {
+			assert.throws(() => store.truncate(count), RangeError);
+			assert.deepEqual(
+				store.load().map(message => message.content),
+				["preserved"],
+			);
+		}
+	} finally {
+		store.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("appends after truncate land in the rewritten journal file", () => {

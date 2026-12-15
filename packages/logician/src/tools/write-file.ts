@@ -25,7 +25,6 @@ import {
 import { highlightAuto } from "../utilities/syntax-highlighter.ts";
 import {
 	DEFAULT_MAX_BYTES,
-	DEFAULT_MAX_LINES,
 	formatSize,
 	truncateHead,
 } from "../utilities/truncate.ts";
@@ -42,20 +41,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 		label: "Write",
 		hookAliases: ["Write"],
 		description:
-			`Write a file or writable internal resource URL. ` +
-			`Create or overwrite a complete file. Creates parent directories. ` +
-			`Overwriting an existing file requires reading it with read first. ` +
-			`Output is truncated to ${DEFAULT_MAX_LINES} lines or ` +
-			`${formatSize(DEFAULT_MAX_BYTES)} (whichever is hit first). ` +
-			`With append: true, appends content to the end of the file instead of ` +
-			`overwriting. Useful for streaming large files across multiple tool calls. ` +
-			`Supports .zip-family (.zip, .jar, .war, .ear, .apk) and .tar-family (.tar, .tar.gz, .tgz) ` +
-			`archive entries via archive.ext:path/inside/archive (whole-archive rewrite under the hood; ` +
-			`other archive formats are not supported at all). Requires reading the archive first when it ` +
-			`already exists, same as any other overwrite; a new archive is created on first write. ` +
-			`Supports SQLite row writes via db.sqlite:table (insert, auto-creating the table from the JSON ` +
-			`body's keys if needed), db.sqlite:table:rowid (update with a JSON object body, delete with empty ` +
-			`content). SQLite writes do not require reading the database first.`,
+			"Create a file with parent directories, replace its contents or write a supported resource URL. Read existing files and ZIP/TAR archives first. Use archive.ext:member for entries. For SQLite, insert JSON at db.sqlite:table or update at db.sqlite:table:rowid (empty content deletes the row). SQLite needs no prior read.",
 		promptSnippet:
 			"Create or overwrite files; automatically create parent directories; use append: true to append",
 		promptGuidelines: [

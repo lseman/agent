@@ -1,3 +1,4 @@
+import { isSteeringInterrupt } from "../execution/phases/steering.ts";
 // ── AgentSession ────────────────────────────────────────────────────────────
 // Interactive coordination: conversation, queues, persistence, branching,
 // continuation, and lifecycle around a composed execution harness.
@@ -45,6 +46,7 @@ import {
 	type RunAgentLoopConfig,
 	runAgentLoop,
 } from "../execution/agent-loop.ts";
+import { selectNextTurnConfig } from "../execution/config.ts";
 import type { ExtensionRunner } from "../extensions/runner.ts";
 import { LoopDetector } from "../guards/loop-detector.ts";
 import { OutputGuard } from "../guards/output-guard.ts";
@@ -444,8 +446,8 @@ export class AgentSession {
 		assertIdlePhase(this._phase, op);
 	}
 
-	private endTurn(): void {
-		this.session.queue.clearCurrentTurn();
+	private endTurn(signal: AbortSignal): void {
+		if (!isSteeringInterrupt(signal)) this.session.queue.clearCurrentTurn();
 		const nextTurnCount = this.session.queue.snapshot().nextTurn.length;
 		this.observation.settled(nextTurnCount);
 		this.emitToSubscribers({ type: "agent_settled", nextTurnCount });
@@ -551,7 +553,7 @@ export class AgentSession {
 					);
 					return this.commitResult(snapshot, newMessages, compactedContext);
 				}),
-			() => this.endTurn(),
+			signal => this.endTurn(signal),
 			options?.signal,
 		);
 	}
@@ -577,6 +579,7 @@ export class AgentSession {
 		},
 	): Promise<Message[]> {
 		this.loopConfig = snapshot.config;
+		let configuredSystemPrompt = snapshot.configuredSystemPrompt;
 		const prompts =
 			request.kind === "prompt" ? [createUserMessage(snapshot.promptText)] : [];
 		return runAgentLoop(
@@ -601,13 +604,22 @@ export class AgentSession {
 				runController: this.runController,
 				refreshNextTurnConfig: () => {
 					const refreshed = this.snapshotConfig();
-					return {
-						...refreshed,
+					const { systemPrompt, ...requestSettings } = refreshed;
+					const patch = selectNextTurnConfig({
+						...requestSettings,
+						...(systemPrompt !== configuredSystemPrompt
+							? { systemPrompt }
+							: {}),
 						tools: resolveRuntimeTools(this.extensionRuntimeDeps, refreshed),
 						// Extension and policy composition has lifetime. Provider and
 						// model settings refresh without rebuilding hook state.
 						hooks: snapshot.config.hooks,
-					};
+					});
+					// Repeated snapshots are not prompt changes. Keep the run's
+					// assembled context and startup-hook override until the host
+					// deliberately changes its configured system prompt.
+					configuredSystemPrompt = systemPrompt;
+					return patch;
 				},
 				onContextUpdated: onContextCompacted,
 				onContextCompacted: async messages => {
@@ -680,7 +692,12 @@ export class AgentSession {
 			const nextTurnMessages = this.session.queue
 				.dequeueNextTurn()
 				.map(message => createUserMessage(message.content));
-			if (nextTurnMessages.length > 0) this.emitQueueChange();
+			if (nextTurnMessages.length > 0) {
+				this.emitQueueChange();
+				for (const message of nextTurnMessages) {
+					this.onEvent?.({ type: "steered", message: message.content });
+				}
+			}
 
 			const assembled = await this.contextController.buildContext({
 				// Queued user guidance is control-plane input, not optional retrieved
@@ -728,8 +745,9 @@ export class AgentSession {
 			finalSystemPrompt = `${systemPrompt ?? this.config.systemPrompt ?? ""}\n\n${dynamicContext.join("\n\n")}`;
 		}
 
+		const sourceConfig = this.snapshotConfig();
 		const baseConfig = {
-			...this.snapshotConfig(),
+			...sourceConfig,
 			...(finalSystemPrompt ? { systemPrompt: finalSystemPrompt } : {}),
 		};
 		const config = this.forwardQueueEvents(
@@ -737,6 +755,7 @@ export class AgentSession {
 		);
 
 		return {
+			configuredSystemPrompt: sourceConfig.systemPrompt,
 			promptText: request.kind === "prompt" ? request.text : "",
 			initialMessages,
 			config,

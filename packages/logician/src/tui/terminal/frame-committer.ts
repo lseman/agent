@@ -11,6 +11,7 @@ import { Buffer } from "node:buffer";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { isImageLine } from "./core-helpers.ts";
+import { MouseSelection } from "./mouse-selection.ts";
 import { CURSOR_MARKER, clampLineToWidth, visibleWidth } from "./primitives.ts";
 
 export interface RendererMetrics {
@@ -52,6 +53,7 @@ function logRenderMetrics(metrics: RendererMetrics): void {
 }
 
 export class FrameCommitter {
+	readonly selection = new MouseSelection();
 	private previousLines: string[] = [];
 	private previousCursorRow = -1;
 	private previousCursorCol = -1;
@@ -96,6 +98,11 @@ export class FrameCommitter {
 		frameStartedAt: number,
 		fallbackCursorRow: number,
 	): void {
+		finalLines = this.selection.render(
+			finalLines,
+			Math.max(1, termWidth - 1),
+			termHeight,
+		);
 		const layoutFinishedAt = performance.now();
 		// Owned by TUI; read through the injected getter at commit time.
 		const showHardwareCursor = this.getShowHardwareCursor();

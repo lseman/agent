@@ -63,36 +63,30 @@ export async function executeToolBatch(
 		onFailure: error => failure.abort(error),
 	});
 
-	return {
+	const result: ToolBatchResult = {
 		steeringMessages,
-		messages: outcomes.map(outcome => outcome.message),
-		terminated:
-			outcomes.length > 0 && outcomes.every(outcome => outcome.terminate),
-		executedToolCallIds: outcomes
-			.filter(outcome => outcome.executed)
-			.flatMap(outcome => [
-				outcome.toolCallId,
-				...(outcome.nested?.executedToolCallIds ?? []),
-			]),
-		failedToolCalls: outcomes.reduce(
-			(n, outcome) =>
-				n +
-				Number(
-					outcome.message.isError === true &&
-						!steeredCallIds.has(outcome.toolCallId),
-				) +
-				(outcome.nested?.failedToolCalls ?? 0),
-			0,
-		),
-		permissionDenials:
-			plans.filter(plan => plan.permissionDenied).length +
-			outcomes.reduce(
-				(n, outcome) => n + (outcome.nested?.permissionDenials ?? 0),
-				0,
-			),
-		budgetDenied: outcomes.find(outcome => outcome.nested?.budgetDenied)?.nested
-			?.budgetDenied,
+		messages: [],
+		terminated: outcomes.length > 0,
+		executedToolCallIds: [],
+		permissionDenials: plans.filter(plan => plan.permissionDenied).length,
 	};
+	let failures = 0;
+	for (const outcome of outcomes) {
+		const { nested, toolCallId, message } = outcome;
+		result.messages.push(message);
+		if (!outcome.terminate) result.terminated = false;
+		if (outcome.executed) {
+			result.executedToolCallIds.push(toolCallId);
+			if (nested)
+				result.executedToolCallIds.push(...nested.executedToolCallIds);
+		}
+		if (message.isError && !steeredCallIds.has(toolCallId)) failures++;
+		failures += nested?.failedToolCalls ?? 0;
+		result.permissionDenials += nested?.permissionDenials ?? 0;
+		result.budgetDenied ??= nested?.budgetDenied;
+	}
+	result.failedToolCalls = failures;
+	return result;
 }
 
 function isSequentialCall(

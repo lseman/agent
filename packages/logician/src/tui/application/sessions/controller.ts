@@ -3,7 +3,7 @@
 // session browser overlay. handleSessionAction reaches into overlay
 // internals (tui.removeOverlay/requestRender) as well as session state.
 
-import type { AgentRuntime } from "../../../application/index.ts";
+import type { SessionClient } from "../../../application/index.ts";
 import {
 	inferSessionTitle,
 	isGeneratedSessionTitle,
@@ -19,7 +19,7 @@ import { turnsToMessages } from "./messages.ts";
 
 export interface SessionControllerCtx {
 	tui: TuiHandle;
-	bridge: AgentRuntime;
+	bridge: SessionClient;
 	transcript: Transcript;
 	transcriptDisplay: TranscriptDisplay;
 	statusPanel: StatusBar;

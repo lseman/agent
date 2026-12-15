@@ -1,12 +1,10 @@
 import path from "node:path";
+import { parseHooksDict } from "../../hooks/config-parser.ts";
 import { readJson } from "../plugins/files.ts";
-import { isRecord, stringOrUndefined } from "../shared/validation.ts";
-import type {
-	HookCommand,
-	HookDefinition,
-	HookEventType,
-	LoadedHook,
-} from "./types.ts";
+
+export { hookType, parseHooksDict } from "../../hooks/config-parser.ts";
+
+import type { HookDefinition, HookEventType, LoadedHook } from "./types.ts";
 
 // ── Core functions ────────────────────────────────────────────────────────────
 
@@ -23,6 +21,8 @@ export async function loadPluginHooks(
 	for (const [eventType, defs] of Object.entries(merged)) {
 		for (const definition of defs) {
 			out.push({
+				id: `${pluginId}:${pluginDir}:${eventType}:${out.length}`,
+				sourceFile: definition.sourceFile,
 				pluginId,
 				pluginName,
 				pluginDir,
@@ -45,69 +45,31 @@ export async function mergeManifestHooks(
 	pluginDir: string,
 	hooks: unknown,
 ): Promise<void> {
+	const mergeFrom = (data: unknown, sourceFile: string) => {
+		const parsed = parseHooksDict(data);
+		for (const definitions of Object.values(parsed)) {
+			for (const definition of definitions) definition.sourceFile = sourceFile;
+		}
+		mergeHooks(merged, parsed);
+	};
 	if (typeof hooks === "string") {
 		const hookPath = path.resolve(pluginDir, hooks);
 		const hookJson = await readJson(hookPath);
-		mergeHooks(merged, parseHooksDict(hookJson.hooks || hookJson));
+		mergeFrom(hookJson.hooks || hookJson, hookPath);
 		return;
 	}
-	mergeHooks(merged, parseHooksDict(hooks));
+	mergeFrom(hooks, path.join(pluginDir, ".claude-plugin", "plugin.json"));
 	try {
 		const hookJson = await readJson(
 			path.join(pluginDir, "hooks", "hooks.json"),
 		);
-		mergeHooks(merged, parseHooksDict(hookJson.hooks || hookJson));
+		mergeFrom(
+			hookJson.hooks || hookJson,
+			path.join(pluginDir, "hooks", "hooks.json"),
+		);
 	} catch (_e: unknown) {
 		// No hooks directory — that's fine.
 	}
-}
-
-export function parseHooksDict(
-	data: unknown,
-): Record<string, HookDefinition[]> {
-	if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-	const out: Record<string, HookDefinition[]> = {};
-	for (const [eventName, entries] of Object.entries(
-		data as Record<string, unknown>,
-	)) {
-		if (!Array.isArray(entries)) continue;
-		const defs: HookDefinition[] = [];
-		for (const entry of entries) {
-			if (!entry || typeof entry !== "object") continue;
-			const raw = entry as Record<string, unknown>;
-			const hooks = Array.isArray(raw.hooks)
-				? raw.hooks
-						.filter(
-							(item): item is Record<string, unknown> =>
-								Boolean(item) &&
-								typeof item === "object" &&
-								!Array.isArray(item),
-						)
-						.map(item => ({
-							type: hookType(String(item.type || "command")),
-							command: stringOrUndefined(item.command),
-							prompt: stringOrUndefined(item.prompt),
-							agent: stringOrUndefined(item.agent),
-							model: stringOrUndefined(item.model),
-							url: stringOrUndefined(item.url),
-							headers: isRecord(item.headers)
-								? Object.fromEntries(
-										Object.entries(item.headers).map(([k, v]) => [
-											k,
-											String(v),
-										]),
-									)
-								: undefined,
-							timeout:
-								typeof item.timeout === "number" ? item.timeout : undefined,
-						}))
-				: [];
-			if (hooks.length)
-				defs.push({ matcher: stringOrUndefined(raw.matcher), hooks });
-		}
-		if (defs.length) out[eventName] = defs;
-	}
-	return out;
 }
 
 export function mergeHooks(
@@ -126,10 +88,4 @@ export async function pluginNameFor(
 	return typeof manifest.name === "string" && manifest.name
 		? manifest.name
 		: pluginId.split("@")[0];
-}
-
-export function hookType(value: string): HookCommand["type"] {
-	return value === "prompt" || value === "agent" || value === "http"
-		? value
-		: "command";
 }

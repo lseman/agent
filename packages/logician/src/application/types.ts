@@ -3,6 +3,7 @@ import type { AgentProtocolNotification } from "../engine/contracts/protocol.ts"
 import type {
 	AgentConfig,
 	AgentModelConfig,
+	LLMBackend,
 	ThinkingFormat,
 	Tool,
 	TruncationConfig,
@@ -46,7 +47,7 @@ export type RuntimeSettingsPatch = Partial<
 };
 
 // ── Per-capability config namespaces ────────────────────────────────────────
-// One namespace per RuntimeContext slot (see bridge/capability-context.ts):
+// Configuration for the fixed capabilities constructed in capability-context.ts.
 // each manager's constructor options nest under the matching key instead of
 // living flush with AgentBridgeOptions' ~65 AgentConfig-forwarded fields.
 // Fields with no manager behind them (temperature, guardsEnabled, ...) stay
@@ -81,6 +82,13 @@ interface EventStreamConfig {
 	historyCapacity?: number;
 }
 
+/** In-process implementations supplied by an embedder, separate from serializable settings.
+ * Injected backends remain owned by the caller; the runtime does not dispose them.
+ */
+export interface RuntimeDependencies {
+	backend?: LLMBackend;
+}
+
 export interface AgentBridgeOptions {
 	configPath?: string;
 	baseUrl: string;
@@ -98,9 +106,12 @@ export interface AgentBridgeOptions {
 	contextWindowTokens?: number;
 	toolExecution?: AgentConfig["toolExecution"];
 	maxParallelTools?: AgentConfig["maxParallelTools"];
+	/** Native lifecycle interception, composed after runtime hooks through HookBus. */
+	hooks?: AgentConfig["hooks"];
 	runtimeHooksEnabled?: boolean;
 	steeringInterrupt?: boolean;
 	maxTotalTokens?: number;
+	/** @deprecated MCP discovery starts at initialization or first submission. */
 	autoStartMcp?: boolean;
 	tools?: Tool[];
 	extraTools?: Tool[];

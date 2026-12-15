@@ -27,7 +27,7 @@ function createConversationSession() {
 				baseUrl: config.baseUrl,
 				model: config.model,
 			}),
-			extensions: () => extensions,
+			extensionRunner: () => extensions.runner ?? undefined,
 			emit: () => {},
 			contextChanged: () => contextChanges++,
 			contextCompacted: () => {},

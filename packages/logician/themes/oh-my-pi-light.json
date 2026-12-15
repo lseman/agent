@@ -78,7 +78,7 @@
 		"prompt": "blue",
 		"inputText": "fg",
 		"inputPlaceholder": "fgMuted",
-		"inputBarBorder": "blue",
+		"inputBarBorder": "#949494",
 		"selected": "blue",
 		"header": "fg",
 		"active": "green",

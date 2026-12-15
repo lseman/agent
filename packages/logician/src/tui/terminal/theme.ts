@@ -585,6 +585,28 @@ export function getThemePath(name: string): string {
 		: join(BUNDLED_THEMES_DIR, `${name}.json`);
 }
 
+/** Preview the palette without changing the current terminal theme. */
+export function themeSwatches(name: string): string {
+	try {
+		const palette = loadTheme(name);
+		return (
+			[
+				"prompt",
+				"responseLabel",
+				"reasoningLabel",
+				"success",
+				"warning",
+				"error",
+			] as const
+		)
+			.map(role => palette.fg(role, "●"))
+			.join(" ");
+	} catch {
+		// One malformed user palette must not prevent switching to another one.
+		return "Preview unavailable";
+	}
+}
+
 export function inspectTheme(name: string): {
 	name: string;
 	path: string;

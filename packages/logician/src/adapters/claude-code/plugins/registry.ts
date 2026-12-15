@@ -1,3 +1,5 @@
+import { registerLoadedHooks } from "../../hooks/diagnostics.ts";
+import { compatibilityMatcherValue } from "../../hooks/hermes.ts";
 // ── Claude Code plugin manager ───────────────────────────────────────────────
 // Installs, lists, updates, and removes plugins. Manages the registry JSON.
 // Depends on plugins-executor for hook loading/execution.
@@ -511,7 +513,12 @@ export class PluginRegistry {
 					await executeLoadedHook(
 						hook,
 						eventType as unknown as HookEventType,
-						buildHookInput(eventType as unknown as HookEventType, payload),
+						buildHookInput(eventType as unknown as HookEventType, {
+							...payload,
+							...(result.updated_input
+								? { tool_input: result.updated_input }
+								: {}),
+						}),
 						this.hookExecution,
 					),
 				),
@@ -555,19 +562,35 @@ export class PluginRegistry {
 			"PostCompact",
 		].includes(eventType);
 		const matches = (hook: import("../hooks/index.ts").LoadedHook) =>
-			hook.eventType === eventType &&
-			(!usesMatcher || matcherMatches(hook.definition.matcher, matcherValue));
-		if (settings.disabled) return [];
+			(eventType === "*" || hook.eventType === eventType) &&
+			(!usesMatcher ||
+				matcherMatches(
+					hook.definition.matcher,
+					compatibilityMatcherValue(hook, matcherValue),
+				));
 		for (const [pluginId, inst] of await this.allInstalls()) {
-			if (!this.isEnabled(inst) || !(await isDir(inst.installPath))) continue;
+			if (!(await isDir(inst.installPath))) continue;
 			for (const hook of await loadPluginHooks(inst.installPath, pluginId)) {
-				if (matches(hook)) hooks.push(hook);
+				hooks.push({
+					...hook,
+					disabledReason: this.isEnabled(inst) ? undefined : "plugin disabled",
+				});
 			}
 		}
 		for (const hook of settings.hooks) {
-			if (matches(hook)) hooks.push(hook);
+			hooks.push(hook);
 		}
-		return hooks;
+		registerLoadedHooks(hooks, `configured:${cwd}`, settings.disabled);
+		return settings.disabled && eventType !== "*"
+			? []
+			: hooks.filter(
+					hook => (eventType === "*" || !hook.disabledReason) && matches(hook),
+				);
+	}
+
+	async inspectHooks(cwd = process.cwd()) {
+		const hooks = await this.getHooks("*", "", cwd);
+		return { hooks, errors: this.hookLoadErrors };
 	}
 
 	private async installFromLocal(

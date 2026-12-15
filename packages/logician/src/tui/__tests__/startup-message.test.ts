@@ -11,10 +11,12 @@ test("startup summary is compact and deterministic", () => {
 	const message = formatStartupMessage(state, options);
 	expect(formatStartupMessage(state, options)).toBe(message);
 	const plain = stripVTControlCharacters(message);
-	expect(plain.split("\n")).toHaveLength(6);
-	expect(plain).toContain("logician · local-model");
-	expect(plain).toContain("/ commands · @ files · ! bash · $ Python");
-	expect(plain).toContain("MCP deferred · web search off");
+	expect(plain.split("\n")).toHaveLength(7);
+	expect(plain).toContain("◆ Logician  ·  local-model");
+	expect(plain).toContain("/ commands   @ files   ! bash   $ Python");
+	expect(plain).toContain("MCP deferred");
+	expect(plain).toContain("/sessions resume");
+	expect(plain).not.toMatch(/0 plugins|0 skills|0 hooks|web search off/);
 });
 
 test("startup summary preserves integration notices and hook messages", () => {
@@ -50,4 +52,21 @@ test("startup summary preserves integration notices and hook messages", () => {
 	);
 	expect(fallback).toContain("Startup hook 1");
 	expect(fallback).toContain("Legacy context");
+});
+
+test("large skill catalogs leave room for keyboard help", () => {
+	initTheme("dark");
+	const text = stripVTControlCharacters(
+		formatStartupMessage(
+			{
+				loaded_skills: Array.from({ length: 100 }, (_, i) => ({
+					slash_name: `tool-${i}`,
+				})),
+			},
+			options,
+		),
+	);
+	expect(text).toContain("100 skills");
+	expect(text).not.toContain("/tool-");
+	expect(text).toContain("Ctrl+P act/plan");
 });

@@ -7,6 +7,7 @@ import type {
 } from "../../contracts/config.ts";
 import type { AgentEvent } from "../../contracts/messages.ts";
 import type { LLMBackend } from "../../providers/backend.ts";
+import { isAutomaticModel } from "../../providers/model-discovery.ts";
 
 export interface HarnessModelControllerOptions {
 	backend: LLMBackend;
@@ -29,7 +30,8 @@ export class HarnessModelController {
 	}
 
 	get model(): string {
-		return this.options.configuration.current.model;
+		const configured = this.options.configuration.current.model;
+		return isAutomaticModel(configured) ? this.activeBackend.model : configured;
 	}
 
 	get baseUrl(): string {
@@ -48,10 +50,9 @@ export class HarnessModelController {
 	}
 
 	setEndpoint(model: string, baseUrl: string): void {
+		const backend = this.resolveBackend(model, baseUrl);
 		this.options.configuration.update({ model, baseUrl });
-		this.activeBackend =
-			this.activeBackend.withEndpoint?.(model, baseUrl) ??
-			this.activeBackend.withModel(model);
+		this.activeBackend = backend;
 	}
 
 	setModels(models: AgentModelConfig[]): void {
@@ -69,6 +70,7 @@ export class HarnessModelController {
 			direction,
 		);
 		if (!result.didCycle) return result.model;
+		const backend = this.resolveBackend(result.model, result.baseUrl);
 		this.options.configuration.update({
 			baseUrl: result.baseUrl,
 			model: result.model,
@@ -76,6 +78,7 @@ export class HarnessModelController {
 				? { thinkingLevel: result.thinkingLevel }
 				: {}),
 		});
+		this.activeBackend = backend;
 		if (result.thinkingLevelClamped) {
 			this.options.emit({
 				type: "thinking_level_clamped",
@@ -83,9 +86,6 @@ export class HarnessModelController {
 				reason: `Model ${result.model} does not support ${currentLevel} thinking level`,
 			});
 		}
-		this.activeBackend =
-			this.activeBackend.withEndpoint?.(result.model, result.baseUrl) ??
-			this.activeBackend.withModel(result.model);
 		this.options.persistModel(result.model);
 		this.options.emit({
 			type: "model_cycle",
@@ -121,10 +121,7 @@ export class HarnessModelController {
 		const config = this.options.configuration.current;
 		const oldModel = config.model;
 		const baseUrl = resolveModelUrl(config.models, model, config.baseUrl);
-		this.options.configuration.update({ model, baseUrl });
-		this.activeBackend =
-			this.activeBackend.withEndpoint?.(model, baseUrl) ??
-			this.activeBackend.withModel(model);
+		this.setEndpoint(model, baseUrl);
 		this.options.persistModel(model);
 		this.options.emit({
 			type: "model_cycle",
@@ -132,5 +129,12 @@ export class HarnessModelController {
 			fromModel: oldModel,
 			thinkingLevel: config.thinkingLevel,
 		});
+	}
+	/** Construct first: provider errors cannot partially publish a model change. */
+	private resolveBackend(model: string, baseUrl: string): LLMBackend {
+		return (
+			this.activeBackend.withEndpoint?.(model, baseUrl) ??
+			this.activeBackend.withModel(model)
+		);
 	}
 }

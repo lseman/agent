@@ -74,23 +74,10 @@ export async function prepareToolCalls(
 			args,
 		});
 
-		let permissionDenial: string | undefined;
-		if (
-			!signal?.aborted &&
-			prepared.error === undefined &&
-			before?.content === undefined &&
-			options.permissions
-		) {
-			permissionDenial = await evaluatePermission(
-				options.permissions,
-				options.onPermissionRequest,
-				prepared.call,
-				args,
-				registry.get(prepared.call.name),
-				emit,
-				signal,
-			);
-		}
+		const permissionDenial =
+			prepared.error === undefined && before?.content === undefined
+				? await evaluatePermission(options, prepared.call, args)
+				: undefined;
 
 		const immediateContent =
 			before?.content ??

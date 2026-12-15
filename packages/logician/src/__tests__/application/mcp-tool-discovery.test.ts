@@ -229,7 +229,7 @@ for (const boundary of ["load", "addTool", "contextChanged"] as const) {
 	});
 }
 
-test("router prewarm observes discovery failure and stops its loading indicator", async () => {
+test("router construction stays idle and explicit discovery preserves failure identity", async () => {
 	const previous = process.env.LOGICIAN_MCP;
 	delete process.env.LOGICIAN_MCP;
 	const marker = new Error("prewarm transport failed");
@@ -255,17 +255,13 @@ test("router prewarm observes discovery failure and stops its loading indicator"
 	});
 	try {
 		await new Promise(resolve => setImmediate(resolve));
+		expect(router.hasMcpLoadStarted()).toBe(false);
+		expect(load).not.toHaveBeenCalled();
+		await expect(router.loadMcpToolsOnce()).rejects.toBe(marker);
 		expect(router.hasMcpLoadStarted()).toBe(true);
 		expect(router.isMcpLoading()).toBe(false);
 		expect(router.isMcpLoaded()).toBe(false);
-		expect(
-			events.some(
-				event =>
-					event.type === "notice" &&
-					event.label === "MCP" &&
-					event.text.includes(marker.message),
-			),
-		).toBe(true);
+		expect(events).toEqual([]);
 		await expect(router.loadMcpToolsOnce()).rejects.toBe(marker);
 		expect(load).toHaveBeenCalledTimes(1);
 	} finally {

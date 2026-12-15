@@ -153,7 +153,7 @@ bun start -- doctor --json
 - Add focused instructions and workflows with [`SKILL.md`](docs/guides/skills.md) files.
 - Package skills, hooks, commands, and integrations as [plugins](docs/guides/plugins.md).
 - Connect external tools through [MCP](docs/guides/mcp.md).
-- Use native extension events and lifecycle hooks to customize runtime behavior.
+- [Try your first hook](docs/guides/hooks.md) with `logician hooks init`, test the generated fixture, and manage live handlers with `/hooks`.
 
 ## Keyboard shortcuts
 

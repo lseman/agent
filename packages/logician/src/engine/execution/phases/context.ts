@@ -1,10 +1,9 @@
-// Context.
-
 import { resolveModelContextWindow } from "../../configuration/models.ts";
 import { toMessages } from "../../context/compaction/engine/index.ts";
 import type {
 	AgentMessage,
 	CompactableMessage,
+	Message,
 } from "../../contracts/messages.ts";
 import { estimateChatPayloadTokens } from "../../providers/messages.ts";
 import { compactLoopContext } from "../context/compaction.ts";
@@ -31,17 +30,10 @@ export async function manageContextBudget(
 			? reportedTokens
 			: await estimateChatPayloadTokens(
 					ctx.messages,
-					ctx.registry.toToolDefinitions(),
+					ctx.registry.toToolDefinitions(ctx.turn.toolChoice),
 					ctx.tokenEncoding,
 				);
-	// The effective window follows the active model: the per-model cap when
-	// configured for it (model cycling mutates config mid-run), otherwise
-	// the global setting.
-	const effectiveContextWindow = resolveModelContextWindow(
-		ctx.config.models,
-		ctx.config.model,
-		ctx.config.contextWindowTokens,
-	);
+	const effectiveContextWindow = activeWindow(ctx);
 	await ctx.emit({
 		type: "context_update",
 		tokens: contextTokens,
@@ -53,58 +45,68 @@ export async function manageContextBudget(
 		prefixDivergedAt: ctx.turn.prefixStability?.divergedAt,
 		prefixRewritten: ctx.turn.prefixStability?.rewritten,
 	});
-	if (effectiveContextWindow) {
-		const budgetResult = ctx.outputGuard?.processResponse(
-			contextTokens,
-			effectiveContextWindow,
-		);
-		// budget_exhausted is a harder threshold than proactive compaction's
-		// (95% vs 80%) — if we're here, proactive compaction already failed
-		// to keep up (e.g. cooldown window, or a single oversized turn).
-		// Compact immediately rather than waiting for the next request to
-		// fail with context_full.
-		if (budgetResult?.action === "budget_exhausted") {
-			const compacted = await compactLoopContext(
-				ctx.config,
-				ctx.messages as CompactableMessage[],
-				{
-					triggerTokens: 0,
-					targetTokens: Math.floor(effectiveContextWindow * 0.75),
-				},
-			);
-			const abort = await checkRunAbort(ctx);
-			if (abort.kind !== "continue") return abort;
-			if (compacted.changed) {
-				ctx.messages = withSystemPrompt(
-					ctx.context.systemPrompt,
-					toMessages(compacted.messages),
-				);
-				ctx.contextWasCompacted = true;
-				await ctx.config.onContextCompacted?.(ctx.messages);
-				// Sync the append-only log with the compacted result.
-				ctx.appendOnlyContext.resetSyncCursor();
-				ctx.appendOnlyContext.syncMessages(
-					compacted.messages as AgentMessage[],
-				);
-				await ctx.emit({
-					type: "context_update",
-					tokens: compacted.tokensAfter,
-					maxTokens: effectiveContextWindow,
-					compacted: true,
-				});
-				await intervene(ctx, {
-					kind: "compaction",
-					cause: "budget_exhausted",
-					detector: "context_budget",
-					message: `Context compacted from ${compacted.tokensBefore} to ${compacted.tokensAfter} tokens.`,
-					iteration: ctx.iteration,
-					counters: {
-						tokensBefore: compacted.tokensBefore,
-						tokensAfter: compacted.tokensAfter,
-					},
-				});
-			}
-		}
+
+	if (
+		effectiveContextWindow &&
+		ctx.outputGuard?.processResponse(contextTokens, effectiveContextWindow)
+			.action === "budget_exhausted"
+	)
+		return compactTurnContext(ctx, "budget_exhausted", effectiveContextWindow);
+	return CONTINUE;
+}
+
+function activeWindow({ config }: TurnContext) {
+	return resolveModelContextWindow(
+		config.models,
+		config.model,
+		config.contextWindowTokens,
+	);
+}
+
+export async function installCompactedMessages(
+	ctx: TurnContext,
+	messages: Message[],
+) {
+	ctx.messages = withSystemPrompt(ctx.context.systemPrompt, messages);
+	ctx.appendOnlyContext.resetSyncCursor();
+	ctx.appendOnlyContext.syncMessages(ctx.messages as AgentMessage[]);
+	await ctx.config.onContextCompacted?.(ctx.messages);
+}
+
+/** A provider overflow needs a smaller retry. Proactive compaction can be skipped. */
+export async function compactTurnContext(
+	ctx: TurnContext,
+	cause: "context_full" | "budget_exhausted",
+	window = activeWindow(ctx),
+): Promise<PhaseOutcome> {
+	const retry = cause === "context_full";
+	const { changed, messages, tokensBefore, tokensAfter } =
+		await compactLoopContext(ctx.config, ctx.messages as CompactableMessage[], {
+			triggerTokens: 0,
+			targetTokens: window ? Math.floor(window * 0.75) : undefined,
+		});
+	if (ctx.config.signal?.aborted) return checkRunAbort(ctx);
+	if (!changed) {
+		if (!retry) return CONTINUE;
+		const summary =
+			"Context compaction could not reduce the active transcript.";
+		await ctx.emit({ type: "error", message: summary });
+		return { kind: "finish", status: "failed", summary, source: "runtime" };
 	}
+	await installCompactedMessages(ctx, toMessages(messages));
+	await ctx.emit({
+		type: "context_update",
+		tokens: tokensAfter,
+		maxTokens: window,
+		compacted: true,
+	});
+	await intervene(ctx, {
+		kind: "compaction",
+		cause,
+		detector: retry ? "provider_retry" : "context_budget",
+		message: `Context compacted from ${tokensBefore} to ${tokensAfter} tokens${retry ? " before retrying" : ""}.`,
+		iteration: ctx.iteration,
+		counters: { tokensBefore, tokensAfter },
+	});
 	return CONTINUE;
 }

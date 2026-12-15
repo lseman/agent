@@ -4,6 +4,7 @@ import {
 	resolveModelUrl,
 } from "../../engine/configuration/models.ts";
 import type { AgentConfig, AgentModelConfig } from "../../engine/index.ts";
+import { isAutomaticModel } from "../../engine/providers/model-discovery.ts";
 
 export interface ModelOption {
 	key: string;
@@ -57,7 +58,11 @@ export class ModelSelector {
 				name: option.name,
 				model: option.model,
 				url,
-				active: option.model === this.current() && url === this.baseUrl(),
+				active:
+					(option.model === this.current() ||
+						(isAutomaticModel(option.model) &&
+							isAutomaticModel(this.config().model))) &&
+					url === this.baseUrl(),
 				contextWindow: option.contextWindow,
 			};
 		});
@@ -66,9 +71,9 @@ export class ModelSelector {
 	selectOption(key: string): { model: string; url: string } | null {
 		const option = this.options().find(candidate => candidate.key === key);
 		if (!option) return null;
+		this.session()?.models.setEndpoint(option.model, option.url);
 		this.config().model = option.model;
 		this.config().baseUrl = option.url;
-		this.session()?.models.setEndpoint(option.model, option.url);
 		return { model: option.model, url: option.url };
 	}
 

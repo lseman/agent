@@ -112,7 +112,7 @@ export function renderListItem(item: ListItem, innerWidth: number): string {
 	if (isSelected) {
 		left += `${getSelectedFg()}${BOLD}${item.label}${RESET}`;
 	} else {
-		const labelColor = item.dim ? DIM : "";
+		const labelColor = item.dim ? getMuted() : theme.fgRaw("text");
 		left += `${labelColor}${item.label}${RESET}`;
 	}
 	if (item.current) {
@@ -121,9 +121,7 @@ export function renderListItem(item: ListItem, innerWidth: number): string {
 
 	let right = item.metadata ?? "";
 	if (right) {
-		right = isSelected
-			? `${getActive()}${right}${RESET}`
-			: `${DIM}${right}${RESET}`;
+		right = theme.fg(isSelected ? "text" : "muted", right);
 	}
 
 	const leftVisible = visibleWidth(left);
@@ -132,7 +130,8 @@ export function renderListItem(item: ListItem, innerWidth: number): string {
 	const content = right ? `${left}${" ".repeat(gap)}${right}` : left;
 	const padRight = Math.max(0, innerWidth - visibleWidth(content));
 
-	return `${" ".repeat(pad)}${content}${" ".repeat(padRight + pad)}`;
+	const row = `${" ".repeat(pad)}${content}${" ".repeat(padRight + pad)}`;
+	return row;
 }
 
 // ── Render a question display ───────────────────────────────────────────────
@@ -254,13 +253,13 @@ export interface ListPopupFrameOptions {
 /** Renders the shared top-rule/title/separator/body/bottom-bar/bottom-rule frame used by list popups. */
 export function renderListPopupFrame(opts: ListPopupFrameOptions): string[] {
 	const headerFg = getHeaderFg();
-	const border = theme.fg("borderMuted", "");
+	const border = theme.fgRaw("borderMuted");
 	const lines: string[] = [];
 	const framed = (content = ""): string => {
 		const clipped = clampLineToWidth(content, Math.max(1, opts.popupWidth - 2));
 		return `${border}│${RESET}${clipped}${" ".repeat(
 			Math.max(0, opts.popupWidth - 2 - visibleWidth(clipped)),
-		)}${border}│${RESET}`;
+		)}${RESET}${border}│${RESET}`;
 	};
 
 	lines.push(

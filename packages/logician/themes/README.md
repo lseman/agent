@@ -1,5 +1,12 @@
 # TUI palettes
 
+Open `/theme` to preview palettes. The six dots show the prompt, assistant,
+reasoning, success, warning, and error colors from left to right. Use the
+arrow keys to choose a theme and Enter to apply it. Esc closes the picker.
+
+The default dark and light themes pair blue prompts with coral assistant
+labels and violet reasoning. Both keep your terminal's background color.
+
 Each bundled theme defines its own speaker accents, reasoning color, syntax
 colors, input border, and separate code and tool surfaces. Light themes use dark
 ink on pale surfaces; dark themes retain their namesake palette with readable
@@ -7,7 +14,7 @@ secondary text and visible borders.
 
 The composer uses `inputBarBorder` for both horizontal rules, `prompt` for the
 prompt glyph, and `inputText` / `inputPlaceholder` for its content. Bundled
-palettes coordinate the rules, prompt, and `userLabel` with a signature accent.
+palettes use neutral gray rules and reserve accent colors for the prompt and `userLabel`.
 These colors update immediately when switching themes, including Bash/Python
 mode colors in multiline input. Custom themes can set each token independently;
 `inputBarBorder` falls back to `border` when omitted.

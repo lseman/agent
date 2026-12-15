@@ -16,6 +16,29 @@ export function configurePluginRuntimeEnv(env: NodeJS.ProcessEnv): void {
 	) as NodeJS.ProcessEnv;
 }
 
+/** Bind plugin operations to one runtime; later standalone configuration cannot redirect them. */
+export function createPluginRuntime(env: NodeJS.ProcessEnv = {}) {
+	const environment = Object.freeze({ ...process.env, ...env });
+	return {
+		command: (
+			action: string,
+			args: string[],
+			options: HookExecutionOptions = {},
+		) => runPluginBackend(action, args, { ...options, env: environment }),
+		sessionStart: (
+			payload: Parameters<typeof runSessionStartHooks>[0],
+			options: HookExecutionOptions = {},
+		) => runSessionStartHooks(payload, { ...options, env: environment }),
+		hook: (
+			event: string,
+			payload: Record<string, unknown> = {},
+			options: HookExecutionOptions = {},
+		) => runHookEvent(event, payload, { ...options, env: environment }),
+	};
+}
+
+export type PluginRuntime = ReturnType<typeof createPluginRuntime>;
+
 export function splitPluginArgs(input: string): string[] {
 	const args: string[] = [];
 	let current = "";

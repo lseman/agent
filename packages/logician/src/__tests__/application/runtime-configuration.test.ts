@@ -50,15 +50,11 @@ function createRuntimeConfiguration(hasSession = true) {
 	const compaction = { enabled: true };
 	const session = new FakeSession();
 	const tools = new FakeTools();
-	const backendLevels: string[] = [];
 	const events: RuntimeEvent[] = [];
 	let legroomCloses = 0;
 	let legroomEnabled = true;
 	const runtime = new RuntimeConfiguration({
 		config,
-		backend: {
-			setDefaultThinkingLevel: level => backendLevels.push(level),
-		},
 		session: () => (hasSession ? session : null),
 		sessionId: () => "session-1",
 		tools,
@@ -81,7 +77,6 @@ function createRuntimeConfiguration(hasSession = true) {
 		config,
 		session,
 		tools,
-		backendLevels,
 		events,
 		legroomCloses: () => legroomCloses,
 	};
@@ -98,13 +93,12 @@ describe("RuntimeConfiguration", () => {
 		expect(state.session.patches).toEqual([]);
 	});
 
-	test("propagates model settings to config, session, and backend", () => {
+	test("propagates model settings through config and the live session", () => {
 		const state = createRuntimeConfiguration();
 		state.runtime.update({ thinkingLevel: "high", temperature: 0.2 });
 		expect(state.config.thinkingLevel).toBe("high");
 		expect(state.config.temperature).toBe(0.2);
 		expect(state.session.thinkingLevels).toEqual(["high"]);
-		expect(state.backendLevels).toEqual(["high"]);
 		expect(state.session.patches).toContainEqual({ temperature: 0.2 });
 	});
 
@@ -247,7 +241,6 @@ test("invalid mixed settings patches have no configuration or capability side ef
 		expect(state.config).toEqual(before);
 		expect(state.session.patches).toEqual([]);
 		expect(state.session.thinkingLevels).toEqual([]);
-		expect(state.backendLevels).toEqual([]);
 		expect(state.events).toEqual([]);
 		expect(state.tools.graphician).toEqual([]);
 	}

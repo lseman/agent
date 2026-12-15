@@ -3,36 +3,22 @@ import { TurnOrchestrator } from "../../application/lifecycle/turn-orchestrator.
 import type { RuntimeEvent } from "../../engine/contracts/events.ts";
 
 describe("TurnOrchestrator", () => {
-	test("orders prerequisites while keeping MCP discovery non-blocking", async () => {
+	test("joins the runtime lifecycle before admitting a turn", async () => {
 		const calls: string[] = [];
-		let releaseMcp: () => void = () => {};
-		const mcp = new Promise<void>(resolve => {
-			releaseMcp = resolve;
-		});
 		const turns = new TurnOrchestrator({
-			extensionsReady: async () => {
-				calls.push("extensions");
+			initialize: async () => {
+				calls.push("initialize");
+				return true;
 			},
 			hasSession: () => false,
 			steer: () => {},
 			emit: () => {},
-			ensureStartup: async () => {
-				calls.push("startup");
-			},
-			isMcpLoaded: () => false,
-			loadMcp: () => {
-				calls.push("mcp");
-				return mcp;
-			},
-			reportMcpError: () => {},
 			runTurn: async message => {
 				calls.push(`turn:${message}`);
 			},
 		});
-
 		await turns.submit("hello");
-		expect(calls).toEqual(["extensions", "startup", "mcp", "turn:hello"]);
-		releaseMcp();
+		expect(calls).toEqual(["initialize", "turn:hello"]);
 	});
 
 	test("routes a concurrent submission to steering", async () => {
@@ -43,14 +29,10 @@ describe("TurnOrchestrator", () => {
 		const steered: string[] = [];
 		const events: RuntimeEvent[] = [];
 		const turns = new TurnOrchestrator({
-			extensionsReady: async () => {},
+			initialize: async () => true,
 			hasSession: () => true,
 			steer: message => steered.push(message),
 			emit: event => events.push(event),
-			ensureStartup: async () => {},
-			isMcpLoaded: () => true,
-			loadMcp: async () => {},
-			reportMcpError: () => {},
 			runTurn: () => activeTurn,
 		});
 
@@ -74,14 +56,10 @@ function cancellableTurns(
 ) {
 	const started: string[] = [];
 	const turns = new TurnOrchestrator({
-		extensionsReady: async () => {},
+		initialize: async () => true,
 		hasSession: () => false,
 		steer: () => {},
 		emit: () => {},
-		ensureStartup: async () => {},
-		isMcpLoaded: () => true,
-		loadMcp: async () => {},
-		reportMcpError: () => {},
 		runTurn: async message => {
 			started.push(message);
 		},
@@ -92,7 +70,12 @@ function cancellableTurns(
 
 test("cancellation during extension loading settles promptly and cannot start later", async () => {
 	const extensions = Promise.withResolvers<void>();
-	const state = cancellableTurns({ extensionsReady: () => extensions.promise });
+	const state = cancellableTurns({
+		initialize: async () => {
+			await extensions.promise;
+			return true;
+		},
+	});
 	const pending = state.turns.submit("obsolete");
 	expect(state.turns.isActive()).toBe(true);
 	await state.turns.cancel();
@@ -136,9 +119,10 @@ test("cancellation during plugin startup prevents prompt admission", async () =>
 	const entered = Promise.withResolvers<void>();
 	const startup = Promise.withResolvers<void>();
 	const state = cancellableTurns({
-		ensureStartup: () => {
+		initialize: async () => {
 			entered.resolve();
-			return startup.promise;
+			await startup.promise;
+			return true;
 		},
 	});
 	const pending = state.turns.submit("obsolete");
@@ -183,4 +167,11 @@ test("shutdown closes admission before draining the active turn", async () => {
 		"stopped accepting messages",
 	);
 	expect(state.started).toEqual([]);
+});
+
+test("invalidated initialization cannot admit a message", async () => {
+	const state = cancellableTurns({ initialize: async () => false });
+	await state.turns.submit("obsolete");
+	expect(state.started).toEqual([]);
+	expect(state.turns.isActive()).toBe(false);
 });

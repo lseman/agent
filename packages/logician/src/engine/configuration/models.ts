@@ -4,6 +4,11 @@
 import type { AgentModelConfig, ThinkingLevel } from "../contracts/config.ts";
 import { THINKING_LEVELS } from "../contracts/config.ts";
 
+/** Empty identifiers and `auto` mean endpoint-owned model selection. */
+export function isAutomaticModel(model: string): boolean {
+	return !model.trim() || model.trim().toLowerCase() === "auto";
+}
+
 /** Clamp an arbitrary string to a known ThinkingLevel, defaulting to "off". */
 export function clampThinkingLevel(level: string): ThinkingLevel {
 	const idx = THINKING_LEVELS.indexOf(level as ThinkingLevel);
@@ -81,22 +86,31 @@ export function cycleModel(
 		return noop;
 	}
 
-	const cycleModels: Array<{ name: string; model: string }> =
+	const cycleModels: Array<{ name: string; model: string; url: string }> =
 		configuredModels.map(m => ({
 			name: m.name,
 			model: m.model,
+			url: m.url || currentBaseUrl,
 		}));
 
-	const currentInList = cycleModels.some(m => m.model === currentModel);
+	const matchesCurrent = (entry: { model: string; url: string }) =>
+		entry.model === currentModel &&
+		(!isAutomaticModel(currentModel) ||
+			entry.url.replace(/\/+$/, "") === currentBaseUrl.replace(/\/+$/, ""));
+	const currentInList = cycleModels.some(matchesCurrent);
 	if (!currentInList) {
-		cycleModels.unshift({ name: currentModel, model: currentModel });
+		cycleModels.unshift({
+			name: currentModel,
+			model: currentModel,
+			url: currentBaseUrl,
+		});
 	}
 
 	if (cycleModels.length <= 1) {
 		return noop;
 	}
 
-	const currentIndex = cycleModels.findIndex(m => m.model === currentModel);
+	const currentIndex = cycleModels.findIndex(matchesCurrent);
 	const nextIndex =
 		direction === "forward"
 			? (currentIndex + 1) % cycleModels.length
@@ -104,7 +118,7 @@ export function cycleModel(
 	const next = cycleModels[nextIndex];
 	const model = next?.model ?? currentModel;
 
-	const targetUrl = resolveModelUrl(configuredModels, model, currentBaseUrl);
+	const targetUrl = next?.url ?? currentBaseUrl;
 
 	const currentLevel = currentThinkingLevel ?? "off";
 	const clampedLevel = clampThinkingLevel(currentLevel);

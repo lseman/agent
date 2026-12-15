@@ -1,4 +1,4 @@
-import { visibleWidth } from "../../terminal/core.ts";
+import { clampLineToWidth, visibleWidth } from "../../terminal/core.ts";
 import { theme } from "../../terminal/theme.ts";
 
 // Compact session summary rendered verbatim by the transcript banner renderer.
@@ -44,8 +44,6 @@ export function formatStartupMessage(
 	const searchEnabled =
 		state.web_search_enabled === true ||
 		(Array.isArray(state.tools) && state.tools.includes("web_search"));
-	const searchState = searchEnabled ? "on" : "off";
-
 	const termCols = process.stdout.columns || 80;
 	const width = Math.max(1, termCols - 6);
 	const accent = theme.fgRaw("accent");
@@ -53,24 +51,45 @@ export function formatStartupMessage(
 	const err = theme.fgRaw("error");
 	const styledLines = (text: string, style: string): string[] =>
 		wrapPlain(text, width).map(line => `${style}${line}${RESET}`);
+	const name = agent === "logician" ? "Logician" : agent;
+	const title = `${theme.fg("accent", "◆")} ${theme.fg("header", BOLD + name)}`;
+	const workspace = process.cwd().split(/[\\/]/).filter(Boolean).at(-1);
+	const meta = [
+		workspace,
+		options.project === "-" || options.project === workspace
+			? ""
+			: options.project,
+		`${options.themeName} theme`,
+	].filter(Boolean);
+	const integrations = [
+		pluginCount && `${pluginCount} plugin${pluginCount === 1 ? "" : "s"}`,
+		skills.length && `${skills.length} skill${skills.length === 1 ? "" : "s"}`,
+		hookCount && `${hookCount} hook${hookCount === 1 ? "" : "s"}`,
+		(state.mcp_loading ||
+			state.mcp_deferred ||
+			mcpServerCount ||
+			mcpToolCount) &&
+			mcpState,
+		searchEnabled && "web search",
+	].filter(Boolean);
+	const heading = `${title}  ${theme.fg("dim", "·")}  ${theme.fg("muted", model)}`;
 	const out = [
-		...styledLines(`${agent} · ${model}`, `${accent}${BOLD}`),
-		...styledLines(`${options.project} · ${options.themeName} theme`, muted),
-		...styledLines("/ commands · @ files · ! bash · $ Python", muted),
-		...styledLines(
-			`${pluginCount} plugins · ${skills.length} skills · ${hookCount} hooks`,
-			muted,
-		),
-		...styledLines(`${mcpState} · web search ${searchState}`, muted),
+		visibleWidth(heading) <= width ? heading : title,
+		...(visibleWidth(heading) > width
+			? styledLines(model, muted).map(line => `  ${line}`)
+			: []),
+		...styledLines(meta.join("  ·  "), muted).map(line => `  ${line}`),
 	];
-	if (skills.length) {
+	if (integrations.length)
 		out.push(
-			...styledLines(
-				skills.map(skill => `/${skill.slashName}`).join(" "),
-				muted,
-			),
+			...styledLines(integrations.join(" · "), muted).map(line => `  ${line}`),
 		);
+	// Large catalogs stay in slash completion instead of filling the first screen.
+	if (skills.length > 0 && skills.length <= 4) {
+		const names = skills.map(skill => `/${skill.slashName}`).join("  ");
+		if (visibleWidth(names) <= width) out.push(`  ${theme.fg("dim", names)}`);
 	}
+	out.push("", ...startupShortcuts(width));
 	for (const notice of [...errors, ...mcpErrors]) {
 		out.push(...styledLines(`Notice: ${notice}`, err));
 	}
@@ -96,6 +115,37 @@ export function formatStartupMessage(
 	}
 
 	return BANNER_PREFIX + out.join("\n");
+}
+
+/** Fit each shortcut as a unit so a key never wraps away from its action. */
+function startupShortcuts(width: number): string[] {
+	const rows: string[] = [];
+	for (const group of [
+		[
+			["/", "commands"],
+			["@", "files"],
+			["!", "bash"],
+			["$", "Python"],
+		],
+		[
+			["/sessions", "resume"],
+			["/help", "keys"],
+			["Ctrl+P", "act/plan"],
+			["Ctrl+M", "inference"],
+		],
+	]) {
+		let row = "";
+		for (const [key, label] of group) {
+			const item = `${theme.fg("accent", BOLD + key)} ${theme.fg("muted", label)}`;
+			if (row && visibleWidth(row) + 3 + visibleWidth(item) > width) {
+				rows.push(`  ${row}`);
+				row = "";
+			}
+			row += (row ? "   " : "") + clampLineToWidth(item, width) + RESET;
+		}
+		rows.push(`  ${row}`);
+	}
+	return rows;
 }
 
 /** Naive word wrap for plain (unstyled) text. */

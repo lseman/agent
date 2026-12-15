@@ -1,11 +1,16 @@
 // ── Configurable Footer — layout & render engine ───────────────────────────
 // Takes a config (per-widget enable/align/row/position) + WidgetData[], groups
-// and produces the exact string[] output the TUI expects, joined with · separators.
+// and produces the exact string[] output the TUI expects, aligned to terminal cells.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { sanitizeTerminalText } from "../rendering/terminal-sanitize.ts";
-import { type Component, DIM, RESET, visibleWidth } from "../terminal/core.ts";
+import {
+	type Component,
+	clampLineToWidth,
+	RESET,
+	visibleWidth,
+} from "../terminal/core.ts";
 import { theme } from "../terminal/theme.ts";
 import {
 	type ContributedWidget,
@@ -256,8 +261,7 @@ function layoutWidgets(
  *  Render — produce final output lines from grouped widgets
  * ════════════════════════════════════════════════════════════════════════════ */
 
-const SEP = ` ${DIM}·${RESET} `;
-const SEP_WIDTH = 2;
+const SEP = "  ";
 const ANSI_RE = new RegExp(
 	`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`,
 	"g",
@@ -266,11 +270,13 @@ const ANSI_RE = new RegExp(
 function renderWidget(
 	widget: GroupedWidget,
 	config: FooterConfig,
-	allocatedWidth?: number,
+	compact = false,
 ): string {
 	const style = config.widgetStyles[widget.data.id];
 	const iconColor = style?.iconColor ?? config.defaultIconColor ?? "dim";
-	let text = widget.data.text;
+	let text = compact
+		? (widget.data.compactText ?? widget.data.text)
+		: widget.data.text;
 	const textColor =
 		style?.textColor ??
 		(!text.includes("\x1b[") ? config.defaultTextColor : undefined);
@@ -281,182 +287,109 @@ function renderWidget(
 		? `${theme.fg(iconColor, widget.data.icon)} `
 		: "";
 	const rendered = `${icon}${text}`;
-	const minimum = Math.max(widget.layout.minWidth ?? 0, allocatedWidth ?? 0);
+	const minimum = widget.layout.minWidth ?? 0;
 	return rendered + " ".repeat(Math.max(0, minimum - visibleWidth(rendered)));
 }
 
-function joinWidgets(
-	widgets: GroupedWidget[],
-	config: FooterConfig,
-	allocations = new Map<string, number>(),
-): string {
-	return widgets
-		.map(widget => renderWidget(widget, config, allocations.get(widget.id)))
-		.join(SEP);
-}
+// Lower numbers survive longer. Keep the operating mode and context visible
+// even when a long model identifier would otherwise consume the entire row.
+const priority: Partial<Record<WidgetId, number>> = {
+	phase: 0,
+	"context-bar": 1,
+	permission: 2,
+	"runtime-status": 3,
+	model: 4,
+	goal: 5,
+	thinking: 6,
+	branch: 7,
+	location: 8,
+	"execution-profile": 9,
+	"virtual-env": 10,
+	"inference-mode": 11,
+	mcp: 12,
+	"token-flow": 13,
+	"cache-read": 14,
+	sandbox: 15,
+	rtk: 16,
+	legroom: 17,
+};
 
 function renderGroupedRow(
 	group: GroupedWidget[],
 	width: number,
 	config: FooterConfig,
 ): string {
-	const visibleWidgets = [...group];
-	let parts = visibleWidgets.map(widget => renderWidget(widget, config));
-	let line = parts.join(SEP);
+	if (width <= 0 || !group.length) return "";
+	// Reserve room for compact essentials first. Expand in priority order,
+	// then use spare cells for telemetry. Paint in the configured order.
+	const candidates = group.map(widget => {
+		const full = renderWidget(widget, config);
+		const compact = widget.data.compactText
+			? renderWidget(widget, config, true)
+			: full;
+		const fullSize = visibleWidth(full);
+		const compactSize = compact === full ? fullSize : visibleWidth(compact);
+		return {
+			widget,
+			full,
+			fullSize,
+			text: compactSize < fullSize ? compact : full,
+			size: Math.min(compactSize, fullSize),
+			rank: priority[widget.id] ?? 18,
+			shown: false,
+		};
+	});
+	const ranked = [...candidates].sort((a, b) => a.rank - b.rank);
+	if (ranked[0].size > width)
+		return clampLineToWidth(ranked[0].text, width) + RESET;
 
-	// Match the legacy footer's width behavior: optional sections disappear as
-	// whole units, so ANSI sequences and labels are never clipped midway.
-	const retentionPriority: Partial<Record<WidgetId, number>> = {
-		phase: 0,
-		model: 1,
-		"context-bar": 2,
-		location: 3,
-		"virtual-env": 3,
-		branch: 3,
-		thinking: 4,
-		"cache-read": 6,
-		"token-flow": 7,
-		goal: 8,
-		"inference-mode": 9,
-		mcp: 10,
-		sandbox: 11,
-		"execution-profile": 12,
-		permission: 13,
-		rtk: 14,
-		legroom: 15,
-	};
-	while (visibleWidth(line) > width && visibleWidgets.length > 3) {
-		let dropIndex = -1;
-		let lowestPriority = -1;
-		for (let i = 0; i < visibleWidgets.length; i++) {
-			const priority = retentionPriority[visibleWidgets[i].data.id] ?? 100;
-			if (priority > lowestPriority) {
-				lowestPriority = priority;
-				dropIndex = i;
-			}
-		}
-		if (dropIndex < 0 || lowestPriority <= 2) break;
-		visibleWidgets.splice(dropIndex, 1);
-		parts = visibleWidgets.map(widget => renderWidget(widget, config));
-		line = parts.join(SEP);
+	let used = 0;
+	for (const item of ranked) {
+		if (item.rank >= 12) break;
+		const cost = item.size + (used ? SEP.length : 0);
+		if (used + cost > width) continue;
+		item.shown = true;
+		used += cost;
 	}
-	if (visibleWidth(line) > width) {
-		const phase =
-			group.find(widget => widget.id === "phase")?.data.text ?? parts[0] ?? "";
-		const context =
-			group.find(widget => widget.id === "context-bar")?.data.text ?? "";
-		const compact = [phase, context].filter(Boolean).join(SEP);
-		line =
-			visibleWidth(compact) <= width ? compact : truncateVisible(phase, width);
-		return line + RESET;
+	for (const item of ranked) {
+		const extra = item.shown
+			? item.fullSize - item.size
+			: item.fullSize + (used ? SEP.length : 0);
+		if (used + extra > width) continue;
+		item.text = item.full;
+		item.shown = true;
+		used += extra;
 	}
-
-	const allocations = new Map<string, number>();
-	const growWidgets = visibleWidgets.filter(
-		widget => widget.layout.fill === "grow",
-	);
-	const unused = Math.max(0, width - visibleWidth(line));
-	if (growWidgets.length > 0 && unused > 0) {
-		const each = Math.floor(unused / growWidgets.length);
-		let remainder = unused % growWidgets.length;
-		for (const widget of growWidgets) {
-			const natural = visibleWidth(renderWidget(widget, config));
-			allocations.set(widget.id, natural + each + (remainder-- > 0 ? 1 : 0));
+	const items = candidates.filter(item => item.shown);
+	let space = width - used;
+	let growers = items.filter(i => i.widget.layout.fill === "grow").length;
+	const sections = { left: "", middle: "", right: "" };
+	for (const { widget, text } of items) {
+		const side = widget.align;
+		if (sections[side]) sections[side] += SEP;
+		sections[side] += text;
+		if (widget.layout.fill === "grow") {
+			const extra = Math.floor(space / growers--);
+			sections[side] += " ".repeat(extra);
+			space -= extra;
 		}
 	}
-
-	const left = joinWidgets(
-		visibleWidgets.filter(widget => widget.align === "left"),
-		config,
-		allocations,
-	);
-	const middle = joinWidgets(
-		visibleWidgets.filter(widget => widget.align === "middle"),
-		config,
-		allocations,
-	);
-	const right = joinWidgets(
-		visibleWidgets.filter(widget => widget.align === "right"),
-		config,
-		allocations,
-	);
-	const leftWidth = visibleWidth(left);
-	const middleWidth = visibleWidth(middle);
-	const rightWidth = visibleWidth(right);
-
-	if (!left && !middle)
-		return `${" ".repeat(Math.max(0, width - rightWidth))}${right}${RESET}`;
-	if (!left && !right) {
-		const before = Math.max(0, Math.floor((width - middleWidth) / 2));
-		return `${" ".repeat(before)}${middle}${RESET}`;
-	}
-	if (!middle && !right) return `${left}${RESET}`;
-	if (!middle) {
-		return `${left}${" ".repeat(Math.max(SEP_WIDTH, width - leftWidth - rightWidth))}${right}${RESET}`;
-	}
-	if (!left) {
-		const before = Math.max(
-			0,
-			Math.min(
-				Math.floor((width - middleWidth) / 2),
-				width - rightWidth - SEP_WIDTH - middleWidth,
-			),
+	const { left, middle, right } = sections;
+	const rightStart = width - visibleWidth(right);
+	let line = left;
+	if (middle) {
+		const size = visibleWidth(middle);
+		const earliest = left ? visibleWidth(left) + SEP.length : 0;
+		const latest = rightStart - size - (right ? SEP.length : 0);
+		const start = Math.max(
+			earliest,
+			Math.min(latest, Math.floor((width - size) / 2)),
 		);
-		const after = Math.max(
-			SEP_WIDTH,
-			width - before - middleWidth - rightWidth,
-		);
-		return `${" ".repeat(before)}${middle}${" ".repeat(after)}${right}${RESET}`;
+		line += " ".repeat(start - visibleWidth(left)) + middle;
 	}
-	if (!right) {
-		const before = Math.max(
-			SEP_WIDTH,
-			Math.floor((width - middleWidth) / 2) - leftWidth,
-		);
-		return `${left}${" ".repeat(before)}${middle}${RESET}`;
-	}
-
-	const middleStart = Math.max(
-		leftWidth + SEP_WIDTH,
-		Math.min(
-			Math.floor((width - middleWidth) / 2),
-			width - rightWidth - SEP_WIDTH - middleWidth,
-		),
-	);
-	const beforeMiddle = middleStart - leftWidth;
-	const afterMiddle = Math.max(
-		SEP_WIDTH,
-		width - middleStart - middleWidth - rightWidth,
-	);
-	return `${left}${" ".repeat(beforeMiddle)}${middle}${" ".repeat(afterMiddle)}${right}${RESET}`;
-}
-
-function truncateVisible(text: string, width: number): string {
-	if (visibleWidth(text) <= width) return text;
-	const ellipsis = "…";
-	let out = "";
-	let inEscape = false;
-	let visible = 0;
-	const target = Math.max(0, width - visibleWidth(ellipsis));
-	for (let i = 0; i < text.length && visible < target; i++) {
-		const ch = text[i];
-		if (ch === "\x1b" && text[i + 1] === "[") {
-			inEscape = true;
-			out += ch;
-			continue;
-		}
-		if (inEscape) {
-			out += ch;
-			if (ch === "m") inEscape = false;
-			continue;
-		}
-		const chWidth = visibleWidth(ch);
-		if (chWidth > 0) {
-			out += ch;
-			visible += chWidth;
-		}
-	}
-	return out + ellipsis;
+	if (right)
+		line += " ".repeat(Math.max(0, rightStart - visibleWidth(line))) + right;
+	return line + RESET;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -506,6 +439,7 @@ export class StatusBar implements Component {
 	private _timer: ReturnType<typeof setInterval> | null = null;
 	private cachedLines: string[] | null = null;
 	private cachedWidth = -1;
+	private cachedTheme = "";
 	private onInvalidate: (() => void) | null = null;
 
 	// Config — loaded from disk once, re-readable via reloadConfig()
@@ -688,11 +622,16 @@ export class StatusBar implements Component {
 			const mtime = configMtimeMs();
 			if (mtime !== this.configMtime) this.reloadConfig();
 		}
-		if (width === this.cachedWidth && this.cachedLines !== null) {
+		if (
+			width === this.cachedWidth &&
+			this.cachedTheme === theme.name &&
+			this.cachedLines !== null
+		) {
 			return this.cachedLines;
 		}
 
 		this.cachedWidth = width;
+		this.cachedTheme = theme.name;
 
 		// Produce fresh widget data from current status
 		this.widgets = [

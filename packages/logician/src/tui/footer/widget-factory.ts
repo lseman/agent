@@ -6,7 +6,12 @@ import type { BuiltinWidgetId, WidgetData, WidgetId } from "./types.ts";
 
 export type { WidgetData, WidgetId };
 
-import { DIM, RESET } from "../terminal/core.ts";
+import {
+	clampLineToWidth,
+	DIM,
+	RESET,
+	visibleWidth,
+} from "../terminal/core.ts";
 import { type ThemeColor, theme } from "../terminal/theme.ts";
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -98,7 +103,7 @@ function tokenStr(tokens: number): string {
 const PHASE_SPINNERS = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
 const PHASE_LABELS: Record<string, { label: string; color: ThemeColor }> = {
-	ready: { label: "READY", color: "success" },
+	ready: { label: "READY", color: "phaseReady" },
 	thinking: { label: "THINKING", color: "phaseThinking" },
 	tool: { label: "TOOL", color: "phaseTool" },
 	verifying: { label: "VERIFYING", color: "phaseThinking" },
@@ -134,8 +139,11 @@ function phaseWidget(status: WidgetFactoryStatus): WidgetData {
 				: raw === "failed" || raw === "error"
 					? `× ${info.label}`
 					: `● ${info.label}`;
-	const color = theme.fg(info.color, "");
-	return withIcon("phase", "", `${color}${withSpinner}${RESET}`);
+	return withIcon(
+		"phase",
+		"",
+		theme.fg(theme.hasColor(info.color) ? info.color : "success", withSpinner),
+	);
 }
 
 function runtimeStatusWidget(status: WidgetFactoryStatus): WidgetData {
@@ -147,63 +155,93 @@ function runtimeStatusWidget(status: WidgetFactoryStatus): WidgetData {
 	if (status.runtimeRepair) parts.push(`repair ${status.runtimeRepair}`);
 	if (status.activeSubagents) parts.push(`agents ${status.activeSubagents}`);
 	if (parts.length === 0) return empty("runtime-status");
-	return withIcon("runtime-status", "◈", theme.fg("accent", parts.join(" ")));
+	const tone =
+		status.runtimeRetry || status.runtimeRepair ? "warning" : "accent";
+	return {
+		id: "runtime-status",
+		text: theme.fg(tone, parts.join(" · ")),
+		compactText: theme.fg(
+			tone,
+			!status.runtimeRetry && status.runtimeRepair ? "repair" : parts[0],
+		),
+	};
+}
+
+function shortName(name: string, width: number): string {
+	return visibleWidth(name) <= width
+		? name
+		: `${clampLineToWidth(name, width - 1)}…`;
 }
 
 function modelWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.model) return empty("model");
-	const text = theme.fg("text", status.model);
-	return withIcon("model", "󰚩", text); // Nerd icon for model
+	return {
+		id: "model",
+		text: theme.fg("toolTitle", status.model),
+		compactText: theme.fg(
+			"toolTitle",
+			status.model.split("/").at(-1) || status.model,
+		),
+	};
 }
 
 function thinkingWidget(status: WidgetFactoryStatus): WidgetData {
 	const lvl = status.thinkingLevel;
 	if (lvl === "off") {
-		return styled("thinking", theme.fg("levelOff", ""), "think:", "off");
+		return empty("thinking");
 	}
 	const levelColors: Record<string, string> = {
-		low: theme.fg("levelLow", ""),
-		medium: theme.fg("levelMedium", ""),
-		high: theme.fg("levelHigh", ""),
-		xhigh: theme.fg("levelXhigh", ""),
+		low: theme.fgRaw("levelLow"),
+		medium: theme.fgRaw("levelMedium"),
+		high: theme.fgRaw("levelHigh"),
+		xhigh: theme.fgRaw("levelXhigh"),
 	};
-	const color = levelColors[lvl] ?? theme.fg("accent", "");
-	return styled("thinking", color, "think:", lvl.toUpperCase());
+	const color = levelColors[lvl] ?? theme.fgRaw("accent");
+	return {
+		...styled("thinking", color, "think:", lvl.toUpperCase()),
+		compactText: `${color}think ${lvl}${RESET}`,
+	};
 }
 
 function contextBarWidget(status: WidgetFactoryStatus): WidgetData {
 	const tokens = Math.max(0, Math.round(status.contextTokens || 0));
 	const maxTokens = status.contextMaxTokens;
-	if (!maxTokens || maxTokens === 0) return empty("context-bar");
+	if (!maxTokens || maxTokens <= 0) {
+		return tokens
+			? withIcon(
+					"context-bar",
+					"",
+					theme.fg("muted", `ctx ${tokenStr(tokens)}`),
+				)
+			: empty("context-bar");
+	}
 
 	const ratio = Math.min(1, tokens / maxTokens);
-	const pct = (ratio * 100).toFixed(1);
-
-	const color =
+	const tone =
 		ratio >= 0.9
-			? theme.fg("contextCritical", "")
+			? "contextCritical"
 			: ratio >= 0.75
-				? theme.fg("contextWarning", "")
-				: theme.fg("contextGood", "");
-
-	const maxStr = tokenStr(maxTokens);
-	const cells = 5;
-	const filled = Math.min(cells, Math.max(0, Math.round(ratio * cells)));
-	const meter = filled > 0 ? "▰".repeat(filled) : "";
-
-	return styled(
-		"context-bar",
-		color,
-		"ctx",
-		`${meter} ${pct}%${RESET}${DIM}/${maxStr}${RESET}`,
-	);
+				? "contextWarning"
+				: "contextGood";
+	const filled = Math.round(8 * ratio);
+	const meter =
+		theme.fg(tone, "━".repeat(filled)) +
+		theme.fg("separator", "─".repeat(8 - filled));
+	const usage = `${tokenStr(tokens)}/${tokenStr(maxTokens)}`;
+	const label = theme.fg("muted", "ctx");
+	const percent = theme.fg(tone, `${(100 * ratio).toFixed(1)}%`);
+	return {
+		id: "context-bar",
+		text: `${label} ${theme.fg("muted", usage)} ${meter} ${percent}`,
+		compactText: `${label} ${theme.fg(tone, `${Math.round(100 * ratio)}%`)}`,
+	};
 }
 
 function contextCapacityWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.contextMaxTokens || status.contextMaxTokens === 0)
 		return empty("context-capacity");
 	const str = tokenStr(status.contextMaxTokens);
-	return styled("context-capacity", theme.fg("dim", ""), "cap:", str);
+	return styled("context-capacity", theme.fgRaw("dim"), "cap:", str);
 }
 
 function tokenFlowWidget(status: WidgetFactoryStatus): WidgetData {
@@ -217,25 +255,24 @@ function tokenFlowWidget(status: WidgetFactoryStatus): WidgetData {
 		status.completionTokens === undefined
 			? "–"
 			: tokenStr(status.completionTokens);
-	const color = theme.fg("accent", "");
 	return {
 		id: "token-flow",
-		text: `${DIM}↑${RESET} ${color}${inStr}${RESET}${DIM} │ ${RESET}${DIM}↓${RESET} ${color}${outStr}${RESET}`,
+		text: theme.fg("muted", `↑${inStr} ↓${outStr}`),
 	};
 }
 
 function cacheReadWidget(status: WidgetFactoryStatus): WidgetData {
-	const unknown = status.cacheReadTokens === undefined;
-	const val =
-		status.cacheReadTokens === undefined
-			? "unknown"
-			: tokenStr(status.cacheReadTokens);
-	const color = theme.fg(unknown ? "dim" : "accent", "");
-	return styled("cache-read", color, "cache read:", val);
+	if (!status.cacheReadTokens) return empty("cache-read");
+	return styled(
+		"cache-read",
+		theme.fgRaw("muted"),
+		"cache read:",
+		tokenStr(status.cacheReadTokens),
+	);
 }
 
 function cacheWriteWidget(status: WidgetFactoryStatus): WidgetData {
-	if (status.cacheReadTokens === undefined) return empty("cache-write");
+	if (!status.cacheReadTokens) return empty("cache-write");
 	// We don't have cache-write count in our status — skip for now
 	return empty("cache-write");
 }
@@ -253,7 +290,7 @@ function locationWidget(status: WidgetFactoryStatus): WidgetData {
 	}
 	const parts = cwd.split("/").filter(Boolean);
 	const name = parts[parts.length - 1] || ".";
-	return withIcon("location", "", theme.fg("text", name));
+	return withIcon("location", "", theme.fg("muted", name));
 }
 
 function virtualEnvWidget(status: WidgetFactoryStatus): WidgetData {
@@ -263,29 +300,31 @@ function virtualEnvWidget(status: WidgetFactoryStatus): WidgetData {
 	const version = status.virtualEnvPythonVersion
 		? ` · py${status.virtualEnvPythonVersion}`
 		: "";
-	return styled(
-		"virtual-env",
-		theme.fg("success", ""),
-		"venv:",
-		`${name}${version}`,
-	);
+	return withIcon("virtual-env", "", theme.fg("success", `${name}${version}`));
 }
 
 function branchWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.branch) return empty("branch");
-	let text = `⎇ ${theme.fg("success", status.branch)}`;
+	let text = theme.fg("muted", `⎇ ${status.branch}`);
 	if (status.gitModified)
 		text += ` ${theme.fg("warning", `*${status.gitModified}`)}`;
 	if (status.gitStaged)
 		text += ` ${theme.fg("success", `+${status.gitStaged}`)}`;
 	if (status.gitUntracked)
-		text += ` ${theme.fg("error", `?${status.gitUntracked}`)}`;
-	return withIcon("branch", "", text);
+		text += ` ${theme.fg("muted", `?${status.gitUntracked}`)}`;
+	const dirty = status.gitModified || status.gitStaged || status.gitUntracked;
+	return {
+		id: "branch",
+		text,
+		compactText:
+			theme.fg("muted", `⎇ ${status.branch}`) +
+			(dirty ? theme.fg("warning", "•") : ""),
+	};
 }
 
 function commitWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.gitCommit) return empty("commit");
-	return styled("commit", theme.fg("muted", ""), "commit:", status.gitCommit);
+	return styled("commit", theme.fgRaw("muted"), "commit:", status.gitCommit);
 }
 
 function gitDiffAddedWidget(status: WidgetFactoryStatus): WidgetData {
@@ -325,7 +364,7 @@ function gitStatusWidget(status: WidgetFactoryStatus): WidgetData {
 	else parts.push("clean");
 	return styled(
 		"git-status",
-		theme.fg(dirty ? "warning" : "success", ""),
+		theme.fgRaw(dirty ? "warning" : "success"),
 		"git:",
 		parts.join(" "),
 	);
@@ -346,45 +385,47 @@ function pullRequestCiStatusWidget(): WidgetData {
 
 function inferenceModeWidget(status: WidgetFactoryStatus): WidgetData {
 	const mode = status.inferenceMode;
-	if (!mode) return empty("inference-mode");
+	if (!mode || mode === "none") return empty("inference-mode");
 	const labels: Record<string, string> = {
 		"thinking-general": "THINK GEN",
 		"thinking-coding": "THINK CODE",
 		"instruct-general": "INSTRUCT",
 		"instruct-reasoning": "REASON",
-		none: "PROVIDER",
 	};
 	const label = labels[mode] ?? mode.toUpperCase();
-	return styled("inference-mode", theme.fg("accent", ""), "mode:", label);
+	return {
+		...styled("inference-mode", theme.fgRaw("muted"), "mode:", label),
+		compactText: theme.fg("muted", label.toLowerCase()),
+	};
 }
 
 function sandboxWidget(status: WidgetFactoryStatus): WidgetData {
 	const mode = status.sandboxMode ?? "code";
 	if (mode === "none") {
-		return styled("sandbox", theme.fg("levelOff", ""), "sbx-tool:", "off");
+		return styled("sandbox", theme.fgRaw("levelOff"), "sandbox", "off");
 	}
-	return styled("sandbox", theme.fg("accent", ""), "sbx-tool:", mode);
+	return styled("sandbox", theme.fgRaw("muted"), "sandbox", mode);
 }
 
 function permissionWidget(status: WidgetFactoryStatus): WidgetData {
 	const mode = status.workflowMode ?? "act";
 	return mode === "plan"
 		? withIcon("permission", "", theme.fg("warning", "plan"))
-		: withIcon("permission", "", theme.fg("success", "act"));
+		: withIcon("permission", "", theme.fg("muted", "act"));
 }
 
 function mcpWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.mcpServerCount && !status.mcpLoading) return empty("mcp");
 	if (status.mcpLoading) {
-		return styled("mcp", theme.fg("warning", ""), "mcp:", "loading…");
+		return styled("mcp", theme.fgRaw("warning"), "mcp:", "loading…");
 	}
 	const count = status.mcpServerCount || 0;
-	return styled("mcp", theme.fg("accent", ""), "mcp:", `${count}`);
+	return styled("mcp", theme.fgRaw("muted"), "mcp:", `${count}`);
 }
 
 function rtkWidget(status: WidgetFactoryStatus): WidgetData {
 	if (!status.rtkProxyEnabled) return empty("rtk");
-	return styled("rtk", theme.fg("accent", ""), "rtk", "on");
+	return styled("rtk", theme.fgRaw("accent"), "rtk", "on");
 }
 
 function toggleWidget(
@@ -394,7 +435,7 @@ function toggleWidget(
 ): WidgetData {
 	return styled(
 		id,
-		theme.fg(enabled ? "success" : "dim", ""),
+		theme.fgRaw(enabled ? "success" : "dim"),
 		`${label}:`,
 		enabled ? "on" : "off",
 	);
@@ -405,12 +446,9 @@ function graphicianWidget(status: WidgetFactoryStatus): WidgetData {
 }
 
 function legroomWidget(status: WidgetFactoryStatus): WidgetData {
-	return styled(
-		"legroom",
-		theme.fg((status.legroomEnabled ?? false) ? "success" : "dim", ""),
-		"leg:",
-		(status.legroomEnabled ?? false) ? "sdk" : "off",
-	);
+	return status.legroomEnabled
+		? styled("legroom", theme.fgRaw("success"), "leg:", "sdk")
+		: empty("legroom");
 }
 
 function fffgrepWidget(status: WidgetFactoryStatus): WidgetData {
@@ -430,28 +468,25 @@ function goalWidget(status: WidgetFactoryStatus): WidgetData {
 	const mins = Math.floor(elapsed / 60);
 	const secs = elapsed % 60;
 	const timeStr = mins > 0 ? `${mins}m${secs}s` : `${secs}s`;
-	// Truncate long conditions
-	const maxLen = 24;
-	const truncated = cond.length > maxLen ? `${cond.slice(0, maxLen)}…` : cond;
-	return styled(
-		"goal",
-		theme.fg("accent", ""),
-		"◎",
-		`${truncated} (${turns} turns, ${timeStr})`,
-	);
+	const count = `${turns} ${turns === 1 ? "turn" : "turns"}`;
+	return {
+		...styled(
+			"goal",
+			theme.fgRaw("accent"),
+			"◎",
+			`${shortName(cond.replace(/\s+/g, " "), 24)} (${count}, ${timeStr})`,
+		),
+		compactText: theme.fg("accent", `◎ ${count} · ${timeStr}`),
+	};
 }
 
 function executionProfileWidget(status: WidgetFactoryStatus): WidgetData {
-	const profile = status.executionProfile ?? "minimal";
-	if (profile === "minimal") {
-		return styled(
-			"execution-profile",
-			theme.fg("warning", ""),
-			"exec:",
-			"minimal",
-		);
-	}
-	return styled("execution-profile", theme.fg("success", ""), "exec:", "auto");
+	const profile = status.executionProfile === "autonomous" ? "auto" : "minimal";
+	return {
+		id: "execution-profile",
+		text: theme.fg("muted", `exec: ${profile}`),
+		compactText: theme.fg("muted", profile),
+	};
 }
 
 /* ════════════════════════════════════════════════════════════════════════════

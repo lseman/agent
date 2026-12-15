@@ -26,6 +26,10 @@ export class ExtensionRegistry {
 	private readonly opts: ExtensionManagerOptions;
 	private _runner: ExtensionRunner | null = null;
 	private loadPromise: Promise<void> = Promise.resolve();
+	private closed = false;
+	private activation?: AbortController;
+	private stopping?: Promise<void>;
+	private retirement?: { runner: ExtensionRunner; promise: Promise<void> };
 
 	constructor(opts: ExtensionManagerOptions) {
 		this.opts = opts;
@@ -41,39 +45,108 @@ export class ExtensionRegistry {
 		return this._runner !== null;
 	}
 
-	/** Create the runner and load extensions. Called once at construction / reload. */
-	async initialize(): Promise<void> {
-		if (this._runner) return;
+	/** Start lazily; concurrent callers join the complete discovery/load operation. */
+	initialize(): Promise<void> {
+		if (this.closed) return Promise.resolve();
+		if (this._runner && this.retirement?.runner === this._runner)
+			return this.retirement.promise.then(() => this.initialize());
+		if (this._runner) return this.loadPromise;
 
-		this._runner = new ExtensionRunner({
+		const activation = new AbortController();
+		this.activation = activation;
+		const runner = new ExtensionRunner({
 			sessionId: this.opts.sessionId,
 			cwd: this.opts.cwd,
 			notify: this.opts.notify,
 		});
 
+		this._runner = runner;
 		const extResult = loadExtensions({
 			userDir: this.opts.extensionDirs?.user,
 			projectDir: this.opts.projectTrusted ? this.opts.cwd : undefined,
 			explicitPaths: this.opts.extensionDirs?.paths,
 		});
 
-		if (extResult.extensions.length > 0) {
-			this.loadPromise = this._runner
-				.load(extResult.extensions)
-				.catch(err => console.error("[logician] extension load error:", err));
-		}
+		this.loadPromise = runner.load(extResult.extensions).then(async () => {
+			if (this.closed || this._runner !== runner || activation.signal.aborted)
+				return;
+			await runner.emit(
+				{
+					type: "session_start",
+					context: { sessionId: this.opts.sessionId, cwd: this.opts.cwd },
+				},
+				activation.signal,
+			);
+		});
+		return this.loadPromise;
 	}
 
 	/** Reload extensions (used by /reload). Discards old runner and discovers fresh. */
 	async reload(): Promise<void> {
-		if (!this._runner) return;
+		if (this.closed) return;
 
-		// Destroy old runner
-		this._runner.destroy();
+		await this.retireRunner("reload");
+		if (!this.closed) await this.initialize();
+	}
+
+	/** Stop new registrations and abort pending startup without removing cleanup hooks. */
+	closeAdmission(): void {
+		this.closed = true;
+		this.activation?.abort();
+		this._runner?.closeAdmission();
+	}
+
+	/** Await native shutdown hooks before synchronous unload; concurrent callers join. */
+	shutdown(): Promise<void> {
+		if (!this.stopping) {
+			this.closeAdmission();
+			this.stopping = this.retireRunner("shutdown");
+		}
+		return this.stopping;
+	}
+
+	private retireRunner(reason: "reload" | "shutdown"): Promise<void> {
+		const runner = this._runner;
+		if (!runner) return Promise.resolve();
+		if (this.retirement?.runner === runner) return this.retirement.promise;
+		this.activation?.abort();
+		runner.closeAdmission();
+		// Publish the shared promise before user handlers can call back into lifecycle.
+		const promise = Promise.resolve().then(async () => {
+			const failures: unknown[] = [];
+			try {
+				await runner.emit({
+					type: "session_shutdown",
+					context: {
+						sessionId: this.opts.sessionId,
+						cwd: this.opts.cwd,
+						reason,
+					},
+				});
+			} catch (error) {
+				failures.push(error);
+			}
+			try {
+				runner.destroy();
+			} catch (error) {
+				failures.push(error);
+			} finally {
+				if (this._runner === runner) this._runner = null;
+			}
+			if (failures.length === 1) throw failures[0];
+			if (failures.length > 1)
+				throw new AggregateError(failures, "Extension shutdown failed");
+		});
+		this.retirement = { runner, promise };
+		return promise;
+	}
+
+	/** Synchronous emergency disposal; ordinary runtime shutdown uses shutdown(). */
+	close(): void {
+		this.closeAdmission();
+		const runner = this._runner;
 		this._runner = null;
-		// Re-initialize
-		await this.initialize();
-		await this.loadPromise;
+		runner?.destroy();
 	}
 
 	/** Wait for extensions to finish loading. */

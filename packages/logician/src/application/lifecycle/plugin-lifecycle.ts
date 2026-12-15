@@ -1,8 +1,9 @@
-import type { PluginCommandResult } from "../../adapters/claude-code/runtime.ts";
+import type {
+	PluginCommandResult,
+	PluginRuntime,
+} from "../../adapters/claude-code/runtime.ts";
 import {
-	runHookEvent,
-	runPluginBackend,
-	runSessionStartHooks,
+	createPluginRuntime,
 	splitPluginArgs,
 } from "../../adapters/claude-code/runtime.ts";
 import type { AgentConfig } from "../../engine/index.ts";
@@ -16,6 +17,7 @@ const EMPTY_HOOK_RESULT: PluginCommandResult = {
 };
 
 export interface PluginLifecycleDependencies {
+	plugins?: PluginRuntime;
 	config: () => AgentConfig;
 	baseSystemPrompt: () => string;
 	sessionId: () => string;
@@ -43,9 +45,11 @@ export class PluginLifecycle {
 	);
 	private hookResult: PluginCommandResult | null = null;
 	private pluginCount = 0;
+	private readonly plugins: PluginRuntime;
 
 	constructor(dependencies: PluginLifecycleDependencies) {
 		this.dependencies = dependencies;
+		this.plugins = dependencies.plugins ?? createPluginRuntime();
 	}
 
 	async ensureStarted(source = "startup"): Promise<void> {
@@ -99,14 +103,14 @@ export class PluginLifecycle {
 	}
 
 	async snapshot(): Promise<PluginCommandResult> {
-		return runPluginBackend("list", []);
+		return this.plugins.command("list", []);
 	}
 
 	async setEnabled(
 		pluginId: string,
 		enabled: boolean,
 	): Promise<PluginCommandResult> {
-		const result = await runPluginBackend(enabled ? "enable" : "disable", [
+		const result = await this.plugins.command(enabled ? "enable" : "disable", [
 			pluginId,
 		]);
 		if (result.status !== "error") {
@@ -133,7 +137,7 @@ export class PluginLifecycle {
 		}
 
 		const backendAction = action === "refresh" ? "run-hooks" : action;
-		const result = await runPluginBackend(backendAction, parts);
+		const result = await this.plugins.command(backendAction, parts);
 		if (backendAction === "run-hooks" && result.status !== "error") {
 			this.hookResult = result;
 			this.applyContext(result);
@@ -146,7 +150,7 @@ export class PluginLifecycle {
 		const config = this.dependencies.config();
 		if (config.runtimeHooksEnabled === false) return;
 		try {
-			await runHookEvent("SessionEnd", {
+			await this.plugins.hook("SessionEnd", {
 				session_id: this.dependencies.sessionId(),
 				transcript_path: config.hookTranscriptPath || "",
 				cwd: config.cwd || process.cwd(),
@@ -163,14 +167,14 @@ export class PluginLifecycle {
 
 	private async runStartup(source: string, signal: AbortSignal): Promise<void> {
 		const sessionId = this.dependencies.sessionId();
-		const snapshot = await runPluginBackend("list", [], { signal });
+		const snapshot = await this.plugins.command("list", [], { signal });
 		if (signal.aborted) return;
 		this.pluginCount = (snapshot.plugins || []).filter(
 			plugin => plugin.enabled !== false && plugin.on_disk !== false,
 		).length;
 		const config = this.dependencies.config();
 		if (config.runtimeHooksEnabled !== false) {
-			const result = await runSessionStartHooks(
+			const result = await this.plugins.sessionStart(
 				{
 					source,
 					session_id: sessionId,

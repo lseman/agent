@@ -7,6 +7,26 @@ description: The core cycle of the Logician agent — from input to output.
 
 The agent loop is the core execution cycle that drives all agent behavior.
 
+`engine/execution/agent-loop.ts` owns run setup, turn iteration, and finalization.
+`engine/execution/phases/index.ts` owns the fixed turn sequence and phase timing.
+Each phase returns an outcome that tells the loop whether to continue, re-enter,
+settle, or finish. Change the sequence in that one module when changing turn order.
+
+Turn preparation lives in `phases/lifecycle.ts`. It refreshes request settings,
+rebuilds affected model and tool state, applies the host's `prepareNextTurn` hook,
+and checks cancellation before the next phase. Provider retries remain in
+`provider/turn.ts`, which owns additional backend requests and their budgets.
+
+The acceptance contract is resolved once after `beforeAgentStart`. Verification
+execution and receipt events share one implementation in `phases/outcomes.ts`.
+Completed verification results are retained for finalization and replaced when
+a repair turn reaches verification again. Acceptance failure is derived during
+finalization rather than stored across turns.
+
+Provider response processing returns either a successful assistant message and
+tool calls, or a failure with its error message. The caller checks that outcome
+before using the response, so failures need no placeholder assistant or tool data.
+
 ## Verification process lifetime
 
 `guards/acceptance-contract.ts` resolves verification policy and preserves result
@@ -57,10 +77,13 @@ const unsubscribe = session.observe({
 ## Tool discovery and execution
 
 The runtime registers every enabled execution target with the core registry.
-Provider visibility is independent: `Tool.deferred` withholds its schema until
-`search_tools` selects it, and MCP tools defer by default. Less frequently used built-ins
-are also deferred. This keeps tools executable without putting every
-schema into each provider request.
+By default the provider sees enabled file tools (`glob`, `read`, `grep`, `edit`,
+`write`), `bash`, `ask`, and `todo`. When other tools are deferred, the registry
+advertises `search_tools`. Look up `web_search`, `web_fetch`, `git`, `manage_task`,
+`spawn_agent`, `spawn_agents` or an MCP capability by name to load its schema.
+Explicit `deferred` settings take priority. A hook that requires a named tool
+includes its schema for that request without permanently promoting it.
+Labels and prompt snippets remain available locally for search and display.
 
 `search_tools` uses a session-local incremental lexical index over names,
 server provenance, descriptions, and parameter names. It returns at most five

@@ -1,4 +1,5 @@
-import type { Message } from "../../contracts/messages.ts";
+import { channel } from "node:diagnostics_channel";
+
 import { manageContextBudget } from "./context.ts";
 import {
 	beginTurn,
@@ -11,7 +12,7 @@ import {
 	processAssistantResponse,
 	requestProviderTurn,
 } from "./model.ts";
-import { checkProviderBudget, finishRun } from "./outcomes.ts";
+import { checkProviderBudget } from "./outcomes.ts";
 import {
 	checkPermissionEscalation,
 	enforceSoftToolCompliance,
@@ -24,10 +25,12 @@ import {
 	type TurnContext,
 } from "./types.ts";
 
+const phaseChannel = channel("logician.agent.phase");
+
 // ── Phase sequences ──────────────────────────────────────────────────────────
 
 /** Per-turn sequence: one provider round-trip and everything around it. */
-export const TURN_PHASES: readonly LoopPhase[] = [
+const TURN_PHASES: readonly LoopPhase[] = [
 	checkProviderBudget,
 	beginTurn,
 	applySoftToolRequirements,
@@ -42,42 +45,34 @@ export const TURN_PHASES: readonly LoopPhase[] = [
 	decideTurnContinuation,
 ];
 
-/**
- * Run a phase sequence until one phase breaks or finishes. `finish` results
- * are materialized into the run's final transcript; completing the sequence
- * returns `continue`.
- */
+/** Leave the loop's finalization and transcript ownership with the caller. */
 export async function runPhaseSequence(
 	ctx: TurnContext,
-	phases: readonly LoopPhase[],
-): Promise<PhaseOutcome | Message[]> {
-	for (const phase of phases) {
-		const outcome = await phase(ctx);
-		if (outcome.kind === "finish") {
-			return finishRun(ctx, outcome);
+): Promise<PhaseOutcome> {
+	for (const phase of TURN_PHASES) {
+		const start = phaseChannel.hasSubscribers ? performance.now() : undefined;
+		let outcome: PhaseOutcome | undefined;
+		try {
+			outcome = await phase(ctx);
+		} finally {
+			if (start !== undefined) {
+				// The budget gate precedes beginTurn, which assigns the new turn ID.
+				const pending = phase === checkProviderBudget;
+				phaseChannel.publish({
+					turnId: pending ? `turn_${ctx.iteration + 1}` : ctx.turn.turnId,
+					iteration: pending ? ctx.iteration + 1 : ctx.iteration,
+					phase: phase.name,
+					durationMs: performance.now() - start,
+					outcome: outcome?.kind ?? "threw",
+				});
+			}
 		}
-		if (outcome.kind === "break" || outcome.kind === "reenter") {
-			return outcome;
-		}
+		if (outcome.kind !== "continue") return outcome;
 	}
 	return CONTINUE;
 }
 
-export { manageContextBudget } from "./context.ts";
 export {
-	beginTurn,
-	decideTurnContinuation,
-	endTurn,
-	prepareNextTurn,
-} from "./lifecycle.ts";
-export {
-	applySoftToolRequirements,
-	processAssistantResponse,
-	requestProviderTurn,
-} from "./model.ts";
-
-export {
-	checkProviderBudget,
 	checkRunAbort,
 	finalizeRun,
 	finishRun,
@@ -85,21 +80,7 @@ export {
 } from "./outcomes.ts";
 export {
 	createSteeringInterruptReason,
-	drainFollowUps,
 	drainSteering,
 	STEERING_INTERRUPT_SUMMARY,
 } from "./steering.ts";
-export { checkStopRules, intervene, resolveAcceptance } from "./support.ts";
-
-export {
-	checkPermissionEscalation,
-	enforceSoftToolCompliance,
-	executeToolCalls,
-} from "./tools.ts";
-export type {
-	LoopPhase,
-	PhaseOutcome,
-	RunFinishOutcome,
-	TurnContext,
-	TurnState,
-} from "./types.ts";
+export type { TurnContext } from "./types.ts";

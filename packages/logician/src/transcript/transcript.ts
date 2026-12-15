@@ -346,10 +346,22 @@ export class Transcript {
 			return;
 		}
 		if (full) {
+			// A steering message or tool batch separates provider replies. Compare
+			// ordinary snapshots with this reply, not the entire visible turn.
+			const boundary = message.chunks.findLastIndex(
+				chunk => chunk.type === "user" || chunk.type === "tool",
+			);
+			const currentRendered = event.message.tool_calls?.length
+				? rendered
+				: message.chunks
+						.slice(boundary + 1)
+						.filter(chunk => chunk.type === "content")
+						.map(chunk => chunk.contentText ?? "")
+						.join("");
 			// Streaming backends already delivered this prefix. Append only the
 			// missing suffix; non-streaming backends append the complete response.
-			if (full.startsWith(rendered)) {
-				const missing = full.slice(rendered.length);
+			if (full.startsWith(currentRendered)) {
+				const missing = full.slice(currentRendered.length);
 				if (missing) this.handleToken(missing);
 			}
 		}

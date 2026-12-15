@@ -85,10 +85,12 @@ void describe("StatusBar", () => {
 		const plain = bar
 			.render(160)[0]
 			.replace(new RegExp("\u001b\\[[0-?]*[ -/]*[@-~]", "g"), "");
-		assert.ok(plain.includes("venv: .venv · py3.12.4"));
+		assert.ok(plain.includes(".venv · py3.12.4"));
+		assert.ok(!plain.includes("venv:"));
+		assert.equal(plain.split(".venv").length - 1, 1);
 
 		bar.update({ virtualEnv: undefined });
-		assert.ok(!bar.render(160)[0].includes("venv:"));
+		assert.ok(!bar.render(160)[0].includes(".venv"));
 	});
 
 	it("omits MCP section when count is zero or undefined", () => {
@@ -206,7 +208,7 @@ void describe("StatusBar", () => {
 		assert.ok(lines[0].includes("HIGH"));
 	});
 
-	it("shows thinking off", () => {
+	it("omits idle reasoning and provider defaults", () => {
 		setupTheme();
 		const bar = new StatusBar(createDefaultConfig());
 		bar.update({
@@ -217,8 +219,8 @@ void describe("StatusBar", () => {
 			thinkingLevel: "off",
 		});
 		const lines = bar.render(120);
-		assert.ok(lines[0].includes("think:"));
-		assert.ok(lines[0].includes("off"));
+		assert.ok(!lines[0].includes("think:"));
+		assert.ok(!lines[0].includes("PROVIDER"));
 	});
 
 	it("shows inference mode", () => {
@@ -595,4 +597,82 @@ void describe("configurable footer widgets", () => {
 		assert.strictEqual(bar.removeWidget("test.safe"), true);
 		assert.ok(!bar.render(80)[0].includes("safe text"));
 	});
+});
+
+it("repaints the same footer after switching themes without resizing", () => {
+	setupTheme();
+	const bar = new StatusBar(createDefaultConfig());
+	const dark = bar.render(100);
+	try {
+		initTheme("light");
+		const light = bar.render(100);
+		assert.notDeepEqual(light, dark);
+		assert.equal(Bun.stripANSI(light[0]), Bun.stripANSI(dark[0]));
+		assert.equal(bar.render(100), light);
+	} finally {
+		initTheme("dark");
+	}
+});
+
+it("shows used tokens and capacity, with an honest fallback for unknown limits", () => {
+	setupTheme();
+	const bar = new StatusBar(createDefaultConfig());
+	bar.update({ contextTokens: 45678, contextMaxTokens: 128000 });
+	assert.match(
+		Bun.stripANSI(bar.render(140)[0]),
+		/ctx 45\.7k\/128k ━━━───── 35\.7%/,
+	);
+	bar.update({ contextMaxTokens: undefined });
+	const line = Bun.stripANSI(bar.render(140)[0]);
+	assert.match(line, /ctx 45\.7k/);
+	assert.doesNotMatch(line, /%/);
+});
+
+it("keeps recovery visible ahead of long model and repository labels", () => {
+	setupTheme();
+	const bar = new StatusBar(createDefaultConfig());
+	bar.update({
+		phase: "tool",
+		workflowMode: "plan",
+		runtimeRetry: "2/3",
+		activeSubagents: 2,
+		model: "provider/very-long-model-name-with-version",
+		branch: "feature/改善するための長いブランチ",
+		gitStaged: 2,
+		contextTokens: 45000,
+		contextMaxTokens: 100000,
+		thinkingLevel: "high",
+	});
+	assert.match(
+		Bun.stripANSI(bar.render(32)[0]),
+		/TOOL +plan +retry 2\/3 +ctx 45%/,
+	);
+	const wide = Bun.stripANSI(bar.render(220)[0]);
+	assert.match(wide, /retry 2\/3 · agents 2/);
+	assert.match(wide, /provider\/very-long-model-name-with-version/);
+	assert.match(wide, /改善するための長いブランチ \+2/);
+	for (let width = 1; width <= 220; width++) {
+		assert.ok(
+			visibleWidth(bar.render(width)[0]) <= width,
+			`overflow at ${width}`,
+		);
+	}
+});
+
+it("keeps compact goal progress on a single line and restores the title with room", () => {
+	setupTheme();
+	const bar = new StatusBar(createDefaultConfig());
+	bar.update({
+		goalCondition: "Check\nreplay",
+		goalTurnCount: 1,
+		goalElapsed: 12,
+		model: "local",
+		contextTokens: 4000,
+		contextMaxTokens: 8000,
+	});
+	assert.match(Bun.stripANSI(bar.render(48)[0]), /◎ 1 turn · 12s/);
+	assert.match(
+		Bun.stripANSI(bar.render(140)[0]),
+		/Check replay \(1 turn, 12s\)/,
+	);
 });

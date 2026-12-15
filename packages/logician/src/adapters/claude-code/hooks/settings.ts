@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { stripJsonComments } from "../../../utilities/json-utils.ts";
+import { loadImportedHooks } from "../../hooks/config.ts";
 import {
 	type LoadedHook,
 	parseHookEventType,
@@ -45,9 +46,15 @@ export async function loadSettingsHooks(
 			parseHooksDict(settings.hooks),
 		)) {
 			const eventType = parseHookEventType(name);
-			if (!eventType) continue;
+			if (!eventType) {
+				errors.push(`${file}: unsupported Claude hook event ${name}`);
+				continue;
+			}
 			for (const definition of definitions)
 				hooks.push({
+					id: `${file}:${eventType}:${hooks.length}`,
+					sourceFile: file,
+					ecosystem: "claude",
 					pluginId: `settings:${file}`,
 					pluginName: file,
 					pluginDir: cwd,
@@ -56,5 +63,8 @@ export async function loadSettingsHooks(
 				});
 		}
 	}
+	const imported = await loadImportedHooks(cwd);
+	hooks.push(...imported.hooks);
+	errors.push(...imported.errors);
 	return { hooks, disabled, errors };
 }

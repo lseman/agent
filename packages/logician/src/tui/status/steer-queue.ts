@@ -6,6 +6,7 @@
 // Clickable: clicking any queued steering message immediately steers with it.
 // Ctrl+Q opens the queue manager for full management.
 
+import { sanitizeTerminalText } from "../rendering/terminal-sanitize.ts";
 import {
 	type Component,
 	clampLineToWidth,
@@ -33,7 +34,7 @@ interface Row {
 }
 
 export type SteerQueueAction =
-	| { type: "steerNow"; message: string }
+	| { type: "steerNow"; message: string; index: number }
 	| { type: "openManager" };
 
 export interface SteerQueueCallbacks {
@@ -103,6 +104,7 @@ export class SteerQueue implements Component {
 	 * Body rows are 2 through 1+bodyRowCount (inclusive).
 	 */
 	handleMouse(_column: number, row: number): boolean {
+		if (this.bodyRowCount === 0) return false;
 		const bodyStart = 2;
 		const bodyEnd = bodyStart + this.bodyRowCount - 1;
 		if (row >= bodyStart && row <= bodyEnd && this.bodyRowCount > 0) {
@@ -112,12 +114,14 @@ export class SteerQueue implements Component {
 				this.callbacks.onAction?.({
 					type: "steerNow",
 					message: clickedRow.msg,
+					index: row - bodyStart,
 				});
 				return true;
 			}
 		}
 		// Footer row — open queue manager
-		const totalLines = 1 + 1 + this.bodyRowCount + 1; // blank + header + body + footer
+		const totalLines =
+			1 + 1 + this.bodyRowCount + (this.rows().length > MAX_ROWS ? 1 : 0) + 1; // blank + header + body + footer
 		if (row === totalLines - 1) {
 			this.callbacks.onAction?.({ type: "openManager" });
 			return true;
@@ -127,12 +131,13 @@ export class SteerQueue implements Component {
 
 	render(width: number): string[] {
 		const rows = this.rows();
-		const key = `${width}:${rows.map(r => r.key).join("\x01")}`;
+		const key = `${theme.name}:${width}:${rows.map(r => r.key).join("\x01")}`;
 		if (this.cachedLines !== null && this.cachedKey === key) {
 			return this.cachedLines;
 		}
 		this.cachedKey = key;
 		const rendered = renderRows(rows, width);
+		this.cachedLines = rendered;
 		this.bodyRowCount = Math.min(rows.length, MAX_ROWS);
 		return rendered;
 	}
@@ -173,16 +178,22 @@ function renderRows(rows: Row[], width: number): string[] {
 			? theme.fg("accent", "▶")
 			: theme.fg("dim", "·");
 
-		const msgText = oneLine(row.msg);
-		const msgStyled = theme.fg(meta.textColor, msgText);
-
 		// First steering row gets "steer now" affordance.
 		const isFirstSteering = isSteering && i === 0;
 		const affordance = isFirstSteering
 			? ` ${theme.fg("accent", "steer now")}`
 			: "";
 
-		const text = `${clickable} ${meta.mark} ${msgStyled}${affordance}`;
+		const prefix = `${clickable} ${meta.mark} `;
+		const room = Math.max(
+			0,
+			width - visibleWidth(prefix) - visibleWidth(affordance),
+		);
+		const msgStyled = theme.fg(
+			meta.textColor,
+			clampLineToWidth(oneLine(row.msg), room),
+		);
+		const text = `${prefix}${msgStyled}${affordance}`;
 		lines.push(pad(clampLineToWidth(text, width), width));
 	});
 
@@ -191,7 +202,7 @@ function renderRows(rows: Row[], width: number): string[] {
 		lines.push(
 			pad(
 				clampLineToWidth(
-					`   ${theme.fg("dim", `… ${hidden} more — click to steer`)}`,
+					`   ${theme.fg("dim", `… ${hidden} more · Ctrl+Q manage`)}`,
 					width,
 				),
 				width,
@@ -215,7 +226,7 @@ function renderRows(rows: Row[], width: number): string[] {
 
 /** Collapse newlines/whitespace runs so each queued message is one row. */
 function oneLine(msg: string): string {
-	const flat = msg.replace(/\s+/g, " ").trim();
+	const flat = sanitizeTerminalText(msg).replace(/\s+/g, " ").trim();
 	return flat.length > 120 ? `${flat.slice(0, 120)}…` : flat;
 }
 

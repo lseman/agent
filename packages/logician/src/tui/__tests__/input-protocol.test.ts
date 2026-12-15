@@ -74,6 +74,7 @@ test("navigation batches split only when the entire chunk is recognized", () => 
 test("SGR mouse decoding coalesces wheel ticks and retains click order", () => {
 	expect(parseSgrMouseInput("\x1b[<64;4;7M\x1b[<65;8;9M\x1b[<0;3;5M")).toEqual({
 		clicks: [{ column: 2, row: 4 }],
+		pointers: [{ column: 2, row: 4, type: "press" }],
 		consumedLength: 29,
 		wheel: { column: 7, row: 8, ticks: 0 },
 	});
@@ -83,6 +84,7 @@ test("SGR mouse decoding stops at the first malformed byte", () => {
 	const first = "\x1b[<65;2;3M";
 	expect(parseSgrMouseInput(`${first}x\x1b[<65;4;5M`)).toEqual({
 		clicks: [],
+		pointers: [],
 		consumedLength: first.length,
 		wheel: { column: 1, row: 2, ticks: 1 },
 	});

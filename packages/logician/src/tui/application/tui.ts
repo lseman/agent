@@ -2,10 +2,11 @@
 // Wires agent-core, transcript, and components together.
 
 import {
-	AgentRuntime,
+	createAgent,
 	type GoalState,
 	type GoalTracker,
 	LoopRunner,
+	type RuntimeClient,
 } from "../../application/index.ts";
 import { resolveRuntimeConfig } from "../../configuration/runtime-config.ts";
 import { createSlashCommands } from "../../features/commands/index.ts";
@@ -140,7 +141,7 @@ export class LogicianTUI {
 	// the narrow surface TUI implements — see TuiHandle in terminal/core.ts
 	// for what's actually called across app/*.ts.
 	tui: TUI;
-	bridge: AgentRuntime;
+	bridge: RuntimeClient;
 	transcript: Transcript;
 	statusPanel: StatusBar;
 	todoBar: TodoBar;
@@ -280,7 +281,7 @@ export class LogicianTUI {
 		this.inferenceMode =
 			(runtimeConfig.bridge.inferenceMode as InferenceMode | undefined) ??
 			"none";
-		this.bridge = new AgentRuntime(runtimeConfig.bridge);
+		this.bridge = createAgent(runtimeConfig.bridge);
 		this.transcript = new Transcript();
 		this.statusPanel = new StatusBar();
 		this.todoBar = new TodoBar();
@@ -672,7 +673,9 @@ export class LogicianTUI {
 		}
 		// action.type === "steerNow"
 		if (this.bridge.isActive()) {
-			this.bridge.steerNow(action.message);
+			const message = this.bridge.dropQueuedMessage(action.index);
+			if (message === undefined) return;
+			this.bridge.steerNow(message);
 			this.transcriptDisplay.setTurns(this.transcript.getTurns());
 			this.tui.requestRender();
 		}
@@ -762,7 +765,9 @@ export class LogicianTUI {
 			}),
 		);
 		this.buildLayout();
-		this.tui.enableMouse();
+		// Keep clicks, wheel scrolling, and in-app drag selection enabled by
+		// default. LOGICIAN_MOUSE=0 delegates mouse input entirely to the terminal.
+		if (process.env.LOGICIAN_MOUSE !== "0") this.tui.enableMouse();
 		this.tui.start();
 	}
 

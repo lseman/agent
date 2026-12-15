@@ -324,3 +324,83 @@ void test("policy module deadlines fail open and report a timeout", async () => 
 	);
 	assert.deepEqual(statuses, ["timed_out"]);
 });
+
+void test("a rejected policy bundle leaves no partially registered handlers", async () => {
+	const bus = new HookBus();
+	let calls = 0;
+	bus.on("afterToolCall", () => undefined, { id: "policy:afterToolCall" });
+	assert.throws(
+		() =>
+			bus.registerPolicy({
+				id: "policy",
+				description: "Atomic policy",
+				kind: "deterministic",
+				hooks: {
+					beforeToolCall: () => {
+						calls++;
+						return undefined;
+					},
+					afterToolCall: () => undefined,
+				},
+			}),
+		/Duplicate/,
+	);
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.equal(calls, 0);
+	const off = bus.on("beforeToolCall", () => undefined, {
+		id: "policy:beforeToolCall",
+	});
+	off();
+});
+
+void test("removing the current handler cannot skip the next handler", async () => {
+	const bus = new HookBus();
+	const calls: string[] = [];
+	const remove = bus.on("beforeToolCall", () => {
+		calls.push("first");
+		remove();
+		return undefined;
+	});
+	bus.on("beforeToolCall", () => {
+		calls.push("second");
+		return undefined;
+	});
+	await bus.toHooks().beforeToolCall?.(ctx);
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.deepEqual(calls, ["first", "second", "second"]);
+});
+
+void test("a dispatch snapshots membership and ignores replaced registration identities", async () => {
+	const bus = new HookBus();
+	const calls: string[] = [];
+	let changed = false;
+	bus.on("beforeToolCall", () => {
+		calls.push("first");
+		if (!changed) {
+			changed = true;
+			remove();
+			bus.on(
+				"beforeToolCall",
+				() => {
+					calls.push("replacement");
+					return undefined;
+				},
+				{ id: "second" },
+			);
+		}
+		return undefined;
+	});
+	const remove = bus.on(
+		"beforeToolCall",
+		() => {
+			calls.push("obsolete");
+			return undefined;
+		},
+		{ id: "second" },
+	);
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.deepEqual(calls, ["first"]);
+	remove(); // An old disposer must not remove the replacement with the same ID.
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.deepEqual(calls, ["first", "first", "replacement"]);
+});

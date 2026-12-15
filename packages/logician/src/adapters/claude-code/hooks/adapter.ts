@@ -72,7 +72,9 @@ class RuntimeClaudeCodeHookLayer implements ClaudeCodeHookLayer {
 				if (context) this.preToolContext.set(toolCall.id, context);
 				const updatedArgs = result?.updated_input ?? args;
 				let denied =
-					result?.permission_decision === "deny" || result?.continue === false;
+					result?.permission_decision === "deny" ||
+					result?.decision === "block" ||
+					result?.continue === false;
 				if (result?.permission_decision === "ask") {
 					const decision = await this.options.onPermissionRequest?.(
 						{
@@ -227,7 +229,9 @@ class RuntimeClaudeCodeHookLayer implements ClaudeCodeHookLayer {
 				},
 				{ evaluate: this.options.evaluateHook, signal },
 			);
-		} catch (_e: unknown) {
+		} catch (error: unknown) {
+			if (signal?.aborted) throw signal.reason;
+			console.error(`[logician] ${eventType} hook failed:`, error);
 			return null;
 		}
 	}

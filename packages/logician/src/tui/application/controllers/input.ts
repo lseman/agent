@@ -4,6 +4,7 @@ import {
 	filterSlashCommands,
 	type SlashCommandDef,
 } from "../../../features/commands/index.ts";
+import { handleHookManagerInput } from "../../overlays/hook-manager.ts";
 import { beginPendingTurn } from "../../state/turn-state.ts";
 import { logInputTrace } from "../../terminal/input/protocol.ts";
 import type { LogicianTUI } from "../tui.ts";
@@ -20,6 +21,7 @@ export function isCtrlE(data: string): boolean {
  * Overlays are checked in priority order; the first visible one handles the input.
  */
 function handleOverlayInput(ctx: LogicianTUI, data: string): boolean {
+	if (handleHookManagerInput(ctx.tui, data)) return true;
 	const check = <T>(
 		overlay: {
 			isVisibleOverlay(): boolean;
@@ -245,9 +247,7 @@ function handleKeyBinding(ctx: LogicianTUI, data: string): boolean {
 	// Ctrl+O — toggle tool expansion
 	if (data === "\x0f") {
 		const expanded = ctx.transcriptDisplay.toggleToolsExpanded();
-		ctx.statusPanel.update({
-			phase: expanded ? "tools expanded" : "tools collapsed",
-		});
+		ctx.notify(expanded ? "Tools expanded" : "Tools collapsed", "info");
 		ctx.tui.requestRender();
 		return true;
 	}
@@ -306,14 +306,12 @@ function handleKeyBinding(ctx: LogicianTUI, data: string): boolean {
 	if (isCtrlE(data)) {
 		if (ctx.inputBar.submit("steer-now")) return true;
 		const count = ctx.bridge.flushSteeringNow();
-		if (count > 0) {
-			ctx.transcript.addSystemMessage(
-				`Flushed ${count} steering message${count === 1 ? "" : "s"} to the active turn.`,
-			);
-		} else {
-			ctx.transcript.addSystemMessage("No queued steering messages to flush.");
-		}
-		ctx.transcriptDisplay.setTurns(ctx.transcript.getTurns());
+		ctx.notify(
+			count > 0
+				? `Sending ${count} queued message${count === 1 ? "" : "s"} now.`
+				: "No queued steering messages to send.",
+			"info",
+		);
 		ctx.tui.requestRender();
 		return true;
 	}
@@ -409,8 +407,11 @@ function handlePermissionPopupInput(
 ): void {
 	if (!action) return;
 	if (action.type === "close") {
+		if (ctx.pendingPermission) {
+			ctx.bridge.respondToPermission(ctx.pendingPermission.toolCallId, "deny");
+		}
 		ctx.pendingPermission = null;
-		ctx.transcript.addSystemMessage("Permission request dismissed.");
+		ctx.transcript.addSystemMessage("Permission denied (dismissed).");
 	} else {
 		const value = action.choice?.value;
 		if (!value) return;
@@ -605,13 +606,13 @@ function handleSteering(ctx: LogicianTUI, text: string, intent: string): void {
 		intent === "steer-now"
 			? `Steering now: ${preview}`
 			: `Steering queued: ${preview}`;
-	ctx.notify(label, "info");
 	try {
 		if (intent === "steer-now") {
 			ctx.bridge.steerNow(text);
 		} else {
 			ctx.bridge.steerQueue(text);
 		}
+		ctx.notify(label, "info");
 	} catch (err) {
 		ctx.bridge.events.reportError(err as Error);
 	}
@@ -722,12 +723,6 @@ export function setupInputHandler(ctx: LogicianTUI): void {
 			return { consume: true };
 		}
 
-		// Escape: interrupt active run; otherwise let overlays/focus routes handle it.
-		if (data === "\x1b" && ctx.hasActiveTurn()) {
-			void ctx.cancelActiveTurn();
-			return { consume: true };
-		}
-
 		// 1. Overlay dispatch (plugin, mcp, dashboard, selectors, etc.)
 		if (handleOverlayInput(ctx, data)) return { consume: true };
 
@@ -755,6 +750,12 @@ export function setupInputHandler(ctx: LogicianTUI): void {
 
 		// 4. Autocomplete popups (file, skill, slash)
 		if (handleAutocompleteInput(ctx, data)) {
+			return { consume: true };
+		}
+
+		// Escape belongs to the composer after overlays: clear first, then cancel.
+		if (data === "\x1b" && ctx.hasActiveTurn()) {
+			ctx.inputBar.handleInput(data);
 			return { consume: true };
 		}
 

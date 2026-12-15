@@ -1,3 +1,4 @@
+import type { PluginRuntime } from "../../adapters/claude-code/runtime.ts";
 import type { TaskStore } from "../../features/tasks/state.ts";
 import { bash, createBashTool } from "../../tools/bash.ts";
 import { McpToolDiscovery } from "./mcp-tool-discovery.ts";
@@ -19,7 +20,6 @@ import {
 	McpServerRegistry,
 	type McpSnapshotResult,
 	type McpToggleResult,
-	setMcpRegistryInstance,
 } from "../../features/mcp/mcp-server-registry.ts";
 import type { Prompt } from "../../features/prompts/loader.ts";
 import type { Skill } from "../../features/skills/loader.ts";
@@ -34,7 +34,7 @@ import type {
 	ResolveContext,
 	UrlCompletion,
 } from "../../resources/types.ts";
-import { createDefaultTools, isCoreTool } from "../../tools/default-tools.ts";
+import { createDefaultTools } from "../../tools/default-tools.ts";
 import { graphician } from "../../tools/graphician.ts";
 import { createReadTool, read } from "../../tools/read-file.ts";
 import { isFffGrepTool } from "../../tools/registry.ts";
@@ -45,10 +45,12 @@ import {
 	sandbox,
 } from "../../tools/sandbox.ts";
 import { createGrepTool, grep } from "../../tools/search.ts";
+import { applyToolVisibility } from "../../tools/visibility.ts";
 import { createWriteTool, write } from "../../tools/write-file.ts";
 import { resolveWebSearchConfig } from "../environment.ts";
 import { ResourceCatalog } from "../resources/resource-catalog.ts";
 export interface ToolRouterDeps {
+	plugins?: PluginRuntime;
 	cwd: string;
 	sessionId: string;
 	/** Current conversation identity for tools that outlive a session switch. */
@@ -64,16 +66,7 @@ export interface ToolRouterDeps {
 	onToolAdded: (tool: Tool) => void;
 	/** MCP/skills context changed (even with no new tools) — bridge should rebuild the system prompt. */
 	onContextChanged: () => void;
-	/**
-	 * Start MCP discovery in the background the moment this router is
-	 * constructed, instead of waiting for the first caller that needs it.
-	 * Defaults to true for real sessions — this is a construction-time
-	 * side-effect switch only. Set false to keep construction free of network/
-	 * subprocess side effects — tests that stub `mcpRegistry` or
-	 * `loadMcpToolsOnce()` after construction need this, since otherwise the
-	 * real load can already be in flight (and win the memoized promise) by
-	 * the time the stub is installed.
-	 */
+	/** @deprecated Construction never connects MCP; call loadMcpToolsOnce explicitly. */
 	autoStartMcp?: boolean;
 	/** Pre-constructed kernel manager for eval/workpool tools. */
 	kernelManager?: KernelManager;
@@ -121,7 +114,7 @@ export class ToolRouter {
 		}
 		return this.artifactManager;
 	}
-	private readonly mcpRegistry = new McpServerRegistry();
+	private readonly mcpRegistry: McpServerRegistry;
 	private readonly mcpDiscovery: McpToolDiscovery;
 	private disposed = false;
 	private disabledFffTools: Tool[] = [];
@@ -137,20 +130,25 @@ export class ToolRouter {
 	];
 
 	constructor(deps: ToolRouterDeps) {
+		this.mcpRegistry = new McpServerRegistry({ plugins: deps.plugins });
 		this.cwd = deps.cwd;
 		this.artifactSessionId = deps.sessionId;
 		this.artifactManager = createSessionArtifactManager({
 			cwd: deps.cwd,
 			sessionId: deps.sessionId,
 		});
-		this.resourceRouter = createInternalUrlRouter([], () => this.artifacts);
+		this.resourceRouter = createInternalUrlRouter(
+			[],
+			() => this.artifacts,
+			() => this.mcpRegistry,
+		);
 		this.currentSessionId = deps.currentSessionId ?? (() => deps.sessionId);
-		setMcpRegistryInstance(this.mcpRegistry);
 		this.projectTrusted = deps.projectTrusted;
 		this.emit = deps.emit;
 		this.onToolAdded = deps.onToolAdded;
 		this.onContextChanged = deps.onContextChanged;
 		this.catalog = new ResourceCatalog({
+			plugins: deps.plugins,
 			cwd: this.cwd,
 			trusted: this.projectTrusted,
 			emit: this.emit,
@@ -222,20 +220,6 @@ export class ToolRouter {
 			emit: event => this.emit(event),
 			isDisposed: () => this.disposed,
 		});
-
-		// Fire-and-forget: start MCP connections as soon as Logician opens,
-		// without blocking the first turn. Opt out (autoStartMcp: false) to keep construction
-		// free of side effects — see ToolRouterDeps.
-		if (deps.autoStartMcp !== false)
-			void this.loadMcpToolsOnce().catch(error => {
-				if (this.disposed) return;
-				this.emit({
-					type: "notice",
-					label: "MCP",
-					level: "warn",
-					text: `MCP discovery failed: ${error instanceof Error ? error.message : String(error)}`,
-				});
-			});
 	}
 
 	// ── Default tools ────────────────────────────────────────────────────
@@ -243,11 +227,7 @@ export class ToolRouter {
 	getDefaultTools(): Tool[] {
 		// Project visibility once per admitted tool. Stable identities let registry
 		// refreshes retain discovery when an unrelated capability changes.
-		this.defaultTools = this.defaultTools.map(tool =>
-			!isCoreTool(tool) && tool.deferred === undefined
-				? { ...tool, deferred: true }
-				: tool,
-		);
+		this.defaultTools = this.defaultTools.map(applyToolVisibility);
 		return [...this.defaultTools];
 	}
 

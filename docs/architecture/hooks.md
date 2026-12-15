@@ -18,6 +18,12 @@ An optional error sink preserves owner-specific diagnostics; its own failures
 are isolated too. Task-store listeners retain their existing error log while
 async rejection cannot undo a committed mutation or stop later listeners.
 
+Native extension activation runs `session_start` after factory loading. Stop and
+reload await `session_shutdown` before synchronous unload. The extension registry
+owns these events; they are separate from provider/tool turns and from configured
+plugin `SessionStart`/`SessionEnd`. See [Hooks](../guides/hooks.md) for lifecycle
+ordering and partial-startup cleanup.
+
 ## Lifecycle hooks
 
 The hook system provides lifecycle callbacks at key points in the agent loop. Hooks are registered on the `HookBus` and can observe, modify, or short-circuit agent behavior.
@@ -26,7 +32,8 @@ Related handlers can be registered as a named `PolicyModule`. A policy declares
 whether its decision is deterministic, prompt-backed, or agent-backed, plus an
 optional deadline. The bus applies cancellation and emits structured
 `policy_evaluation` lifecycle records with policy identity, duration, status,
-and decision. Ordinary hooks remain supported for lightweight extensions.
+and event name. Decision payloads are not included. Ordinary hooks remain
+supported for lightweight extensions.
 
 Tool hooks (`beforeToolCall` and `afterToolCall`) receive a scoped abort signal.
 On cancellation the harness releases its wait and discards late returned
@@ -108,9 +115,12 @@ interface BeforeAgentStartResult {
 }
 ```
 
-Fired before the agent starts processing. Use to:
+Fired before the agent starts processing. A returned system prompt survives
+unchanged configuration refreshes for that run. Explicit host prompt changes
+still apply at the next refresh; startup overrides do not mutate host config.
+Use to:
 - Modify the system prompt dynamically
-- Prepend or append messages
+- Append new messages (return additions, not the existing history)
 - Inject context from external sources
 
 ### beforeToolCall
@@ -132,7 +142,7 @@ interface BeforeToolCallResult {
 Fired before a tool executes. Use to:
 - Log tool invocations
 - Validate or rewrite arguments
-- Short-circuit execution (return `{ content }` or `{ isError }`)
+- Short-circuit execution with `{ content, isError? }`; `isError` alone does not block
 
 ### afterToolCall
 

@@ -172,3 +172,55 @@ test("SlashPopup shows search context and non-builtin command sources", () => {
 	assert.match(rendered, /· \/rui/);
 	assert.match(rendered, /skill/);
 });
+
+test("async hook commands deliver one resolved notice, suppress empty results and report errors", async () => {
+	const popup = new SlashPopup();
+	const notices: string[] = [];
+	popup.setCommands([
+		{
+			command: "/hooks",
+			description: "Hooks",
+			dispatch: "local",
+			acceptsArgs: true,
+			handler: async args => {
+				if (args === "bad") throw new Error("invalid fixture");
+				return args || undefined;
+			},
+		},
+	]);
+	popup.setOnSubmit((result, _dispatch, command) => {
+		if (command) notices.push(command);
+		if (result) notices.push(result);
+	});
+	for (const command of ["/hooks", "/hooks list", "/hooks bad"]) {
+		popup.submitRaw(command);
+		await Promise.resolve();
+	}
+	assert.deepEqual(notices, [
+		"/hooks",
+		"/hooks list",
+		"list",
+		"/hooks bad",
+		"invalid fixture",
+	]);
+});
+
+test("command focus and section colors follow the current palette at fixed width", () => {
+	initTheme("dark");
+	const popup = new SlashPopup();
+	popup.setCommands(commands);
+	popup.setQuery("/");
+	popup.show();
+	const dark = popup.render(72).join("\n");
+	try {
+		initTheme("light");
+		const light = popup.render(72).join("\n");
+		assert.notEqual(dark, light);
+		assert.equal(Bun.stripANSI(dark), Bun.stripANSI(light));
+		assert.ok(light.includes(`${theme.fgRaw("borderMuted")}┌`));
+		assert.ok(light.includes(theme.bgRaw("toolBlockBg")));
+		assert.ok(light.includes(theme.fgRaw("mdLink")));
+	} finally {
+		initTheme("dark");
+	}
+});

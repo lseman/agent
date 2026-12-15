@@ -145,7 +145,7 @@ overrides in `.logician.json`:
 ```json
 {
   "baseUrl": "http://127.0.0.1:8080",
-  "model": "model-id",
+  "model": "auto",
   "maxTokens": 8192,
   "temperature": 0.7,
   "permissionMode": "ask",
@@ -185,6 +185,38 @@ test, typecheck, lint, check, or build command before the run can settle.
 Writes made by selectors and `/settings` update only the selected field in the
 user file via an atomic replacement. Starting Logician, switching sessions, or
 applying a resolved setting never writes configuration.
+
+## Server-selected models
+
+Set `"model": "auto"` (or leave it empty) to use whichever model the endpoint
+currently serves. Named endpoint entries can omit `model` entirely:
+
+```json
+{
+  "model": "auto",
+  "models": [
+    { "name": "local", "url": "http://127.0.0.1:8080" },
+    { "name": "remote", "url": "http://100.102.123.74:8080" }
+  ]
+}
+```
+
+Before each automatic request, Logician reads the endpoint's `/v1/models` using
+the request's authentication headers. Versioned API roots and proxy prefixes are
+preserved. Discovery has a bounded timeout and shares the caller's cancellation
+and overall deadline. If the model changes between discovery and the chat
+request, a `model_not_found` response triggers one rediscovery and retry.
+
+Automatic selection requires exactly one distinct advertised model. Empty,
+unavailable, or ambiguous model lists produce an explicit error rather than
+sending a guessed name. Multi-model services and router aliases can still use
+an explicit `model` field; those identifiers remain pinned and skip discovery.
+
+Endpoint names and automatic bindings remain stable when the served model
+changes. Status and terminal receipts report the discovered identifier.
+SDK `getConfig()` preserves `model: "auto"` for new requests and exposes the last
+resolved identifier as `resolvedModel`. Discovery does not infer context-window
+limits; retain an appropriate configured context budget for the server.
 
 ## Legroom SDK mode
 
@@ -229,6 +261,17 @@ Logician also loads `~/.logician/.env` at startup. Use it for secrets referenced
 | `LOGICIAN_SYSTEM_PROMPT` | System prompt override | configured prompt |
 | `LOGICIAN_CONTEXT_WINDOW` | Context-window token count | provider/config value |
 | `LOGICIAN_HOOKS` | Enable runtime hooks (`0` disables) | config value |
+| `LOGICIAN_MOUSE` | Capture mouse clicks and wheel input (`0` disables) | enabled |
+
+Mouse clicks, wheel scrolling, and plain drag selection are enabled by default.
+Drag over visible text to highlight it; releasing the mouse copies it through
+the terminal's OSC 52 clipboard protocol (subject to terminal clipboard permissions).
+Ctrl+C copies the current selection instead of cancelling the run. Escape,
+typing, scrolling, or a click clears selection and resumes live screen updates.
+A click without dragging still activates tool rows and other click targets.
+
+To use terminal-native selection instead, launch with `LOGICIAN_MOUSE=0 logician`;
+use Page Up and Page Down to scroll the transcript in that mode.
 
 The CLI passes `LOGICIAN_API_KEY` as an `Authorization: Bearer` header. It stays
 in process configuration and is excluded from settings and configuration

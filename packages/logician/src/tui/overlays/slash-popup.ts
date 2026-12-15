@@ -11,11 +11,12 @@ import {
 import {
 	BOLD,
 	type Component,
+	clampLineToWidth,
 	DIM,
 	RESET,
 	visibleWidth,
 } from "../terminal/core.ts";
-import { theme } from "../terminal/theme.ts";
+import { type ThemeColor, theme } from "../terminal/theme.ts";
 import {
 	clampPopupLines,
 	POPUP_FRAME_OVERHEAD,
@@ -26,23 +27,49 @@ const MAX_VISIBLE_ENTRIES = 8;
 const MAX_RECENT_COMMANDS = 4;
 type DisplayCategory = SlashCommandCategory | "recent";
 const getSelectedColor = (): string => theme.fgRaw("selected");
-const getCategoryColor = (cat: DisplayCategory): string => {
-	const colors: Record<DisplayCategory, string> = {
-		recent: theme.fgRaw("accent"),
-		help: "\x1b[36m",
-		session: "\x1b[33m",
-		agent: "\x1b[35m",
-		context: "\x1b[34m",
-		skills: "\x1b[95m",
-		reasoning: "\x1b[37m",
-		display: "\x1b[93m",
-		permissions: "\x1b[31m",
-		shortcuts: "\x1b[36m",
-		loop: "\x1b[94m",
-		misc: "\x1b[90m",
-	};
-	return colors[cat] ?? "\x1b[90m";
+const categoryColors: Record<DisplayCategory, ThemeColor> = {
+	recent: "accent",
+	help: "mdLink",
+	session: "prompt",
+	agent: "responseLabel",
+	context: "contextGood",
+	skills: "reasoningLabel",
+	reasoning: "reasoningLabel",
+	display: "accent",
+	permissions: "warning",
+	shortcuts: "prompt",
+	loop: "phaseThinking",
+	misc: "muted",
 };
+function getCategoryColor(category: DisplayCategory) {
+	const color = categoryColors[category];
+	return theme.fgRaw(theme.hasColor(color) ? color : "muted");
+}
+
+function commandRow(
+	cmd: SlashCommandDef,
+	selected: boolean,
+	query: string,
+	width: number,
+) {
+	let row = selected
+		? ` ${getSelectedColor()}▸ ${BOLD}${cmd.command}${RESET}`
+		: `   ${theme.fg("text", highlightCommandMatch(cmd.command, query))}`;
+	if (cmd.argHint) row += theme.fg("muted", ` [${cmd.argHint}]`);
+	const badge =
+		cmd.source && cmd.source !== "builtin" && width >= 54
+			? theme.fg("accent", `  ${cmd.source}`)
+			: "";
+	const available = width - visibleWidth(row) - visibleWidth(badge) - 2;
+	if (cmd.description && available > 0)
+		row += `  ${theme.fg("muted", clampLineToWidth(cmd.description, available))}`;
+	row += badge;
+	if (!selected) return row;
+	return theme.bg(
+		"toolBlockBg",
+		row + " ".repeat(Math.max(0, width - visibleWidth(row))),
+	);
+}
 
 interface RenderState {
 	filtered: SlashCommandDef[];
@@ -72,6 +99,7 @@ export class SlashPopup implements Component {
 	public visible = false;
 	private cachedLines: string[] | null = null;
 	private cachedWidth = -1;
+	private cachedTheme = "";
 	private onSubmit?: (
 		result: string | null,
 		dispatch?: "quit",
@@ -360,7 +388,17 @@ export class SlashPopup implements Component {
 
 		if (cmd.handler) {
 			const result = cmd.handler(args);
-			if (result) this._lastResult = String(result);
+			if (typeof result === "string") this._lastResult = result;
+			else if (result) {
+				const submit = this.onSubmit;
+				void result.then(
+					text => {
+						if (text) submit?.(text);
+					},
+					error =>
+						submit?.(error instanceof Error ? error.message : String(error)),
+				);
+			}
 		}
 		cmd.bridgeHandler?.(args);
 
@@ -389,11 +427,16 @@ export class SlashPopup implements Component {
 	}
 
 	render(width: number): string[] {
-		if (width === this.cachedWidth && this.cachedLines !== null) {
+		if (
+			width === this.cachedWidth &&
+			this.cachedTheme === theme.name &&
+			this.cachedLines !== null
+		) {
 			return this.cachedLines;
 		}
 
 		this.cachedWidth = width;
+		this.cachedTheme = theme.name;
 
 		if (!this.visible) return [];
 
@@ -418,44 +461,18 @@ export class SlashPopup implements Component {
 					const category = entry.category ?? "misc";
 					const catColor = getCategoryColor(category);
 					const catLabel = category.charAt(0).toUpperCase() + category.slice(1);
-					lines.push(`${DIM}${catColor}── ${catLabel} ──${RESET}`);
+					lines.push(` ${catColor}${BOLD}${catLabel}${RESET}`);
 					continue;
 				}
 
-				const cmd = entry.cmd;
-				const idx = state.flatEntries.indexOf(entry);
-				const isSelected = idx === state.flatSelection;
-				const prefix = isSelected ? "▸ " : "  ";
-
-				const cmdName = cmd.command;
-				let line = isSelected
-					? ` ${getSelectedColor()}${prefix}${BOLD}${cmdName}${RESET}${getSelectedColor()}`
-					: ` ${prefix}${cmdName}`;
-
-				// Arg hint in brackets
-				if (cmd.argHint) {
-					line += ` ${DIM}[${cmd.argHint}]${RESET}`;
-				}
-
-				const sourceBadge =
-					cmd.source && cmd.source !== "builtin" && contentWidth >= 54
-						? `  ${theme.fg("accent", cmd.source)}`
-						: "";
-
-				// Description reserves room for source attribution.
-				if (cmd.description) {
-					const descStart = visibleWidth(line) + 2;
-					const descWidth = Math.max(
-						1,
-						contentWidth - descStart - visibleWidth(sourceBadge),
-					);
-					if (descWidth > 0) {
-						line += `  ${DIM}${cmd.description.slice(0, descWidth)}${RESET}`;
-					}
-				}
-				line += sourceBadge;
-
-				lines.push(line);
+				lines.push(
+					commandRow(
+						entry.cmd,
+						state.flatEntries.indexOf(entry) === state.flatSelection,
+						"",
+						contentWidth,
+					),
+				);
 			}
 			if (hiddenBelow > 0) {
 				lines.push(`${DIM}  ↓ ${hiddenBelow} more below${RESET}`);
@@ -472,38 +489,14 @@ export class SlashPopup implements Component {
 			}
 			for (const item of items) {
 				const { cmd, index } = item;
-				const isSelected = index === state.flatSelection;
-				const prefix = isSelected ? "▸ " : "  ";
-				const cmdName = cmd.command;
-
-				let line = isSelected
-					? ` ${getSelectedColor()}${prefix}${BOLD}${cmdName}${RESET}${getSelectedColor()}`
-					: ` ${prefix}${highlightCommandMatch(cmdName, this.query)}`;
-
-				// Arg hint
-				if (cmd.argHint) {
-					line += ` ${DIM}[${cmd.argHint}]${RESET}`;
-				}
-
-				const sourceBadge =
-					cmd.source && cmd.source !== "builtin" && contentWidth >= 54
-						? `  ${theme.fg("accent", cmd.source)}`
-						: "";
-
-				// Description reserves room for source attribution.
-				if (cmd.description) {
-					const descStart = visibleWidth(line) + 2;
-					const descWidth = Math.max(
-						1,
-						contentWidth - descStart - visibleWidth(sourceBadge),
-					);
-					if (descWidth > 0) {
-						line += `  ${DIM}${cmd.description.slice(0, descWidth)}${RESET}`;
-					}
-				}
-				line += sourceBadge;
-
-				lines.push(line);
+				lines.push(
+					commandRow(
+						cmd,
+						index === state.flatSelection,
+						this.query,
+						contentWidth,
+					),
+				);
 			}
 			if (hiddenBelow > 0) {
 				lines.push(`${DIM}  ↓ ${hiddenBelow} more below${RESET}`);

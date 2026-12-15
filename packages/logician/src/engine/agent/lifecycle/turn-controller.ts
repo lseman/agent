@@ -8,7 +8,7 @@ export class HarnessTurnController {
 
 	async run<T>(
 		execute: (signal: AbortSignal) => Promise<T>,
-		onSettled: () => void,
+		onSettled: (signal: AbortSignal) => void,
 		parent?: AbortSignal,
 	): Promise<T> {
 		this.scope = new CancellationScope({ operation: "agent turn", parent });
@@ -19,11 +19,12 @@ export class HarnessTurnController {
 			return await this.scope.run(execute, { rejectOnAbort: false });
 		} finally {
 			const resolveSettled = this.resolveSettled;
+			const signal = this.scope.signal;
 			this.scope = null;
 			this.settledPromise = undefined;
 			this.resolveSettled = undefined;
 			try {
-				onSettled();
+				onSettled(signal);
 			} finally {
 				// Settlement callbacks may throw or synchronously start the next
 				// turn. Always release this turn's waiters without clearing the

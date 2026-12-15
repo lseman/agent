@@ -23,9 +23,16 @@ export async function compactLoopContext(
 		const result = await runCancellableHook(
 			"host context compaction",
 			config.signal,
-			signal => config.compactContext?.(messages, options, signal),
+			signal =>
+				config.compactContext?.(
+					messages,
+					{ ...options, requireReduction: true },
+					signal,
+				),
 		);
-		return result ?? unchanged;
+		return result && result.tokensAfter < result.tokensBefore
+			? result
+			: unchanged;
 	}
 	const before = config.hooks?.beforeCompact
 		? await runCancellableHook("before compact", config.signal, hookSignal =>
@@ -45,6 +52,7 @@ export async function compactLoopContext(
 	const summary = before?.summary;
 	return compactToFit(messages, {
 		...options,
+		requireReduction: true,
 		...(summary !== undefined ? { summarize: async () => summary } : {}),
 	});
 }

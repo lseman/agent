@@ -9,8 +9,11 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ExtensionHooks } from "../hooks/contracts.ts";
+import { HookPolicyError, hookDiagnostics } from "../hooks/diagnostics.ts";
+import { invokeHook } from "../hooks/invoke.ts";
 import { createExtensionContext } from "./context.ts";
 import { createEventBus, type EventBus } from "./event-bus.ts";
+import { reduceExtensionResult } from "./reducers.ts";
 import { createExtensionState } from "./state.ts";
 import type {
 	ExtensionAPI,
@@ -18,8 +21,8 @@ import type {
 	ExtensionContext,
 	ExtensionDefinition,
 	ExtensionEvent,
-	ExtensionEventHandler,
 	ExtensionEventType,
+	ExtensionHookOptions,
 	ExtensionState,
 	RegisteredCommand,
 	RegisteredTool,
@@ -83,13 +86,17 @@ export interface ExtensionRunnerOptions {
 }
 
 interface HandlerEntry {
-	handler: ExtensionEventHandler;
+	toolName?: string | undefined;
+	handler: (event: ExtensionEvent, ctx: ExtensionContext) => unknown;
+	registration: import("../hooks/invoke.ts").HookInvocation;
+	unregister: () => void;
 	ctx: ExtensionContext;
 	source: symbol;
 }
 
 export class ExtensionRunner {
 	private generation = 0;
+	private nextHandler = 0;
 	private handlers = new Map<ExtensionEventType, HandlerEntry[]>();
 	private tools: Array<{ tool: RegisteredTool; source: symbol }> = [];
 	private commands: Array<{ command: RegisteredCommand; source: symbol }> = [];
@@ -228,15 +235,63 @@ export class ExtensionRunner {
 
 		const on = (
 			event: ExtensionEventType,
-			handler: ExtensionEventHandler,
+			handler: (event: ExtensionEvent, ctx: ExtensionContext) => unknown,
+			options: ExtensionHookOptions = {},
+			toolName?: string,
 		): (() => void) => {
 			if (!isActive()) return () => {};
-			const entry: HandlerEntry = { handler, ctx, source };
+			if (
+				options.failurePolicy !== undefined &&
+				options.failurePolicy !== "block" &&
+				options.failurePolicy !== "continue"
+			)
+				throw new Error("Invalid hook failurePolicy");
+			if (
+				options.timeoutMs !== undefined &&
+				(!Number.isFinite(options.timeoutMs) ||
+					options.timeoutMs < 0 ||
+					options.timeoutMs > 2147483647)
+			)
+				throw new RangeError("Invalid hook timeoutMs");
+			const order = ++this.nextHandler;
+			const id = `${this.options.sessionId}:${def.path}:${options.id ?? order}:${event}`;
+			if (
+				[...this.handlers.values()]
+					.flat()
+					.some(entry => entry.registration.id === id)
+			)
+				throw new Error(`Duplicate hook id: ${id}`);
+			const unregister = hookDiagnostics.register({
+				id,
+				source: def.path,
+				event,
+				order,
+				ecosystem: "logician",
+				matcher: toolName,
+				nativeId: String(options.id ?? order),
+				failurePolicy: options.failurePolicy ?? "continue",
+				timeoutMs: options.timeoutMs ?? 30000,
+			});
+			const entry: HandlerEntry = {
+				toolName,
+				handler,
+				ctx,
+				source,
+				unregister,
+				registration: {
+					id,
+					event,
+					source: def.path,
+					timeoutMs: options.timeoutMs ?? 30000,
+					failurePolicy: options.failurePolicy,
+				},
+			};
 			ownedHandlers.push(entry);
 			const list = this.handlers.get(event) ?? [];
 			list.push(entry);
 			this.handlers.set(event, list);
 			return () => {
+				entry.unregister();
 				const current = this.handlers.get(event) ?? [];
 				const filtered = current.filter(h => h !== entry);
 				if (filtered.length === 0) {
@@ -299,6 +354,7 @@ export class ExtensionRunner {
 					this.handlers.set(event, filtered);
 				}
 			}
+			for (const entry of ownedHandlers) entry.unregister();
 			ownedHandlers.length = 0;
 			for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
 		};
@@ -306,7 +362,31 @@ export class ExtensionRunner {
 		return {
 			cleanup: unload,
 			api: {
-				on,
+				on: on as ExtensionAPI["on"],
+				beforeTool: (name, handler, options) =>
+					on(
+						"tool_call",
+						(event, ctx) =>
+							handler(
+								event.input as Parameters<typeof handler>[0],
+								ctx,
+								event as import("./types.ts").ToolCallEvent,
+							),
+						options,
+						name,
+					),
+				afterTool: (name, handler, options) =>
+					on(
+						"tool_result",
+						(event, ctx) =>
+							handler(
+								event.input as Parameters<typeof handler>[0],
+								ctx,
+								event as import("./types.ts").ToolResultEvent,
+							),
+						options,
+						name,
+					),
 				registerTool,
 				registerCommand,
 				emit,
@@ -354,20 +434,83 @@ export class ExtensionRunner {
 		return (this.handlers.get(event)?.length ?? 0) > 0;
 	}
 
-	async emit(event: ExtensionEvent): Promise<unknown | undefined> {
-		const list = this.handlers.get(event.type) ?? [];
-		let firstResult: unknown | undefined;
-		for (const { handler, ctx } of list) {
+	async emit(
+		event: ExtensionEvent,
+		signal?: AbortSignal,
+	): Promise<unknown | undefined> {
+		// Snapshot registrations: unloading cannot invalidate an active iterator.
+		const list = [...(this.handlers.get(event.type) ?? [])];
+		const current: ExtensionEvent = { ...event, context: { ...event.context } };
+		let aggregate: Record<string, unknown> = {};
+		let firstObserverResult: unknown;
+		const shutdownFailures: unknown[] = [];
+		for (const entry of list) {
+			if (entry.toolName !== undefined && entry.toolName !== event.toolName)
+				continue;
+			if (!(this.handlers.get(event.type) ?? []).includes(entry)) continue;
 			try {
-				const result = await handler(event, ctx);
-				if (firstResult === undefined && result !== undefined) {
-					firstResult = result;
-				}
-			} catch (error: unknown) {
-				this.reportError(`Extension handler failed (${event.type})`, error);
+				await invokeHook(
+					entry.registration,
+					async scopedSignal => {
+						const input =
+							current.type === "tool_call" &&
+							current.input &&
+							typeof current.input === "object"
+								? structuredClone(current.input)
+								: current.input;
+						const result = await entry.handler(
+							{
+								...current,
+								input,
+								context: {
+									...current.context,
+									...(current.type === "tool_call"
+										? { tool_input: input }
+										: {}),
+								},
+								signal: scopedSignal,
+							},
+							{ ...entry.ctx, signal: scopedSignal },
+						);
+						scopedSignal.throwIfAborted();
+						const reduced = reduceExtensionResult(current, aggregate, result);
+						aggregate = reduced;
+						if (firstObserverResult === undefined) firstObserverResult = result;
+						return result;
+					},
+					signal,
+					error =>
+						this.reportError(
+							`Extension handler failed (${event.type}, ${entry.registration.source})`,
+							error,
+						),
+				);
+			} catch (error) {
+				if (event.type !== "session_shutdown" || signal?.aborted) throw error;
+				shutdownFailures.push(error);
 			}
+			if (
+				event.type === "tool_call" &&
+				(aggregate.block === true || aggregate.content !== undefined)
+			)
+				break;
 		}
-		return firstResult;
+		if (shutdownFailures.length === 1) throw shutdownFailures[0];
+		if (shutdownFailures.length > 1)
+			throw new AggregateError(
+				shutdownFailures,
+				"Extension shutdown hooks failed",
+			);
+		if (Object.keys(aggregate).length) return aggregate;
+		return [
+			"tool_call",
+			"tool_result",
+			"context",
+			"before_agent_start",
+			"before_provider_request",
+		].includes(event.type)
+			? undefined
+			: firstObserverResult;
 	}
 
 	/** Access the shared extension context. */
@@ -382,103 +525,101 @@ export class ExtensionRunner {
 		Object.assign(this.extContext, updates);
 	}
 
-	/** Get hooks to wire into the agent runner. */
+	/** Interception is separate from execution notifications forwarded by the event router. */
 	getHooks(): ExtensionHooks | undefined {
 		if (this.handlers.size === 0) return undefined;
-
-		const hooks: ExtensionHooks = {};
-
-		hooks.transformContext = async ({ messages, iteration }) => {
-			if (!this.hasHandlers("context")) return undefined;
-			const result = await this.emitToAll({
-				type: "context",
-				context: {
-					sessionId: this.options.sessionId,
-					cwd: this.options.cwd,
-					messages: [...messages],
-					iteration,
-				},
-			});
-			if (result && typeof result === "object") {
-				const transformed = (result as { messages?: unknown[] }).messages;
-				if (Array.isArray(transformed))
-					return { messages: transformed as typeof messages };
-			}
-			return undefined;
-		};
-
-		hooks.beforeToolCall = async ({ toolCall, args }) => {
-			// Use typed event name: tool_execution_start
-			const event: ExtensionEvent = {
-				type: "tool_execution_start",
-				context: {
-					sessionId: this.options.sessionId,
-					cwd: this.options.cwd,
-					toolCallId: toolCall.id,
-					tool_name: toolCall.name,
-					tool_input: args,
-				},
-			} as unknown as ExtensionEvent;
-			const result = await this.emit(event);
-			if (result && typeof result === "object") {
-				const hookResult = result as {
-					block?: boolean | undefined;
-					reason?: string | undefined;
-					args?: Record<string, unknown> | undefined;
-					content?: string | undefined;
-					isError?: boolean | undefined;
-				};
-				if (hookResult.block) {
-					return {
-						content:
-							hookResult.reason || hookResult.content || "Blocked by extension",
-						isError: true,
-					};
+		const context = () => ({
+			sessionId: this.options.sessionId,
+			cwd: this.options.cwd,
+		});
+		return {
+			transformContext: async ({ messages, iteration }, signal) => {
+				const result = await this.emit(
+					{
+						type: "context",
+						context: { ...context(), messages: [...messages], iteration },
+					},
+					signal,
+				);
+				return result as
+					| import("../contracts/messages.ts").TransformContextResult
+					| undefined;
+			},
+			beforeToolCall: async ({ toolCall, args }, signal) => {
+				try {
+					const result = (await this.emit(
+						{
+							type: "tool_call",
+							toolName: toolCall.name,
+							toolCallId: toolCall.id,
+							input: args,
+							context: {
+								...context(),
+								toolCallId: toolCall.id,
+								tool_name: toolCall.name,
+								tool_input: args,
+							},
+						},
+						signal,
+					)) as import("./types.ts").ToolCallDecision | undefined;
+					return result?.block
+						? {
+								content:
+									result.reason ?? result.content ?? "Blocked by extension",
+								isError: true,
+							}
+						: result;
+				} catch (error) {
+					if (error instanceof HookPolicyError)
+						return { content: error.message, isError: true };
+					throw error;
 				}
-				if (hookResult.content !== undefined || hookResult.args !== undefined) {
-					return {
-						content: hookResult.content,
-						args: hookResult.args,
-						isError: hookResult.isError,
-					};
-				}
-			}
-			return undefined;
+			},
+			afterToolCall: async ({ toolCall, args, result, isError }, signal) =>
+				(await this.emit(
+					{
+						type: "tool_result",
+						toolName: toolCall.name,
+						toolCallId: toolCall.id,
+						input: args,
+						content: result,
+						isError,
+						context: {
+							...context(),
+							toolCallId: toolCall.id,
+							tool_name: toolCall.name,
+							tool_input: args,
+							tool_result: result,
+							is_error: isError,
+						},
+					},
+					signal,
+				)) as import("./types.ts").ToolResultPatch | undefined,
+			beforeProviderRequest: async (request, signal) =>
+				(await this.emit(
+					{
+						type: "before_provider_request",
+						context: { ...context(), ...request },
+					},
+					signal,
+				)) as
+					| import("../contracts/messages.ts").BeforeProviderRequestResult
+					| undefined,
+			afterProviderResponse: async (response, signal) => {
+				await this.emit(
+					{
+						type: "after_provider_response",
+						context: { ...context(), ...response },
+					},
+					signal,
+				);
+			},
 		};
+	}
 
-		hooks.afterToolCall = async ({ toolCall, result, isError }) => {
-			// Use typed event name: tool_execution_end
-			const event: ExtensionEvent = {
-				type: "tool_execution_end",
-				context: {
-					sessionId: this.options.sessionId,
-					cwd: this.options.cwd,
-					toolCallId: toolCall.id,
-					tool_name: toolCall.name,
-					tool_input: JSON.parse(toolCall.arguments || "{}"),
-					tool_result: result,
-					is_error: isError,
-				},
-			} as unknown as ExtensionEvent;
-			const emitted = await this.emit(event);
-			if (emitted && typeof emitted === "object") {
-				const hookResult = emitted as {
-					content?: string | undefined;
-					isError?: boolean | undefined;
-					terminate?: boolean | undefined;
-				};
-				if (
-					hookResult.content !== undefined ||
-					hookResult.isError !== undefined ||
-					hookResult.terminate !== undefined
-				) {
-					return hookResult;
-				}
-			}
-			return undefined;
-		};
-
-		return hooks;
+	/** Invalidate registration/tool/command handles while retaining cleanup handlers. */
+	closeAdmission(): void {
+		this.generation++;
 	}
 
 	/** Clean up loaded extensions. */

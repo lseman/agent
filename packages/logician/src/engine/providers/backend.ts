@@ -16,6 +16,11 @@ export {
 
 import { randomUUID } from "node:crypto";
 import { writeBashDebugEvent } from "../tools/bash-debugger.ts";
+import {
+	discoverServedModel,
+	isAutomaticModel,
+	isModelNotFound,
+} from "./model-discovery.ts";
 
 // ── LLM Backend ──────────────────────────────────────────────────────────────────
 // OpenAI-compatible HTTP client for streaming LLM responses.
@@ -234,6 +239,7 @@ export function createLLMBackend(options: {
 	thinkingLevel?: ThinkingLevel;
 	thinkingFormat?: ThinkingFormat;
 	providerAdapter?: ProviderAdapter;
+	onModelResolved?: (model: string, backend: LLMBackend) => void;
 	initialResponseTimeoutMs?: number;
 	streamIdleTimeoutMs?: number;
 }): LLMBackend {
@@ -242,7 +248,14 @@ export function createLLMBackend(options: {
 
 export class OpenAIBackend implements LLMBackend {
 	readonly baseUrl: string;
-	readonly model: string;
+	private readonly configuredModel: string;
+	private resolvedModel: string | undefined;
+	private readonly onModelResolved:
+		| ((model: string, backend: LLMBackend) => void)
+		| undefined;
+	get model(): string {
+		return this.resolvedModel ?? (this.configuredModel || "auto");
+	}
 	private chatTemplate?: string | undefined;
 	private stop?: string[] | undefined;
 	private defaultThinkingLevel: ThinkingLevel = "off";
@@ -260,11 +273,15 @@ export class OpenAIBackend implements LLMBackend {
 		thinkingLevel?: ThinkingLevel | undefined;
 		thinkingFormat?: ThinkingFormat | undefined;
 		providerAdapter?: ProviderAdapter | undefined;
+		onModelResolved?:
+			| ((model: string, backend: LLMBackend) => void)
+			| undefined;
 		initialResponseTimeoutMs?: number | undefined;
 		streamIdleTimeoutMs?: number | undefined;
 	}) {
 		this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-		this.model = options.model;
+		this.configuredModel = options.model;
+		this.onModelResolved = options.onModelResolved;
 		this.chatTemplate = options.chatTemplate;
 		this.stop = options.stop;
 		this.defaultThinkingLevel = options.thinkingLevel ?? "off";
@@ -291,6 +308,7 @@ export class OpenAIBackend implements LLMBackend {
 			thinkingLevel: this.defaultThinkingLevel,
 			thinkingFormat: this.thinkingFormat,
 			providerAdapter: this.providerAdapter,
+			onModelResolved: this.onModelResolved,
 			initialResponseTimeoutMs: this.initialResponseTimeoutMs,
 			streamIdleTimeoutMs: this.streamIdleTimeoutMs,
 		});
@@ -305,6 +323,7 @@ export class OpenAIBackend implements LLMBackend {
 			thinkingLevel: this.defaultThinkingLevel,
 			thinkingFormat: this.thinkingFormat,
 			providerAdapter: this.providerAdapter,
+			onModelResolved: this.onModelResolved,
 			initialResponseTimeoutMs: this.initialResponseTimeoutMs,
 			streamIdleTimeoutMs: this.streamIdleTimeoutMs,
 		});
@@ -347,116 +366,136 @@ export class OpenAIBackend implements LLMBackend {
 			onSnapshot,
 		} = callbacks;
 
-		const providerMessages = normalizeProviderMessages(messages);
-
-		const effectiveLevel = thinkingLevel ?? this.defaultThinkingLevel;
-		const body = this.providerAdapter.buildPayload({
-			model: this.model,
-			messages: providerMessages,
-			tools,
-			toolChoice: options.toolChoice,
-			temperature,
-			maxTokens,
-			topP,
-			topK,
-			minP,
-			presencePenalty,
-			repetitionPenalty,
-			stop: this.stop,
-			thinkingLevel: effectiveLevel,
-			thinkingFormat: this.thinkingFormat,
-			cacheRetention,
-		});
-
-		// Let a provider-payload hook inspect/rewrite the final body.
-		const finalBody = transformPayload ? await transformPayload(body) : body;
-		const debugRequestId = randomUUID();
-		writeBashDebugEvent("provider.request", {
-			requestId: debugRequestId,
-			body: finalBody,
-		});
-
 		const timeoutSignal =
 			timeoutMs !== undefined && timeoutMs > 0
 				? AbortSignal.timeout(timeoutMs)
 				: undefined;
-		// Without an explicit per-request deadline, guard the response phase:
-		// a wedged server (llama.cpp OOM, vLLM deadlock) must not hang the
-		// turn until a manual abort.
-		let initialGuard:
-			| { signal: AbortSignal; ms: number; close: () => void }
-			| undefined;
-		if (timeoutSignal === undefined) {
-			const ms =
-				this.initialResponseTimeoutMs ?? DEFAULT_INITIAL_RESPONSE_TIMEOUT_MS;
-			if (ms > 0) {
-				const deadline = new AbortController();
-				const timer = setTimeout(
-					() =>
-						deadline.abort(
-							new DOMException(
-								"Provider response deadline exceeded",
-								"TimeoutError",
-							),
-						),
-					ms,
-				);
-				timer.unref?.();
-				initialGuard = {
-					signal: deadline.signal,
-					ms,
-					close: () => clearTimeout(timer),
-				};
-			}
-		}
-		const requestSignals = [signal, timeoutSignal, initialGuard?.signal].filter(
-			(candidate): candidate is AbortSignal => candidate !== undefined,
-		);
-		const requestSignal =
-			requestSignals.length > 0 ? AbortSignal.any(requestSignals) : undefined;
+		const discoverySignal =
+			signal && timeoutSignal
+				? AbortSignal.any([signal, timeoutSignal])
+				: (signal ?? timeoutSignal);
+		const automatic = isAutomaticModel(this.configuredModel);
+		const debugRequestId = randomUUID();
 		let response: Response;
-		try {
-			response = await fetch(this.providerAdapter.endpoint(this.baseUrl), {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					...extraHeaders,
-				},
-				body: JSON.stringify(finalBody),
-				signal: requestSignal ?? null,
-			});
-		} catch (e) {
-			const error = e as Error;
-			// Initial-response guard fired. Bun rejects a timed-out signal with
-			// TimeoutError (not AbortError), so attribute by the signal rather
-			// than the error name.
-			if (initialGuard?.signal.aborted && !signal?.aborted) {
-				throw new BackendError({
-					category: "transient",
-					message: `No response from provider within ${Math.round(
-						initialGuard.ms / 1000,
-					)}s`,
-				});
-			}
-			// Aborts propagate unchanged so the loop's signal check handles them.
-			if (error.name === "AbortError") throw error;
-			throw classifyNetworkError(error);
-		} finally {
-			// Headers arrived (or fetch failed): only body/caller deadlines remain.
-			initialGuard?.close();
-		}
+		for (let attempt = 0; ; attempt++) {
+			if (automatic) await this.discoverModel(extraHeaders, discoverySignal);
+			const providerMessages = normalizeProviderMessages(messages);
 
-		if (!response.ok) {
-			const errorText = await readProviderErrorBody(
-				response,
-				this.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-				requestSignal,
+			const effectiveLevel = thinkingLevel ?? this.defaultThinkingLevel;
+			const body = this.providerAdapter.buildPayload({
+				model: this.model,
+				messages: providerMessages,
+				tools,
+				toolChoice: options.toolChoice,
+				temperature,
+				maxTokens,
+				topP,
+				topK,
+				minP,
+				presencePenalty,
+				repetitionPenalty,
+				stop: this.stop,
+				thinkingLevel: effectiveLevel,
+				thinkingFormat: this.thinkingFormat,
+				cacheRetention,
+			});
+
+			// Let a provider-payload hook inspect/rewrite the final body.
+			const finalBody = transformPayload ? await transformPayload(body) : body;
+			writeBashDebugEvent("provider.request", {
+				requestId: debugRequestId,
+				body: finalBody,
+			});
+
+			// Without an explicit per-request deadline, guard the response phase:
+			// a wedged server (llama.cpp OOM, vLLM deadlock) must not hang the
+			// turn until a manual abort.
+			let initialGuard:
+				| { signal: AbortSignal; ms: number; close: () => void }
+				| undefined;
+			if (timeoutSignal === undefined) {
+				const ms =
+					this.initialResponseTimeoutMs ?? DEFAULT_INITIAL_RESPONSE_TIMEOUT_MS;
+				if (ms > 0) {
+					const deadline = new AbortController();
+					const timer = setTimeout(
+						() =>
+							deadline.abort(
+								new DOMException(
+									"Provider response deadline exceeded",
+									"TimeoutError",
+								),
+							),
+						ms,
+					);
+					timer.unref?.();
+					initialGuard = {
+						signal: deadline.signal,
+						ms,
+						close: () => clearTimeout(timer),
+					};
+				}
+			}
+			const requestSignals = [
+				signal,
+				timeoutSignal,
+				initialGuard?.signal,
+			].filter(
+				(candidate): candidate is AbortSignal => candidate !== undefined,
 			);
-			throw classifyHttpError(
-				response.status,
-				errorText,
-				response.headers.get("retry-after"),
-			);
+			const requestSignal =
+				requestSignals.length > 0 ? AbortSignal.any(requestSignals) : undefined;
+			try {
+				response = await fetch(this.providerAdapter.endpoint(this.baseUrl), {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						...extraHeaders,
+					},
+					body: JSON.stringify(finalBody),
+					signal: requestSignal ?? null,
+				});
+			} catch (e) {
+				const error = e as Error;
+				// Initial-response guard fired. Bun rejects a timed-out signal with
+				// TimeoutError (not AbortError), so attribute by the signal rather
+				// than the error name.
+				if (initialGuard?.signal.aborted && !signal?.aborted) {
+					throw new BackendError({
+						category: "transient",
+						message: `No response from provider within ${Math.round(
+							initialGuard.ms / 1000,
+						)}s`,
+					});
+				}
+				// Aborts propagate unchanged so the loop's signal check handles them.
+				if (error.name === "AbortError") throw error;
+				throw classifyNetworkError(error);
+			} finally {
+				// Headers arrived (or fetch failed): only body/caller deadlines remain.
+				initialGuard?.close();
+			}
+
+			if (!response.ok) {
+				const errorText = await readProviderErrorBody(
+					response,
+					this.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+					requestSignal,
+				);
+				if (
+					automatic &&
+					attempt === 0 &&
+					isModelNotFound(response.status, errorText)
+				)
+					continue;
+				throw classifyHttpError(
+					response.status,
+					errorText,
+					response.headers.get("retry-after"),
+				);
+			}
+
+			break;
 		}
 
 		if (!response.body) {
@@ -641,6 +680,22 @@ export class OpenAIBackend implements LLMBackend {
 			usage,
 		};
 	}
+	private async discoverModel(
+		headers?: Record<string, string>,
+		signal?: AbortSignal,
+	): Promise<void> {
+		const model = await discoverServedModel(this.baseUrl, {
+			headers,
+			signal,
+			timeoutMs: this.initialResponseTimeoutMs,
+		});
+		signal?.throwIfAborted();
+		if (model !== this.resolvedModel) {
+			this.resolvedModel = model;
+			this.onModelResolved?.(model, this);
+		}
+	}
+
 	/** Remote (server-side) compaction implementation — OpenAI /responses/compact. */
 	async remote(
 		messages: Record<string, unknown>[],
@@ -666,13 +721,14 @@ export class OpenAIBackend implements LLMBackend {
 				? `${this.baseUrl}/responses/compact`
 				: `${this.baseUrl}/v1/responses/compact`);
 
-		const model = compactionModel ?? this.model;
-
 		const timeoutSignal = AbortSignal.timeout(timeoutMs);
 		const requestSignal = signal
 			? AbortSignal.any([signal, timeoutSignal])
 			: timeoutSignal;
 
+		if (compactionModel === undefined && isAutomaticModel(this.configuredModel))
+			await this.discoverModel(undefined, requestSignal);
+		const model = compactionModel ?? this.model;
 		const body = {
 			model,
 			history: messages,

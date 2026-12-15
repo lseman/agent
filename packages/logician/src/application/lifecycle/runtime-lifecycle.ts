@@ -30,14 +30,29 @@ export class RuntimeLifecycle {
 	private readonly dependencies: RuntimeLifecycleDependencies;
 	private stopping?: Promise<void>;
 	private generation = 0;
+	private initialization?: Promise<boolean>;
+	private transition?: Promise<void>;
+	private transitioning = false;
 
 	constructor(dependencies: RuntimeLifecycleDependencies) {
 		this.dependencies = dependencies;
 	}
 
-	async initialize(): Promise<boolean> {
-		if (this.stopping) return false;
+	initialize(): Promise<boolean> {
+		if (this.stopping) return Promise.resolve(false);
+		if (this.transition) return this.transition.then(() => this.initialize());
+		if (this.initialization) return this.initialization;
 		const generation = this.generation;
+		const pending = Promise.resolve().then(() => this.start(generation));
+		this.initialization = pending;
+		void pending.catch(() => {
+			if (this.initialization === pending) this.initialization = undefined;
+		});
+		return pending;
+	}
+
+	private async start(generation: number): Promise<boolean> {
+		if (generation !== this.generation || this.stopping) return false;
 		await this.dependencies.extensionsReady();
 		if (generation !== this.generation || this.stopping) return false;
 		await this.dependencies.ensurePluginsStarted();
@@ -48,9 +63,19 @@ export class RuntimeLifecycle {
 			.catch(error => this.dependencies.reportMcpError(error));
 		return true;
 	}
-	async reload(): Promise<void> {
-		if (this.stopping) return;
+	isTransitioning(): boolean {
+		return !this.stopping && this.transitioning;
+	}
+
+	reload(): Promise<void> {
+		if (this.stopping) return Promise.resolve();
 		const generation = ++this.generation;
+		this.initialization = undefined;
+		return this.enqueue(() => this.performReload(generation));
+	}
+
+	private async performReload(generation: number): Promise<void> {
+		if (generation !== this.generation || this.stopping) return;
 		await this.dependencies.cancel();
 		if (generation !== this.generation || this.stopping) return;
 		this.dependencies.resetTurns();
@@ -71,24 +96,50 @@ export class RuntimeLifecycle {
 		this.dependencies.emitTurnEnd("reload");
 	}
 
-	reset(): void {
-		if (this.stopping) return;
-		this.generation++;
-		void this.dependencies.endPluginSession("reset");
-		this.dependencies.clearSession();
-		this.dependencies.resetIdentity();
-		this.dependencies.resetInjectedContext();
-		this.dependencies.resetPlugin();
-		this.dependencies.refreshPluginContext();
-		this.dependencies.resetActivity();
-		this.dependencies.publishUsage();
-		this.dependencies.emitTurnEnd("reset");
+	reset(): Promise<void> {
+		if (this.stopping) return Promise.resolve();
+		const generation = ++this.generation;
+		this.initialization = undefined;
+		return this.enqueue(async () => {
+			if (generation !== this.generation || this.stopping) return;
+			await this.dependencies.endPluginSession("reset");
+			if (generation !== this.generation || this.stopping) return;
+			this.dependencies.clearSession();
+			this.dependencies.resetIdentity();
+			this.dependencies.resetInjectedContext();
+			this.dependencies.resetPlugin();
+			this.dependencies.refreshPluginContext();
+			this.dependencies.resetActivity();
+			this.dependencies.publishUsage();
+			this.dependencies.emitTurnEnd("reset");
+		});
+	}
+
+	/** One owner serializes destructive transitions; startup joins this barrier. */
+	private enqueue(operation: () => Promise<void>): Promise<void> {
+		const pending = (this.transition ?? Promise.resolve())
+			.catch(() => {})
+			.then(operation);
+		this.transition = pending;
+		this.transitioning = true;
+		void pending.then(
+			() => {
+				if (this.transition === pending) {
+					this.transition = undefined;
+					this.transitioning = false;
+				}
+			},
+			() => {
+				if (this.transition === pending) this.transitioning = false;
+			},
+		);
+		return pending;
 	}
 
 	stop(): Promise<void> {
 		if (!this.stopping) {
 			this.generation++;
-			this.stopping = this.shutdown();
+			this.stopping = Promise.resolve().then(() => this.shutdown());
 		}
 		return this.stopping;
 	}

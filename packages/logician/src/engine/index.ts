@@ -120,7 +120,10 @@ export {
 export { notifyObserver } from "./lifecycle/observers.ts";
 export {
 	type CustomSessionEntry,
+	type SessionConfig,
+	type SessionDurabilityDiagnostic,
 	type SessionEntry,
+	type SessionListOptions,
 	SessionRegistry,
 	SessionStore,
 } from "./persistence/session-store.ts";

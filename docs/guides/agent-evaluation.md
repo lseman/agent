@@ -19,8 +19,8 @@ This command launches a scripted loopback provider and the real headless
 Logician CLI. It exercises provider streaming, tools, file edits, verification,
 and JSONL receipts in isolated workspaces. It makes no live-model API calls.
 
-Four positive scenarios cover calculator repair, slug implementation,
-recovery after a failed verification command, and AST-tool discovery followed
+Five positive scenarios cover calculator repair, slug implementation, recovery
+after a failed verification command, recovery after an empty reply, and AST-tool discovery followed
 by repair. The discovery case checks that the initial request omits the AST
 schema, the next request includes it after `search_tools`, and execution succeeds.
 Three negative controls claim
@@ -29,6 +29,8 @@ fixture's tests. A fourth control hits the core turn limit and must emit a non-s
 receipt. Two more controls check that length-truncated responses continue in
 Auto and stop in Minimal when continuation is configured. Neither control edits
 the fixture, so independent tests must still reject its completion claim.
+A seventh control returns three empty replies. The run must fail after two retries,
+with no blank assistant messages added to the requests.
 The suite succeeds only when all positive cases pass and every
 negative control is rejected for the expected reason. It also checks actual tool
 counts, verification results, and complete terminal artifacts.
@@ -40,8 +42,16 @@ bun packages/logician/tools/evaluation/smoke/run.ts /tmp/logician-harness-evalua
 ```
 
 The report labels these results `scripted-harness-reliability`. Positive trials
-and negative controls are reported separately. A ten-of-ten result means ten
-expected harness behaviors matched; it is not a model capability score.
+and negative controls are reported separately. A 12/12 result means the harness behaved as
+expected in all twelve scenarios. This suite measures harness reliability.
+
+To compare input cost across runs, check `taskCost` in `smoke-report.json`.
+It totals provider requests and estimated input tokens across the five positive
+scenarios, including retries. Each scenario lists `inputTokensByRequest` in
+request order. Compare the same scenario across runs to see where context grows.
+The evaluator uses the o200k_base tokenizer on serialized messages and tool
+definitions. These counts exclude output tokens and provider-specific framing.
+The scripted provider's usage fields are fixed placeholders.
 
 ## Contract-check coverage and external comparison
 
@@ -71,13 +81,28 @@ results in either order, requires matching results for every call, and accepts
 omitted content on tool-only assistant messages. It does not validate all content
 part schemas, tool argument semantics, or arbitrary cross-provider replay rules.
 
-The refreshed local smoke run matched **9/9** expected outcomes (three positive
-trials and six controls). Its report is
-`/home/seman/.cache/logician-validation/smoke-current-d2x7Gm/smoke-report.json`; that path is a
-local artifact, not a durable published benchmark. Current runtime CI and this
-smoke run are complementary evidence. Neither supports a state-of-the-art model
-performance claim. Extending payload and isolation coverage is remaining work,
-not behavior automatically provided by this protocol.
+## Runtime diagnostics
+
+Subscribe to Node’s `diagnostics_channel` before starting the agent loop.
+These channels are local to the process and omit prompt and tool argument contents.
+
+| Channel | Payload |
+| --- | --- |
+| `logician.agent.phase` | Phase name, duration in milliseconds, outcome, turn ID and iteration. Provider time includes any retries. |
+| `logician.agent.tools` | Turn ID and the names of tools added to or removed from the provider schema. The first observed set counts as additions. |
+
+```ts
+import { channel } from "node:diagnostics_channel";
+
+const topic = channel("logician.agent.phase");
+const record = (sample: unknown) => console.log(sample);
+topic.subscribe(record);
+try {
+  await runTrial();
+} finally {
+  topic.unsubscribe(record);
+}
+```
 
 ## Goal recovery integration
 
@@ -350,3 +375,64 @@ that a new model or harness version performed the original work.
 
 This split between transcript, final environment state, and negative controls
 follows [Anthropic's agent evaluation guidance](https://www.anthropic.com/research/demystifying-evals-for-ai-agents).
+
+## Multi-file and conversation reliability trials
+
+```sh
+bun run eval:reliability
+```
+
+This opt-in live-model suite runs three independent trials per task using the
+configured provider. One task repairs price parsing, order arithmetic, and receipt
+formatting across three source files. Another uses the same harness for 25 user
+turns and checks whether an acceptance requirement from the first turn survives
+until implementation. Its JSONL metadata accumulates tool calls, permission
+requests, compactions, and retries across the whole conversation. Failure on an
+earlier turn ends the trial and releases the runtime.
+
+The supplied tests cover examples; additional command graders check rounding,
+validation, overflow, and the early requirement after the agent exits. These
+grader programs stay in the host corpus rather than the copied fixture. This
+separates supplied tests from grading, but does not provide a security boundary
+against an agent that can read the host checkout. These are development tasks,
+not an external held-out benchmark or evidence of general coding superiority.
+
+To select a task, control repetition, or choose an artifact directory:
+
+```sh
+bun packages/logician/tools/evaluation/cli.ts run \
+  packages/logician/tools/evaluation/corpus/reliability.json \
+  --task order-totals-multifile --trials 5 --output outputs/reliability.json
+```
+
+Offline grader controls check the original broken fixture, a valid reference
+implementation, a permissive-parser mutant, and a forgotten-requirement mutant:
+
+```sh
+bun test packages/logician/tools/evaluation/__tests__/reliability-corpus.test.ts
+```
+
+## Performance regression gates
+
+```sh
+bun run perf:check
+bun run perf:soak
+```
+
+The quick CI check limits the static workspace import graph (3 modules for the
+truncation utility and 145 for default tools), fresh-process import p95 (500 ms),
+and import process RSS p95 (256 MiB). Structural counts are deterministic; timing
+and memory limits have headroom for shared CI runners. They catch large
+regressions and do not establish an end-to-end startup target.
+
+The scheduled Linux check adds 120 scripted HTTP turns with mixed resources and
+compaction/restore every 20 turns. It requires every turn to verify and bounds
+turn p95 (2 s), event-loop lag p95 (250 ms), stop time (5 s), retained heap growth
+(96 MiB), retained RSS growth (256 MiB), and retained file descriptor growth (4).
+Retained growth compares the first measured turn with the final stopped process;
+heap/RSS use the existing final forced-GC sample. Conversation state legitimately
+grows, so these limits are broad regression budgets rather than a leak proof.
+
+Both commands write `outputs/performance-report.json`; CI uploads it even when a
+budget fails. The scheduled workflow also supports manual dispatch. Neither
+check contacts a live model provider.

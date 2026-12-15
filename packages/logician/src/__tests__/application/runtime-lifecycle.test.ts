@@ -180,3 +180,75 @@ test("shutdown invalidates a reload waiting for resource discovery", async () =>
 	expect(state.calls).not.toContain("extensions-reload");
 	expect(state.calls).not.toContain("turn-end:reload");
 });
+
+test("startup waits for reload instead of creating a session during resource replacement", async () => {
+	const entered = Promise.withResolvers<void>();
+	const resources = Promise.withResolvers<void>();
+	const state = createLifecycle({
+		injectSkills: async () => {
+			entered.resolve();
+			await resources.promise;
+		},
+	});
+	const reload = state.lifecycle.reload();
+	await entered.promise;
+	const startup = state.lifecycle.initialize();
+	await Promise.resolve();
+	expect(state.calls).not.toContain("ensure-session");
+	expect(state.lifecycle.isTransitioning()).toBe(true);
+	resources.resolve();
+	await reload;
+	expect(await startup).toBe(true);
+	expect(state.calls.indexOf("ensure-session")).toBeGreaterThan(
+		state.calls.indexOf("turn-end:reload"),
+	);
+	expect(state.lifecycle.isTransitioning()).toBe(false);
+});
+
+test("reset awaits the old session end before clearing identity and admitting a new session", async () => {
+	const entered = Promise.withResolvers<void>();
+	const ending = Promise.withResolvers<void>();
+	const state = createLifecycle({
+		endPluginSession: async () => {
+			entered.resolve();
+			await ending.promise;
+		},
+	});
+	const resetting = state.lifecycle.reset();
+	await entered.promise;
+	const startup = state.lifecycle.initialize();
+	await Promise.resolve();
+	expect(state.calls).toEqual([]);
+	ending.resolve();
+	await resetting;
+	expect(await startup).toBe(true);
+	expect(state.calls.indexOf("clear-session")).toBeLessThan(
+		state.calls.indexOf("ensure-session"),
+	);
+});
+
+test("a reset invalidates initialization before its deferred startup begins", async () => {
+	const state = createLifecycle();
+	const old = state.lifecycle.initialize();
+	const resetting = state.lifecycle.reset();
+	expect(await old).toBe(false);
+	await resetting;
+	expect(state.calls).not.toContain("ensure-session");
+	expect(await state.lifecycle.initialize()).toBe(true);
+});
+
+test("a failed transition is observable and an explicit reload can recover", async () => {
+	const failure = new Error("reset failed");
+	let fail = true;
+	const state = createLifecycle({
+		endPluginSession: async () => {
+			if (fail) throw failure;
+		},
+	});
+	await expect(state.lifecycle.reset()).rejects.toBe(failure);
+	expect(state.lifecycle.isTransitioning()).toBe(false);
+	await expect(state.lifecycle.initialize()).rejects.toBe(failure);
+	fail = false;
+	await state.lifecycle.reload();
+	expect(await state.lifecycle.initialize()).toBe(true);
+});

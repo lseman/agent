@@ -1,0 +1,29 @@
+name: Scheduled performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @logician/log-natives build
+      - run: bun run perf:soak
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-soak
+          path: outputs/performance-report.json

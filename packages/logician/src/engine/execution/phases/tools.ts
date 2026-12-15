@@ -4,12 +4,11 @@ import {
 } from "../../guards/soft-tool-requirement.ts";
 
 import { checkBudget } from "../../policy/exit-path.ts";
-import { emitMessagePair, stopReasonFor } from "../messages.ts";
 
 import { executeToolBatch } from "../tools/batch.ts";
 import { budgetExhaustedOutcome, recordBudgetExhaustion } from "./outcomes.ts";
 import { drainSteering } from "./steering.ts";
-import { intervene } from "./support.ts";
+import { appendMessages, intervene } from "./support.ts";
 import { CONTINUE, type PhaseOutcome, type TurnContext } from "./types.ts";
 
 /** Execute the turn's tool batch and fold the results into the conversation. */
@@ -19,9 +18,6 @@ export async function executeToolCalls(
 	const toolCalls = ctx.turn.toolCalls ?? [];
 	const rawStopReason =
 		(ctx.turn.response?.stopReason as "stop" | "length" | "error") ?? "stop";
-	ctx.turn.stopReason = stopReasonFor(rawStopReason, toolCalls);
-	ctx.hasMoreToolCalls = false;
-
 	const toolBudget = checkBudget(ctx.runBudget, "tool_batch", toolCalls.length);
 	if (!toolBudget.allowed) {
 		await recordBudgetExhaustion(ctx, toolBudget);
@@ -51,19 +47,9 @@ export async function executeToolCalls(
 	});
 	ctx.turn.batch = batch;
 	ctx.toolFailures += batch.failedToolCalls ?? 0;
-	for (const toolResult of batch.messages) {
-		ctx.messages.push(toolResult);
-		ctx.newMessages.push(toolResult);
-		await emitMessagePair(ctx.emit, ctx.turn.turnId, toolResult);
-		ctx.hasMoreToolCalls = true;
-	}
-	// Queue ownership has transferred to the run. Persist captured input after
-	// all paired results, even if cancellation or a budget prevents another turn.
-	for (const steering of batch.steeringMessages ?? []) {
-		ctx.messages.push(steering);
-		ctx.newMessages.push(steering);
-		await emitMessagePair(ctx.emit, ctx.turn.turnId, steering);
-	}
+	await appendMessages(ctx, batch.messages);
+	// Preserve queued input after paired results even when a budget stops the run.
+	if (batch.steeringMessages) await appendMessages(ctx, batch.steeringMessages);
 	if (batch.budgetDenied) {
 		await recordBudgetExhaustion(ctx, batch.budgetDenied);
 		return budgetExhaustedOutcome(batch.budgetDenied);
@@ -79,6 +65,8 @@ export async function enforceSoftToolCompliance(
 	ctx: TurnContext,
 ): Promise<PhaseOutcome> {
 	const toolCalls = ctx.turn.toolCalls ?? [];
+	const requirement = ctx.softToolManager.stateValue.requirement;
+	if (!requirement) return CONTINUE;
 	const toolCallObjects = toolCalls.map(tc => {
 		let args: Record<string, unknown> = {};
 		try {
@@ -90,12 +78,10 @@ export async function enforceSoftToolCompliance(
 	});
 	try {
 		const satisfied = ctx.softToolManager.checkCompliance(toolCallObjects);
-		if (!satisfied) ctx.hasMoreToolCalls = true;
-		else if (ctx.softToolManager.stateValue.requirement)
-			ctx.softToolManager.reset();
+		if (satisfied) ctx.softToolManager.reset();
 	} catch (err) {
 		if (err instanceof SoftToolRequirementExceededError) {
-			const toolName = err.message.split("'")[1];
+			const { toolName } = requirement;
 			await intervene(ctx, {
 				kind: "loop",
 				cause: "soft_tool_requirement_exceeded",

@@ -1,63 +1,61 @@
-/**
- * Provider request options builder.
- *
- * Assembles the GenerateOptions object for LLMBackend.generate() by
- * composing inference mode parameters, agent settings, config overrides,
- * and hook-mutated request metadata (headers, timeout, retries, etc.).
- */
-
-import type { AgentSettings } from "../../configuration/agent-settings.ts";
 import { resolveModelMaxTokens } from "../../configuration/models.ts";
-import type {
-	InferenceModeDef,
-	ThinkingLevel,
+import {
+	getInferenceMode,
+	type ThinkingLevel,
 } from "../../contracts/config.ts";
-import type { AgentHooks } from "../../contracts/messages.ts";
 import type { GenerateOptions } from "../../providers/backend.ts";
-import type { AgentLoopConfig } from "../config.ts";
 import { runCancellableHook } from "../hooks.ts";
+import { applyHeaderPatch } from "../messages.ts";
+import type { TurnContext } from "../phases/types.ts";
+import { selectAdaptiveMode } from "../policy/adaptive-mode.ts";
 
-export interface ProviderOptionsContext {
-	toolDefinitions: Record<string, unknown>[];
-	settings: AgentSettings;
-	config: Pick<
-		AgentLoopConfig,
-		"maxTokens" | "model" | "models" | "temperature"
-	>;
-	requestHeaders: Record<string, string>;
-	requestTimeoutMs: number;
-	requestMaxRetries: number;
-	requestCacheRetention: string | undefined;
-	requestMetadata: Record<string, unknown> | undefined;
-	modeDef: InferenceModeDef | undefined;
-	signal?: AbortSignal | undefined;
-	payloadHook: AgentHooks["beforeProviderPayload"] | undefined;
-}
-
-/**
- * Build the GenerateOptions object from the full request context.
- *
- * Handles inference mode parameter resolution: when the mode requests
- * provider defaults (e.g., "none"), all sampling params are omitted so
- * the provider uses its built-in defaults. Otherwise, mode params take
- * precedence over config-level overrides.
- */
-export function buildProviderRequestOptions(
-	ctx: ProviderOptionsContext,
-): GenerateOptions {
-	const {
-		toolDefinitions,
-		settings,
-		config,
-		requestHeaders,
-		requestTimeoutMs,
-		requestMaxRetries,
-		requestCacheRetention,
-		requestMetadata,
-		modeDef,
-		signal,
-		payloadHook,
-	} = ctx;
+export async function buildProviderRequestOptions(
+	input: TurnContext,
+	toolDefinitions: Record<string, unknown>[],
+	signal: AbortSignal,
+): Promise<GenerateOptions> {
+	const { config, settings, providerTurnState: state } = input;
+	const stream = config.streamOptions;
+	const payloadHook = config.hooks?.beforeProviderPayload;
+	const before = config.hooks?.beforeProviderRequest;
+	const patch = before
+		? await runCancellableHook(
+				"before provider request",
+				config.signal,
+				hookSignal =>
+					before(
+						{
+							model: config.model ?? "",
+							sessionId: config.hookSessionId ?? "",
+							iteration: input.iteration,
+							streamOptions: stream ?? {},
+						},
+						hookSignal,
+					),
+			)
+		: undefined;
+	const adaptiveDecision =
+		input.settings.inferenceMode === "auto"
+			? selectAdaptiveMode({
+					objective: input.adaptiveObjective,
+					performedToolWork: input.performedToolWork,
+					toolFailures: input.toolFailures,
+				})
+			: undefined;
+	const effectiveMode = adaptiveDecision?.mode ?? input.settings.inferenceMode;
+	if (adaptiveDecision) {
+		const selectionKey = `${adaptiveDecision.mode}:${adaptiveDecision.reason}`;
+		if (selectionKey !== state.lastAdaptiveSelection) {
+			state.lastAdaptiveSelection = selectionKey;
+			await input.emit({
+				type: "inference_mode_selected",
+				configuredMode: "auto",
+				effectiveMode: adaptiveDecision.mode,
+				reason: adaptiveDecision.reason,
+			});
+		}
+	}
+	const modeDef = effectiveMode ? getInferenceMode(effectiveMode) : undefined;
 
 	const useProviderDefaults = modeDef?.useProviderDefaults ?? false;
 	const modeParams = useProviderDefaults ? undefined : modeDef?.params;
@@ -80,12 +78,16 @@ export function buildProviderRequestOptions(
 		}),
 		signal,
 		thinkingLevel: settings.thinkingLevel as ThinkingLevel,
-		callbacks: undefined, // set by caller via buildStreamingCallbacks
-		headers: requestHeaders,
-		timeoutMs: requestTimeoutMs,
-		maxRetries: requestMaxRetries,
-		cacheRetention: requestCacheRetention,
-		metadata: requestMetadata,
+		toolChoice: input.turn.toolChoice,
+		headers:
+			patch?.headers !== undefined
+				? applyHeaderPatch(stream?.headers, patch.headers)
+				: stream?.headers,
+		timeoutMs: patch?.timeoutMs ?? stream?.timeoutMs ?? config.turnTimeoutMs,
+		maxRetries:
+			patch?.maxRetries ?? stream?.maxRetries ?? config.maxRetries ?? 3,
+		cacheRetention: patch?.cacheRetention ?? stream?.cacheRetention,
+		metadata: patch?.metadata ?? stream?.metadata,
 		transformPayload: async basePayload => {
 			signal?.throwIfAborted();
 			const result = payloadHook

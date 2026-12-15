@@ -7,9 +7,33 @@ import {
 } from "./types.ts";
 
 export function createSkillsCommands(
-	_ctx: SlashCommandContext,
+	ctx: SlashCommandContext,
 ): SlashCommandDef[] {
 	return [
+		cmd(
+			"/hooks",
+			"Manage hooks and inspect decisions",
+			"local",
+			true,
+			{
+				category: "skills",
+				argHint:
+					"[list|trace|doctor|recipes|example|init|test|enable|disable|compatibility]",
+				subcommands: [
+					"list",
+					"trace",
+					"doctor",
+					"recipes",
+					"example",
+					"init",
+					"test",
+					"compatibility",
+					"enable",
+					"disable",
+				],
+			},
+			args => ctx.localHandlers.hooks?.(args),
+		),
 		cmd("/plugins", "Manage installed plugins", "local", true, {
 			category: "skills",
 			argHint: "[list|install|remove]",
