@@ -60,6 +60,7 @@ const recipes: Record<string, Recipe> = {
 	},
 };
 
+/** List the built-in recipes with their descriptions, as `logician hooks recipes`. */
 export function recipeList() {
 	return [
 		hookExample([]).split("\n\n")[0],
@@ -71,6 +72,12 @@ export function recipeList() {
 	].join("\n");
 }
 
+/**
+ * Scaffold `<directory>/<name>.ts` plus a fixture for recipe `name`, and print
+ * the test command that verifies it. Refuses to write into an existing directory.
+ *
+ * await initHook(["verify-tests", "my-hook"], process.cwd())
+ */
 export async function initHook(args: string[], cwd: string) {
 	const [name = "tool_call", directory = `hook-${name}`] = args;
 	const custom = Object.hasOwn(recipes, name) ? recipes[name] : undefined;

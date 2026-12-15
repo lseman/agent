@@ -223,6 +223,11 @@ export function normalizeHookConfig(
 	return { hooks, errors };
 }
 
+/**
+ * Read one hook configuration file: YAML by extension, JSON otherwise.
+ *
+ * await readHookConfig(".codex/hooks.json") // parsed object
+ */
 export async function readHookConfig(file: string): Promise<unknown> {
 	const text = await readFile(file, "utf8");
 	return /\.ya?ml$/i.test(file) ? parseYaml(text) : JSON.parse(text);

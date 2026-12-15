@@ -16,6 +16,8 @@ const CORE_TOOL_NAMES = new Set<string>([
 
 /**
  * Extract only core tools from a tool array.
+ *
+ * filterCoreTools(createDefaultTools()).map(tool => tool.name) // ["glob", "read", ...]
  */
 export function filterCoreTools(tools: Tool[]): Tool[] {
 	return tools.filter(isCoreTool);
@@ -26,8 +28,12 @@ export function isCoreTool(tool: Tool): boolean {
 	return CORE_TOOL_NAMES.has(tool.name);
 }
 
-/** Apply visibility defaults without mutating caller-owned tools.
+/**
+ * Apply visibility defaults without mutating caller-owned tools.
  * Explicit deferred flags win; already projected tools retain their identity.
+ *
+ * applyToolVisibility(specializedTool).deferred // true, on a copy
+ * applyToolVisibility(readTool) // the same object, unchanged
  */
 export function applyToolVisibility(tool: Tool): Tool {
 	return !isCoreTool(tool) && tool.deferred === undefined

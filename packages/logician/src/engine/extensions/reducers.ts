@@ -1,5 +1,6 @@
 import type { ExtensionEvent } from "./types.ts";
 
+/** Narrow to a plain object: null and arrays are excluded, so config walks stay safe. */
 export function record(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }

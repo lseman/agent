@@ -589,7 +589,7 @@ export class LogicianTUI {
 		// when the user scrolls the transcript up. The ScrollView clips only
 		// the TranscriptDisplay to its viewport; the dock renders at a
 		// separate y position below the clip region.
-		const dock = new Container();
+		const dock = new Flex();
 		dock.addChild(this.todoBar);
 		dock.addChild(this.workSurface);
 		dock.addChild(this.steerQueue);

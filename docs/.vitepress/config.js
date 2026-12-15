@@ -46,6 +46,8 @@ export default withMermaid(
 						{ text: "MCP Servers", link: "/guides/mcp" },
 						{ text: "Reasoning & Inference", link: "/guides/reasoning" },
 						{ text: "Subagents", link: "/guides/subagents" },
+						{ text: "Browser Automation", link: "/guides/browser" },
+						{ text: "Trust & Safety", link: "/guides/trust" },
 						{ text: "Agent Evaluation", link: "/guides/agent-evaluation" },
 						{ text: "Internal Resources", link: "/guides/internal-urls" },
 						{ text: "Configuration", link: "/guides/configuration" },

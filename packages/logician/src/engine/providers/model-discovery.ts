@@ -7,6 +7,12 @@ import { readProviderErrorBody } from "./response-body.ts";
 
 export { isAutomaticModel } from "../configuration/models.ts";
 
+/**
+ * Whether a provider error is a missing-model refusal rather than another 400.
+ * Only the structured error code decides; a malformed body is not a miss.
+ *
+ * isModelNotFound(404, '{"error":{"code":"model_not_found"}}') // true
+ */
 export function isModelNotFound(status: number, body: string): boolean {
 	if (status !== 400 && status !== 404) return false;
 	try {

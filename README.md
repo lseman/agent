@@ -234,7 +234,9 @@ bun run dev         # launch from source
 bun run typecheck   # check all workspaces
 bun run lint        # run Biome
 bun run test        # run the main test suites
-bun run ci          # typecheck + lint + formatting + tests
+bun run ci          # typecheck + lint + ratchet + format + dead code + doc paths + tests
+bun run perf:check  # quick import/memory budgets
+bun run perf:soak   # 120-turn latency and retained-growth budgets
 ```
 
 Documentation lives in [`docs/`](docs/index.md). Run its local site with:
@@ -253,8 +255,11 @@ npm run dev
 - [Sessions and compaction](docs/guides/sessions.md)
 - [Skills](docs/guides/skills.md)
 - [Plugins](docs/guides/plugins.md)
+- [Hooks](docs/guides/hooks.md)
+- [Embed the Harness](docs/guides/embedding.md)
 - [MCP](docs/guides/mcp.md)
 - [Subagents](docs/guides/subagents.md)
+- [Agent Evaluation](docs/guides/agent-evaluation.md)
 - [Troubleshooting](docs/guides/troubleshooting.md)
 
 ## License

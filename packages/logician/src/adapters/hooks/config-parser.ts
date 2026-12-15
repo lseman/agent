@@ -4,6 +4,12 @@ import type { HookCommand, HookDefinition } from "./types.ts";
 const stringOrUndefined = (value: unknown): string | undefined =>
 	typeof value === "string" ? value : undefined;
 
+/**
+ * Parse a `{ event: [{ matcher, hooks: [...] }] }` configuration into definitions.
+ * Entries that are not arrays, and events left without any hook, are dropped.
+ *
+ * parseHooksDict(JSON.parse(text)).PreToolUse?.[0]?.matcher // "Bash"
+ */
 export function parseHooksDict(
 	data: unknown,
 ): Record<string, HookDefinition[]> {
@@ -56,6 +62,7 @@ export function parseHooksDict(
 	return out;
 }
 
+/** Resolve a hook kind, defaulting to "command" for anything unrecognized. */
 export function hookType(value: string): HookCommand["type"] {
 	return value === "prompt" || value === "agent" || value === "http"
 		? value

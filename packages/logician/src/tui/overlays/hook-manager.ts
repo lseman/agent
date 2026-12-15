@@ -20,6 +20,10 @@ type Actions = {
 const active = new WeakMap<TuiHandle, HookManager>();
 const clean = (text: string) => text.replace(/\p{Cc}/gu, " ");
 
+/**
+ * `/hooks` overlay: browse the live hook inventory, toggle one, or test the
+ * selected handler against a fixture path typed into the popup.
+ */
 export class HookManager {
 	private selection = new SelectorController();
 	private mode: "browse" | "file" | "confirm" | "running" = "browse";
@@ -161,6 +165,12 @@ export class HookManager {
 	}
 }
 
+/**
+ * Show the hook manager above the input bar for `tui`, wiring close and render
+ * onto the handle so the overlay owns its own lifecycle.
+ *
+ * openHookManager(tui, hookDiagnostics.list(), issues, { test, toggle });
+ */
 export function openHookManager(
 	tui: TuiHandle,
 	hooks: HookDiagnostic[],
@@ -189,6 +199,7 @@ export function openHookManager(
 		.focus();
 }
 
+/** Route `data` to the open hook manager; false when none is open. */
 export function handleHookManagerInput(tui: TuiHandle, data: string) {
 	const manager = active.get(tui);
 	if (!manager) return false;

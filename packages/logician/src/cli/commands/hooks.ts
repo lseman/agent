@@ -1,6 +1,10 @@
 import { hooksCommand, inspectHooks } from "../../features/hooks/commands.ts";
 import { diagnoseHooks, doctorText } from "../../features/hooks/doctor.ts";
 
+/**
+ * `logician hooks ...` entry point. `doctor` is handled here rather than in
+ * hooksCommand so a failing report sets a non-zero exit code.
+ */
 export async function runHooks(args: string[], cwd: string): Promise<void> {
 	try {
 		if (

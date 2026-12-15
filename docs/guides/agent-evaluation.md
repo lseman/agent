@@ -406,7 +406,11 @@ bun packages/logician/tools/evaluation/cli.ts run \
 ```
 
 Offline grader controls check the original broken fixture, a valid reference
-implementation, a permissive-parser mutant, and a forgotten-requirement mutant:
+implementation, a permissive-parser mutant, and a forgotten-requirement mutant.
+Every `corpus/reliability.json` task pins its fixture with a `revision` content
+hash that `fixtureDigest` recomputes over the whole fixture tree, so editing a
+fixture file for any reason — including comments — requires re-pinning that
+`revision` in the same change:
 
 ```sh
 bun test packages/logician/tools/evaluation/__tests__/reliability-corpus.test.ts

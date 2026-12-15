@@ -5,6 +5,12 @@ import type {
 	LoadedHook,
 } from "./types.ts";
 
+/**
+ * Parse a command hook's stdout into a result: a whole JSON document first,
+ * then per-line JSONL control records, then unparseable text as plain context.
+ *
+ * parseHookResponse('{"decision":"block","reason":"nope"}').decision // "block"
+ */
 export function parseHookResponse(rawOutput: string): HookExecutionResult {
 	const result = { ...emptyHookResult(), raw_output: rawOutput };
 	const trimmedOutput = rawOutput.trim();
@@ -50,6 +56,10 @@ export function parseHookResponse(rawOutput: string): HookExecutionResult {
 	return result;
 }
 
+/**
+ * Fold one JSON control record into `result`, accepting both snake_case and
+ * camelCase spellings so a hook written for either convention is honored.
+ */
 export function applyHookResponseObject(
 	result: HookExecutionResult,
 	data: Record<string, unknown>,
@@ -125,6 +135,7 @@ export function applyHookResponseObject(
 	}
 }
 
+/** Append a string, or every string in an array, as additional context. */
 export function pushContextValues(
 	result: HookExecutionResult,
 	value: unknown,
@@ -139,6 +150,7 @@ export function pushContextValues(
 	}
 }
 
+/** Append the string entries of a watch-paths value; ignore non-arrays. */
 export function pushWatchPaths(
 	result: HookExecutionResult,
 	value: unknown,
@@ -149,6 +161,12 @@ export function pushWatchPaths(
 	);
 }
 
+/**
+ * Serialize the stdin payload a command hook receives, carrying only the fields
+ * that are meaningful for eventType.
+ *
+ * buildHookInput("PreToolUse", { tool_name: "bash", tool_input: { command: "ls" } })
+ */
 export function buildHookInput(
 	eventType: HookEventType,
 	payload: Record<string, unknown>,
@@ -199,6 +217,7 @@ export function buildHookInput(
 	return JSON.stringify(data);
 }
 
+/** Resolve an event name to a known HookEventType, case-insensitively; null when unknown. */
 export function parseHookEventType(value: string): HookEventType | null {
 	const clean = value.trim().toLowerCase();
 	const events: HookEventType[] = [
@@ -215,6 +234,10 @@ export function parseHookEventType(value: string): HookEventType | null {
 	return events.find(event => event.toLowerCase() === clean) || null;
 }
 
+/**
+ * Fold one hook's result into the accumulated result. A block decision and a
+ * deny outrank ask/allow, and any single `continue: false` stops the turn.
+ */
 export function mergeHookResult(
 	target: HookExecutionResult,
 	source: HookExecutionResult | null,
@@ -249,6 +272,7 @@ export function mergeHookResult(
 	}
 }
 
+/** Fresh result with empty collections: the seed hooks accumulate into. */
 export function emptyHookResult(): HookExecutionResult {
 	return {
 		errors: [],
@@ -260,6 +284,10 @@ export function emptyHookResult(): HookExecutionResult {
 	};
 }
 
+/**
+ * Attribute bare additional contexts to the hook that produced them, so context
+ * surfaced in the session names its originating plugin.
+ */
 export function withHookMetadata(
 	hook: LoadedHook,
 	result: HookExecutionResult | null,
@@ -276,6 +304,11 @@ export function withHookMetadata(
 	return result;
 }
 
+/**
+ * Whether a hook matcher selects `source`. An absent pattern and "*" match
+ * everything; otherwise the pattern is a case-insensitive regex tested against
+ * the whole source and against each |-separated part of it.
+ */
 export function matcherMatches(
 	pattern: string | undefined,
 	source: string,

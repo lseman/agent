@@ -70,6 +70,13 @@ const examples = {
 
 export const nativeFixtureEvents = Object.keys(examples);
 
+/**
+ * Print a native hook example: the event list when called bare, otherwise a
+ * TypeScript factory, or its matching fixture with --fixture. Nothing here runs
+ * the hook.
+ *
+ * hookExample(["tool_call"]) // factory source for the tool_call event
+ */
 export function hookExample(args: string[]): string {
 	const [event, option] = args;
 	if (!event)

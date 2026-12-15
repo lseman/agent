@@ -1,5 +1,12 @@
 import type { HookDiagnostic } from "../../engine/hooks/diagnostics.ts";
 
+/**
+ * Validate configured hook handlers: invalid matchers and disabled handlers are
+ * separated from runtime diagnostics, and handlers sharing an event+matcher are
+ * flagged when they disagree on failure policy.
+ *
+ * diagnoseHooks(await inspectHooks(process.cwd())).ok // true when no errors
+ */
 export function diagnoseHooks({
 	hooks,
 	diagnostics,
@@ -40,6 +47,7 @@ export function diagnoseHooks({
 	return { ok: errors.length === 0, checked: hooks.length, errors, warnings };
 }
 
+/** Render a diagnoseHooks report as one error/warning line per finding. */
 export function doctorText(report: ReturnType<typeof diagnoseHooks>) {
 	return [
 		`Checked ${report.checked} handlers. ${report.errors.length} errors, ${report.warnings.length} warnings.`,

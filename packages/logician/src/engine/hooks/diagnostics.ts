@@ -24,6 +24,10 @@ export interface HookDiagnostic {
 
 export type HookFailurePolicy = "continue" | "block";
 
+/**
+ * Raised when a hook registered with failurePolicy "block" fails, so the
+ * guarded action is refused instead of proceeding without the hook's verdict.
+ */
 export class HookPolicyError extends Error {
 	constructor(
 		readonly hookId: string,
@@ -39,6 +43,10 @@ type HookTrace = Pick<
 	"id" | "source" | "event" | "failurePolicy"
 > &
 	NonNullable<HookDiagnostic["last"]> & { sequence: number; timestamp: number };
+/**
+ * Process-local hook inventory: registration, enable/disable, and a bounded
+ * trace of recent runs. Holds metadata only, never payloads or output text.
+ */
 export class HookDiagnostics {
 	private sequence = 0;
 	private readonly history: HookTrace[] = [];

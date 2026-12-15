@@ -1122,9 +1122,9 @@ export class TUI extends Container {
 	 * Route a left-click in layout-engine mode. Overlay click regions (e.g.
 	 * the "new output below" indicator) are checked first and work regardless
 	 * of what else is visible, since they're cosmetic, non-modal affordances.
-	 * Otherwise, when no modal overlay is capturing input, hit-test the
-	 * primary ScrollView's child for a `handleMouse` capability (mirrors the
-	 * legacy scrollableComponent?.handleMouse? path) — the click row is
+	 * Otherwise, when no modal overlay is capturing input, hit-test painted
+	 * components with a `handleMouse` capability, including the fixed dock.
+	 * The click row is
 	 * translated to content-relative coordinates using that component's own
 	 * painted box, since content now renders at full unbounded height and is
 	 * clipped by the ScrollView rather than self-clipped.
@@ -1152,21 +1152,21 @@ export class TUI extends Container {
 		}
 		if (hasVisibleOverlay) return false;
 		const frame = context.frame;
-		const primary = frame?.primaryScrollView;
-		if (!frame || !primary) return false;
-		const child = primary.contentComponent;
-		if (!("handleMouse" in child)) return false;
-		const box = getComponentBoxAt(frame, child, column, row);
-		if (!box) return false;
-		// box.rect.y already bakes in the ScrollView's scroll offset (layout.ts
-		// translates the child box to y - scrollTop), so the click row only
-		// needs the box's own origin subtracted — adding scrollTop again would
-		// double-count it and hit the wrong content row entirely.
-		const contentRow = row - box.rect.y;
-		const contentColumn = column - box.rect.x;
-		const handled = (
-			child as unknown as { handleMouse: (c: number, r: number) => boolean }
-		).handleMouse(contentColumn, contentRow);
+		if (!frame) return false;
+		// The fixed input dock has interactive children too. Walk the painted
+		// tree back-to-front, keeping each component's own clipped coordinates.
+		const visit = (box: LayoutFrame["root"]): boolean => {
+			for (let index = box.children.length - 1; index >= 0; index--) {
+				if (visit(box.children[index])) return true;
+			}
+			const child = box.component;
+			if (!("handleMouse" in child) || typeof child.handleMouse !== "function")
+				return false;
+			const hit = getComponentBoxAt(frame, child, column, row);
+			if (!hit) return false;
+			return child.handleMouse(column - hit.rect.x, row - hit.rect.y) === true;
+		};
+		const handled = visit(frame.root);
 		if (handled) this.requestRender();
 		return handled;
 	}

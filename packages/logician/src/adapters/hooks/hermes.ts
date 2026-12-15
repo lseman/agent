@@ -2,6 +2,10 @@ import { record } from "../../engine/extensions/reducers.ts";
 import { emptyHookResult, parseHookResponse } from "./protocol.ts";
 import type { HookExecutionResult, LoadedHook } from "./types.ts";
 
+/**
+ * Translate Logician tool names into the names a Hermes hook matches on, so one
+ * configuration works across both ecosystems.
+ */
 export function compatibilityMatcherValue(
 	hook: LoadedHook,
 	source: string,
@@ -20,6 +24,7 @@ export function compatibilityMatcherValue(
 		.join("|");
 }
 
+/** Reshape the standard hook input into the envelope a Hermes hook expects. */
 export function buildCompatibilityInput(
 	hook: LoadedHook,
 	input: string,
@@ -40,6 +45,10 @@ export function buildCompatibilityInput(
 	});
 }
 
+/**
+ * Map a Hermes decision (approve/block/modify) onto the shared result shape.
+ * An unrecognized decision throws rather than silently allowing the action.
+ */
 export function parseCompatibilityResponse(
 	hook: LoadedHook,
 	raw: string,

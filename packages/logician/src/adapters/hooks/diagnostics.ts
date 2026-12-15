@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { hookDiagnostics } from "../../engine/hooks/diagnostics.ts";
 import type { HookCommand, LoadedHook } from "./types.ts";
 
+/**
+ * Describe one hook command as a diagnostics entry, with a stable id derived
+ * from the command's content so reloads keep identity across runs.
+ */
 export function describeHookCommand(
 	hook: LoadedHook,
 	command: HookCommand,
@@ -23,6 +27,7 @@ export function describeHookCommand(
 	};
 }
 
+/** Publish every command of every loaded hook to the process-local inventory. */
 export function registerLoadedHooks(
 	hooks: LoadedHook[],
 	scope: string,

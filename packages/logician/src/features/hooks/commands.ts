@@ -43,6 +43,7 @@ Config import paths are relative to .logician/hooks.json. Test --config paths ar
 In a running session: /hooks opens the manager. Use /hooks trace [id] [--json] for recent decisions.
 Enable/disable applies only to that running process.`;
 
+/** Current hook inventory plus configuration errors, for `doctor` and `/hooks`. */
 export async function inspectHooks(cwd: string) {
 	const result = await new PluginRegistry().inspectHooks(cwd);
 	return { hooks: hookDiagnostics.list(), diagnostics: result.errors };
@@ -213,10 +214,12 @@ export async function hooksCommand(
 	);
 }
 
+/** Flip one hook for this process only; configuration on disk is untouched. */
 export function toggleSelectedHook(hook: HookDiagnostic) {
 	hookDiagnostics.setEnabled(hook.id, !hook.enabled);
 }
 
+/** Run `hook` against `file` and summarize the resulting trace entry. */
 export async function testSelectedHook(
 	hook: HookDiagnostic,
 	file: string,
