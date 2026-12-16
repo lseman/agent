@@ -1,0 +1,5 @@
+include mcp.example.json
+include config.example.json
+recursive-include tests *.py
+recursive-include scripts *.py
+recursive-include docs *.svg

@@ -10,24 +10,25 @@ permissions:
   contents: read
 
 jobs:
-  typescript:
-    runs-on: ubuntu-latest
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: astral-sh/setup-uv@v6
         with:
-          bun-version: 1.3.14
-      - name: Install pinned Rust toolchain
-        run: rustup show
-      - run: bun install --frozen-lockfile
-      - run: bun run --filter @logician/log-natives build
-      - run: cargo test --locked --workspace
-      - run: bun test packages/log-natives/smoke.test.ts
-      - run: bun run ci
-      - run: bun run eval:smoke
-      - run: bun run perf:check
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: performance-quick
-          path: outputs/performance-report.json
+          python-version: ${{ matrix.python }}
+      - run: uv sync --frozen --extra dev
+      - run: uv run ruff check src tests
+      - run: uv run pytest -q
+      - run: uv build
+      - name: Verify installed command
+        run: |
+          uv venv /tmp/logician-wheel-check
+          uv pip install --python /tmp/logician-wheel-check/bin/python dist/*.whl
+          cd /tmp
+          /tmp/logician-wheel-check/bin/logician --help
+          /tmp/logician-wheel-check/bin/logician mcp --help

@@ -1,8 +1,0 @@
-{
-	"extends": "./tsconfig.json",
-	"compilerOptions": {
-		"noUncheckedIndexedAccess": true,
-		"exactOptionalPropertyTypes": true
-	},
-	"include": ["src/engine/**/*", "tools/evaluation/**/*.ts"]
-}

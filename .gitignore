@@ -135,3 +135,8 @@ Thumbs.db
 # 16. Scratch / temp files
 # ---------------------------------------------------------------------------
 Untitled-*
+
+# Python development outputs
+.ruff_cache/
+.coverage
+htmlcov/

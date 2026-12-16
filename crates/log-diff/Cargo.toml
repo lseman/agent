@@ -1,8 +1,0 @@
-[package]
-name = "log-diff"
-version.workspace = true
-edition.workspace = true
-license = "MIT"
-
-[lints]
-workspace = true

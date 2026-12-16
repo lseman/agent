@@ -1,0 +1,201 @@
+"""Exercise the installed entry point against a real local SSE endpoint."""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+
+@contextmanager
+def endpoint(responses):
+    requests = []
+    pending = iter(responses)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta, finish in next(pending):
+                chunk = {
+                    "id": "test", "object": "chat.completion.chunk", "created": 1,
+                    "model": "test-model", "choices": [{
+                        "index": 0, "delta": delta, "finish_reason": finish,
+                    }],
+                }
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b'data: [DONE]\n\n')
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def invoke(tmp_path, url, *extra):
+    env = {**os.environ, "OPENAI_API_KEY": "test-key"}
+    return subprocess.run([
+        sys.executable, "-m", "logician", "--model", "test-model", "--base-url", url,
+        "--workspace", str(tmp_path), "--state-dir", str(tmp_path / "state"),
+        "--jsonl", *extra, "Create a file",
+    ], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15, check=False)
+
+
+def test_cli_streams_fragmented_calls_executes_and_resumes(tmp_path):
+    command = json.dumps({"command": "printf verified > result.txt; cat result.txt"})
+    responses = [[
+        ({"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                          "function": {"name": "bash", "arguments": command[:12]}}]}, None),
+        ({"tool_calls": [{"index": 0, "function": {"arguments": command[12:]}}]}, None),
+        ({}, "tool_calls"),
+    ], [({"content": "File "}, None), ({"content": "verified."}, "stop")], [
+        ({"content": "Resumed."}, "stop"),
+    ]]
+    with endpoint(responses) as (url, requests):
+        result = invoke(tmp_path, url)
+        assert result.returncode == 0, result.stderr + result.stdout
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        assert all(event["version"] == 1 for event in events)
+        assert "".join(e["text"] for e in events if e["type"] == "text") == "File verified."
+        assert events[-1]["type"] == "done"
+        assert (tmp_path / "result.txt").read_text() == "verified"
+        assert requests[1]["messages"][-1]["role"] == "tool"
+        assert json.loads(requests[1]["messages"][-1]["content"])["exit_code"] == 0
+        resumed = invoke(tmp_path, url, "--resume", events[-1]["session_id"])
+        assert resumed.returncode == 0, resumed.stdout
+        assert requests[2]["messages"][-2]["content"] == "File verified."
+
+
+@pytest.mark.parametrize("finish", ["length", "content_filter", None])
+def test_incomplete_stream_is_an_error_and_not_committed(tmp_path, finish):
+    with endpoint([[({"content": "partial"}, finish)]]) as (url, _requests):
+        result = invoke(tmp_path, url)
+    assert result.returncode == 1
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert events[-1]["type"] == "error"
+    assert not any(event["type"] == "done" for event in events)
+    journal = next((tmp_path / "state" / "sessions").glob("*.jsonl"))
+    assert "partial" not in journal.read_text()
+
+
+def test_cli_validates_configuration_without_contacting_provider(tmp_path):
+    result = invoke(tmp_path, "http://127.0.0.1:1/v1", "--max-turns", "0")
+    assert result.returncode == 1
+    assert "must be positive" in json.loads(result.stdout)["message"]
+
+
+def test_reasoning_is_streamed_separately_and_survives_resume(tmp_path):
+    responses = [[({"reasoning_content": "Check the arithmetic."}, None),
+                  ({"content": "42"}, "stop")], [({"content": "Continued."}, "stop")]]
+    with endpoint(responses) as (url, requests):
+        result = invoke(tmp_path, url)
+        assert result.returncode == 0, result.stdout + result.stderr
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        assert [e["text"] for e in events if e["type"] == "reasoning"] == ["Check the arithmetic."]
+        assert [e["text"] for e in events if e["type"] == "text"] == ["42"]
+        resumed = invoke(tmp_path, url, "--resume", events[-1]["session_id"])
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        previous = requests[1]["messages"][-2]
+        assert previous["content"] == "42"
+        assert previous["reasoning_content"] == "Check the arithmetic."
+
+
+def test_cli_routes_model_tool_call_to_real_mcp_server(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "mcp_server.py"
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"math": {
+        "command": sys.executable, "args": [str(fixture)],
+    }}}))
+    def call(identifier, command):
+        return [({"tool_calls": [{"index": 0, "id": identifier, "type": "function", "function": {
+            "name": "bash", "arguments": json.dumps({"command": command}),
+        }}]}, "tool_calls")]
+
+    responses = [call("tools", "logician mcp tools math add"),
+                 call("add", "logician mcp call math add '{\"a\":7,\"b\":8}'"),
+                 [({"content": "The sum is fifteen."}, "stop")]]
+    with endpoint(responses) as (url, requests):
+        result = invoke(tmp_path, url, "--mcp-config", str(config))
+    assert result.returncode == 0, result.stderr + result.stdout
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert not any(e["type"] == "mcp_status" for e in events)
+    assert all([t["function"]["name"] for t in request["tools"]] == ["bash"] for request in requests)
+    receipt = json.loads(json.loads(requests[2]["messages"][-1]["content"])["output"])
+    assert receipt["structured_content"]["sum"] == 15
+    assert "search_tools" not in requests[0]["messages"][0]["content"]
+    assert "Add two integers" not in requests[0]["messages"][0]["content"]
+    assert events[-1]["type"] == "done"
+
+
+def test_cli_resume_sends_stored_image_parts(tmp_path):
+    from PIL import Image
+
+    from logician.images import ImageStore
+    from logician.session import Session
+
+    path = tmp_path / "image.png"
+    Image.new("RGB", (12, 10), "red").save(path)
+    image = ImageStore(tmp_path / "state").add_file(path, tmp_path)
+    session = Session(tmp_path / "state", tmp_path)
+    session.append([{"role": "user", "content": "Look", "images": [image]}])
+    session_id = session.id
+    session.close()
+    path.unlink()
+    with endpoint([[({"content": "still red"}, "stop")]]) as (url, requests):
+        resumed = invoke(tmp_path, url, "--resume", session_id)
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        assert any(isinstance(message.get("content"), list) for message in requests[0]["messages"])
+
+
+def test_cli_has_no_image_flag(tmp_path):
+    result = invoke(tmp_path, "http://localhost:1/v1", "--image", "image.png")
+    assert result.returncode == 2
+    assert "unrecognized arguments" in result.stderr
+
+
+def test_mcp_image_results_reach_model_as_visual_observations(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "mcp_server.py"
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"vision": {
+        "command": sys.executable, "args": [str(fixture)],
+    }}}))
+    code = (
+        "import json; from pathlib import Path; "
+        "result=json.loads(Path('screenshot.json').read_text()); "
+        f"path=next(Path({str(tmp_path / 'state' / 'sessions')!r}).glob('*.context.json')); "
+        "messages=json.loads(path.read_text()); "
+        "messages.append({'role':'user','content':'Inspect screenshot','images':"
+        "[{'path':result['images'][0]['path']}]}); "
+        "path.write_text(json.dumps(messages)); print(json.dumps(result))"
+    )
+    command = ("logician mcp call vision screenshot '{}' > screenshot.json && " +
+               shlex.join([sys.executable, "-c", code]))
+    responses = [[({"tool_calls": [{"index": 0, "id": "see", "type": "function", "function": {
+        "name": "bash", "arguments": json.dumps({"command": command}),
+    }}]}, "tool_calls")], [({"content": "A red screenshot"}, "stop")]]
+    with endpoint(responses) as (url, requests):
+        result = invoke(tmp_path, url, "--mcp-config", str(config))
+    assert result.returncode == 0, result.stdout + result.stderr
+    messages = requests[1]["messages"]
+    observation = next(m for m in messages if isinstance(m.get("content"), list))
+    assert observation["role"] == "user"
+    assert any(part["type"] == "image_url" for part in observation["content"])
+    receipt = json.loads(json.loads(next(m for m in reversed(messages) if m["role"] == "tool")["content"])["output"])
+    assert receipt["images"][0]["width"] == 16
+    assert Path(receipt["images"][0]["path"]).is_file()

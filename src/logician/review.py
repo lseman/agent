@@ -1,0 +1,253 @@
+"""Shared per-workspace snapshots; undo restores only files unchanged since task completion."""
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from uuid import uuid4
+
+FILE_LIMIT = 2 * 1024 * 1024
+TOTAL_LIMIT = 32 * 1024 * 1024
+CACHES = {".git", ".gitnexus", ".codegraph", ".venv", "venv", "node_modules",
+          "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+
+class Review:
+    def __init__(self, workspace, state_dir, session_id, *, exclude=()):
+        self.workspace = workspace.resolve()
+        self.session_id = session_id
+        key = hashlib.sha256(os.fsencode(self.workspace)).hexdigest()[:24]
+        self.directory = state_dir / "checkpoints" / "workspaces" / key
+        self.legacy_directory = state_dir / "checkpoints" / session_id
+        self.objects = state_dir / "checkpoints" / "objects"
+        self.excluded = [state_dir / name for name in ("sessions", "checkpoints", "mcp-logs", "attachments")]
+        self.excluded.extend(state_dir / name for name in ("input-history", "config.json", "config.json.lock", "mcp.json"))
+        for path in exclude:
+            if path:
+                resolved = Path(path).resolve()
+                self.excluded.extend((resolved, resolved.with_name(resolved.name + ".lock")))
+        self.available = bool(shutil.which("git")) and self.workspace != Path.home().resolve()
+        try:
+            result = subprocess.run(
+                ["git", "-c", "core.fsmonitor=false", "-C", str(workspace), "rev-parse", "--show-toplevel"],
+                capture_output=True, check=False,
+            )
+            self.in_git = result.returncode == 0
+        except OSError:
+            self.in_git = False
+
+    def _path(self, name):
+        relative = Path(name)
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts or ".git" in relative.parts:
+            raise ValueError(f"Unsafe checkpoint path: {name}")
+        if any(part in CACHES for part in relative.parts):
+            raise ValueError("Generated state is excluded from checkpoints")
+        path = self.workspace / relative
+        parent = path.parent
+        while parent != self.workspace:
+            if parent.is_symlink():
+                raise ValueError(f"Symlink parent cannot be restored: {name}")
+            parent = parent.parent
+        if any(path == excluded or excluded in path.parents for excluded in self.excluded):
+            raise ValueError("Runtime state is excluded from checkpoints")
+        return path
+
+    def _entry(self, path, *, store=False):
+        if not path.exists() and not path.is_symlink():
+            return None
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode):
+            return {"kind": "symlink", "target": os.readlink(path), "mode": mode}
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Only regular files and symlinks are checkpointed")
+        if info.st_size > FILE_LIMIT:
+            raise ValueError("File exceeds checkpoint limit")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if store:
+            self.objects.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target = self.objects / digest
+            if not target.exists():
+                with target.open("xb") as output:
+                    output.write(data)
+        return {"kind": "file", "hash": digest, "mode": mode, "size": len(data)}
+
+    def capture(self):
+        if self.in_git:
+            command = ["git", "-c", "core.fsmonitor=false", "-C", str(self.workspace)]
+        else:
+            # A private repository makes Git's ignore rules available in ordinary folders.
+            # The user's workspace and Git index are never initialized or changed.
+            repository = self.directory / "repository.git"
+            if not repository.exists():
+                repository.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                subprocess.run(["git", "init", "--bare", "--quiet", str(repository)],
+                               check=True, capture_output=True)
+            command = ["git", "--git-dir", str(repository), "--work-tree", str(self.workspace)]
+        result = subprocess.run([*command, "ls-files", "-c", "-o", "--exclude-standard", "-z"],
+                                capture_output=True, check=True)
+        files, skipped, total = {}, [], 0
+        names = sorted(set(os.fsdecode(result.stdout).split("\0")) - {""})
+        for name in names:
+            try:
+                path = self._path(name)
+                if total >= TOTAL_LIMIT or len(files) >= 5000:
+                    raise ValueError("Checkpoint budget exhausted")
+                entry = self._entry(path, store=True)
+                if entry is not None:
+                    if total + entry.get("size", 0) > TOTAL_LIMIT:
+                        raise ValueError("Checkpoint budget exhausted")
+                    files[name] = entry
+                    total += entry.get("size", 0)
+            except (ValueError, OSError):
+                skipped.append(name)
+        return {"files": files, "skipped": skipped}
+
+    def _save(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+            json.dump(data, output)
+            output.flush()
+            os.fsync(output.fileno())
+            temporary = output.name
+        os.replace(temporary, path)
+
+    def start(self, title=""):
+        if not self.available:
+            return None
+        checkpoint = {"id": uuid4().hex, "started": time.time_ns(), "title": title[:100],
+                      "before": self.capture(), "after": None, "undone": False,
+                      "workspace": str(self.workspace), "session_id": self.session_id}
+        self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
+        self._save(self.directory / "current.json", checkpoint)
+        return checkpoint
+
+    def finish(self, checkpoint):
+        if checkpoint is not None:
+            checkpoint["after"] = self.capture()
+            self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
+            self._save(self.directory / "current.json", checkpoint)
+
+    def history(self):
+        saved = {}
+        for directory in (self.legacy_directory, self.directory):
+            for path in directory.glob("*.json"):
+                if path.name == "current.json":
+                    continue
+                item = json.loads(path.read_text())
+                if item.get("workspace", str(self.workspace)) == str(self.workspace):
+                    saved[item["id"]] = item
+        return sorted(saved.values(), key=lambda item: item.get("started", 0), reverse=True)
+
+    def latest(self, task_id=None):
+        if not self.available:
+            raise ValueError("Undo needs Git installed and is disabled in your home directory")
+        saved = self.history()
+        if task_id is not None:
+            if not re.fullmatch(r"[0-9a-f]{1,32}", task_id):
+                raise ValueError("Invalid task checkpoint ID")
+            matches = [item for item in saved if item["id"].startswith(task_id)]
+            if len(matches) != 1:
+                raise ValueError("Task checkpoint ID is missing or ambiguous")
+            checkpoint = matches[0]
+        else:
+            checkpoint = next((item for item in saved if not item["undone"]), None)
+            if checkpoint is None:
+                raise ValueError("No task checkpoint available; previous tasks were already undone" if saved
+                                 else "No task checkpoint in this workspace")
+        if checkpoint["after"] is None:
+            raise ValueError("The last checkpoint is incomplete; undo is unavailable")
+        return checkpoint
+
+    @staticmethod
+    def changed(checkpoint):
+        before, after = checkpoint["before"], checkpoint["after"]
+        skipped = set(before["skipped"]) | set(after["skipped"])
+        return sorted(name for name in set(before["files"]) | set(after["files"])
+                      if name not in skipped and before["files"].get(name) != after["files"].get(name))
+
+    def _text(self, entry):
+        if entry is None:
+            return ""
+        if entry["kind"] == "symlink":
+            return "symlink: " + entry["target"] + "\n"
+        return (self.objects / entry["hash"]).read_bytes().decode("utf-8")
+
+    def diff(self, task_id=None):
+        checkpoint = self.latest(task_id)
+        if checkpoint["undone"]:
+            return "The last task was already undone."
+        parts = []
+        for name in self.changed(checkpoint):
+            before = checkpoint["before"]["files"].get(name)
+            after = checkpoint["after"]["files"].get(name)
+            try:
+                text = "".join(difflib.unified_diff(
+                    self._text(before).splitlines(keepends=True), self._text(after).splitlines(keepends=True),
+                    fromfile="before/" + name, tofile="after/" + name,
+                ))
+                parts.append(text or f"Mode/type change: {name}\n")
+            except UnicodeError:
+                parts.append(f"Binary change: {name}\n")
+        skipped = set(checkpoint["before"]["skipped"]) | set(checkpoint["after"]["skipped"])
+        if skipped:
+            parts.append(f"\n{len(skipped)} excluded or oversized files were not checkpointed.\n")
+        return "\n".join(parts) or "No file changes in the last task."
+
+    def undo(self, task_id=None):
+        checkpoint = self.latest(task_id)
+        if checkpoint["undone"]:
+            raise ValueError("The last task was already undone")
+        names = self.changed(checkpoint)
+        conflicts = []
+        for name in names:
+            try:
+                if self._entry(self._path(name)) != checkpoint["after"]["files"].get(name):
+                    conflicts.append(name)
+                before = checkpoint["before"]["files"].get(name)
+                if before:
+                    parent = self._path(name).parent
+                    while parent != self.workspace:
+                        if parent.exists() and not parent.is_dir():
+                            conflicts.append(name + " (parent is not a directory)")
+                            break
+                        parent = parent.parent
+                if before and before["kind"] == "file":
+                    data = (self.objects / before["hash"]).read_bytes()
+                    if hashlib.sha256(data).hexdigest() != before["hash"]:
+                        conflicts.append(name + " (corrupt backup)")
+            except (OSError, ValueError):
+                conflicts.append(name)
+        if conflicts:
+            raise ValueError("Undo refused: files changed after the task: " + ", ".join(conflicts))
+        # All conflicts are checked before touching a file. Never reset Git or its index.
+        for name in sorted(names, key=lambda item: len(Path(item).parts), reverse=True):
+            path = self._path(name)
+            before = checkpoint["before"]["files"].get(name)
+            if before is None:
+                path.unlink(missing_ok=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if before["kind"] == "symlink":
+                path.unlink(missing_ok=True)
+                path.symlink_to(before["target"])
+            else:
+                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+                    output.write((self.objects / before["hash"]).read_bytes())
+                    temporary = output.name
+                os.chmod(temporary, before["mode"])
+                os.replace(temporary, path)
+        checkpoint["undone"] = True
+        self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
+        current = self.directory / "current.json"
+        if current.exists() and json.loads(current.read_text())["id"] == checkpoint["id"]:
+            self._save(current, checkpoint)
+        return names

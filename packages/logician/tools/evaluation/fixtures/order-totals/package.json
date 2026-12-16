@@ -1,8 +1,0 @@
-{
-	"name": "order-totals-fixture",
-	"private": true,
-	"type": "module",
-	"scripts": {
-		"test": "bun test"
-	}
-}

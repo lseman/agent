@@ -1,0 +1,200 @@
+"""Direct chat-completions HTTP and SSE handling, without a model-provider SDK."""
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+
+import httpx2
+
+from .images import ImageStore
+
+
+class RequestError(RuntimeError):
+    def __init__(self, status, body):
+        self.status = status
+        super().__init__(f"Model HTTP {status}: {body}")
+
+
+async def events(response):
+    """Decode SSE records, including comments, CRLF, and multiline data fields."""
+    parts = []
+    size = 0
+    async for line in response.aiter_lines():
+        if not line:
+            if parts:
+                yield "\n".join(parts)
+            parts, size = [], 0
+        elif line.startswith("data:"):
+            value = line[5:].removeprefix(" ")
+            size += len(value.encode())
+            if size > 1024 * 1024:
+                raise RuntimeError("Model stream event exceeds 1 MiB")
+            parts.append(value)
+
+
+class Provider:
+    def __init__(self, config):
+        self.base_url = config.base_url.rstrip("/")
+        self.url = config.base_url.rstrip("/") + "/chat/completions"
+        self.client = httpx2.AsyncClient(
+            headers={"Authorization": f"Bearer {config.api_key}", "Accept": "text/event-stream"},
+            timeout=httpx2.Timeout(120, connect=10),
+        )
+        self.model = config.model
+        self.reasoning_effort = getattr(config, "reasoning_effort", None)
+        self.context_limit = getattr(config, "context_window", None)
+        self.metrics = {}
+        self.image_store = ImageStore(config.state_dir) if getattr(config, "state_dir", None) else None
+
+    async def models(self):
+        response = await self.client.get(self.base_url + "/models", timeout=10)
+        response.raise_for_status()
+        return sorted({item["id"] for item in response.json().get("data", [])
+                       if isinstance(item, dict) and isinstance(item.get("id"), str)})
+
+    async def initialize(self):
+        """Discover the served context limit, never the model's training-window limit."""
+        if self.context_limit:
+            return
+        root = self.base_url.removesuffix("/v1")
+        try:
+            response = await self.client.get(root + "/props", params={"model": self.model}, timeout=3)
+            if response.status_code == 200:
+                settings = response.json().get("default_generation_settings", {})
+                limit = settings.get("n_ctx")
+                if type(limit) is int and limit > 0:
+                    self.context_limit = limit
+                    return
+            response = await self.client.get(self.base_url + "/models", timeout=3)
+            if response.status_code == 200:
+                for model in response.json().get("data", []):
+                    if model.get("id") == self.model:
+                        limit = model.get("meta", {}).get("n_ctx")
+                        if type(limit) is int and limit > 0:
+                            self.context_limit = limit
+        except (httpx2.HTTPError, ValueError, TypeError, AttributeError):
+            pass
+
+    @asynccontextmanager
+    async def _response(self, payload):
+        # Retry connection failures and transient HTTP statuses before consuming any output.
+        # Once streaming starts, never replay a request that may already have produced tool calls.
+        for attempt in range(3):
+            request = self.client.build_request("POST", self.url, json=payload)
+            try:
+                response = await self.client.send(request, stream=True)
+            except (httpx2.ConnectError, httpx2.ConnectTimeout):
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+                await response.aclose()
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            try:
+                if response.status_code != 200:
+                    body = b""
+                    async for part in response.aiter_bytes():
+                        body += part[:4096 - len(body)]
+                        if len(body) >= 4096:
+                            break
+                    raise RequestError(response.status_code, body.decode(errors="replace"))
+                if "text/event-stream" not in response.headers.get("content-type", ""):
+                    raise RuntimeError("Model server did not return a text/event-stream response")
+                yield response
+            finally:
+                await response.aclose()
+            return
+
+    async def complete(self, messages, tools, emit):
+        self.metrics = {"context_limit": self.context_limit}
+        if any(message.get("images") for message in messages):
+            if self.image_store is None:
+                raise ValueError("Image requests require a configured state directory")
+            messages = self.image_store.request_messages(messages)
+        payload = {
+            "model": self.model, "messages": messages, "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if self.reasoning_effort and self.reasoning_effort != "default":
+            payload["reasoning_effort"] = self.reasoning_effort
+        if tools:
+            payload["tools"] = tools
+        content, reasoning, calls = [], [], {}
+        finish, done = None, False
+        async with self._response(payload) as response:
+            async for data in events(response):
+                if data == "[DONE]":
+                    done = True
+                    break
+                try:
+                    chunk = json.loads(data)
+                    if not isinstance(chunk, dict):
+                        raise TypeError("expected an object")
+                    if "error" in chunk:
+                        raise RuntimeError(f"Model server error: {chunk['error']}")
+                    if usage := chunk.get("usage"):
+                        self.metrics.update(
+                            context_tokens=usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0),
+                            cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+                        )
+                        emit("usage", **usage)
+                    if timings := chunk.get("timings"):
+                        rate = timings.get("predicted_per_second")
+                        if isinstance(rate, (int, float)) and rate >= 0:
+                            self.metrics["tokens_per_second"] = rate
+                    choices = chunk.get("choices", [])
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    finish = choice.get("finish_reason") or finish
+                    delta = choice.get("delta") or {}
+                    if thought := delta.get("reasoning_content") or delta.get("reasoning"):
+                        if not isinstance(thought, str):
+                            raise ValueError("reasoning content must be text")
+                        reasoning.append(thought)
+                        emit("reasoning", text=thought)
+                    if text := delta.get("content"):
+                        if not isinstance(text, str):
+                            raise ValueError("content must be text")
+                        content.append(text)
+                        emit("text", text=text)
+                    for fragment in delta.get("tool_calls") or []:
+                        self._merge(calls, fragment)
+                except (ValueError, TypeError, KeyError, AttributeError) as error:
+                    raise RuntimeError(f"Malformed model stream: {error}") from error
+        if not done or finish not in {"stop", "tool_calls"}:
+            reason = finish if done else "connection ended before [DONE]"
+            raise RuntimeError(f"Incomplete model response ({reason})")
+        message = {"role": "assistant", "content": "".join(content) or None}
+        if reasoning:
+            message["reasoning_content"] = "".join(reasoning)
+        if calls:
+            message["tool_calls"] = [calls[index] for index in sorted(calls)]
+            ids = [call["id"] for call in message["tool_calls"]]
+            if any(not value for value in ids) or len(set(ids)) != len(ids):
+                raise RuntimeError("Provider returned missing or duplicate tool call IDs")
+            if any(not call["function"]["name"] for call in message["tool_calls"]):
+                raise RuntimeError("Provider returned a tool call without a name")
+        elif finish == "tool_calls":
+            raise RuntimeError("Provider finished with tool_calls but returned no tools")
+        return message
+
+    @staticmethod
+    def _merge(calls, fragment):
+        index = fragment["index"]
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("tool index must be a nonnegative integer")
+        call = calls.setdefault(index, {
+            "id": "", "type": "function", "function": {"name": "", "arguments": ""},
+        })
+        if fragment.get("id"):
+            call["id"] += fragment["id"]
+        function = fragment.get("function") or {}
+        for field in ("name", "arguments"):
+            if value := function.get(field):
+                call["function"][field] += value
+
+    async def close(self):
+        await self.client.aclose()

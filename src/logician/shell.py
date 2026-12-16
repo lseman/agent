@@ -1,0 +1,147 @@
+"""One bash command at a time, with streaming output and a bounded runtime."""
+
+import asyncio
+import codecs
+import os
+import signal
+import tempfile
+from pathlib import Path
+
+OUTPUT_LIMIT = 16 * 1024
+
+TOOL = {
+    "type": "function",
+    "function": {
+        "name": "bash",
+        "description": (
+            "Run a bash command in the workspace and return its output and exit code. "
+            "timeout_s overrides the configured timeout (120 seconds by default). "
+            "Returns a bounded preview and output_path containing the complete raw output."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 86400},
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+class Shell:
+    def __init__(self, workspace: Path, emit, *, env=None, timeout_s=120, output_dir=None):
+        self.workspace, self.emit, self.env = workspace, emit, env
+        self.timeout_s = timeout_s
+        environment = env if env is not None else os.environ
+        state = environment.get("LOGICIAN_STATE_DIR") or str(
+            Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "logician-python")
+        self.output_dir = Path(output_dir) if output_dir is not None else Path(state) / "outputs"
+        self.process = None
+        self._stop_task = None
+
+    async def _terminate(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            # Let shell clients close their transports and child servers first.
+            await asyncio.wait_for(process.wait(), 5)
+        except TimeoutError:
+            pass
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await process.wait()
+
+    async def _stop(self, process):
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self._terminate(process))
+        await asyncio.shield(self._stop_task)
+
+    async def execute(self, arguments):
+        if not isinstance(arguments, dict):
+            raise ValueError("bash arguments must be an object")  # noqa: TRY004
+        if set(arguments) - {"command", "timeout_s"}:
+            raise ValueError("bash accepts only command and timeout_s")
+        command = arguments.get("command")
+        timeout = arguments.get("timeout_s", self.timeout_s)
+        if not isinstance(command, str) or not command.strip():
+            raise ValueError("Provide a nonempty command")
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 86400:
+            raise ValueError("timeout_s must be an integer between 1 and 86400")
+        if self.process is not None:
+            raise ValueError("A bash command is already running")
+        self.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(prefix="bash-", suffix=".log", dir=self.output_dir, delete=False) as log:
+            return await self._execute(command, timeout, log)
+
+    async def _execute(self, command, timeout, log):
+        process = await asyncio.create_subprocess_exec(
+            "bash", "--noprofile", "--norc", "-c", command,
+            cwd=self.workspace, env=self.env, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.process = process
+        self._stop_task = None
+        output, head, total = bytearray(), bytearray(), 0
+        truncated = timed_out = False
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+        def record(data):
+            nonlocal truncated, total
+            log.write(data)
+            log.flush()
+            total += len(data)
+            if len(head) < 4096:
+                head.extend(data[:4096 - len(head)])
+            output.extend(data)
+            if len(output) > OUTPUT_LIMIT:
+                del output[:-OUTPUT_LIMIT]
+                truncated = True
+            text = decoder.decode(data)
+            if text:
+                self.emit("shell_output", text=text)
+
+        async def read():
+            while data := await process.stdout.read(4096):
+                record(data)
+            final = decoder.decode(b"", final=True)
+            if final:
+                self.emit("shell_output", text=final)
+            await process.wait()
+
+        reader = asyncio.create_task(read())
+        try:
+            try:
+                await asyncio.wait_for(asyncio.shield(reader), timeout)
+            except TimeoutError:
+                timed_out = True
+            finally:
+                await self._stop(process)
+                await reader
+            preview = output.decode(errors="replace")
+            if truncated:
+                tail = output[-12288:]
+                omitted = total - len(head) - len(tail)
+                preview = (head.decode(errors="replace") +
+                           f"\n… {omitted} bytes omitted; full output: {log.name} …\n" +
+                           tail.decode(errors="replace"))
+            return {"exit_code": process.returncode, "output": preview,
+                    "output_path": str(Path(log.name).resolve()), "output_bytes": total,
+                    "truncated": truncated, "timed_out": timed_out}
+        finally:
+            if not reader.done():
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+            self.process = None
+
+    async def close(self):
+        if self.process:
+            await self._stop(self.process)

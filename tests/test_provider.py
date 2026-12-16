@@ -1,0 +1,199 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import httpx2
+import pytest
+
+from logician.provider import Provider
+
+
+class Stream(httpx2.AsyncByteStream):
+    def __init__(self, parts):
+        self.parts = parts
+        self.closed = False
+
+    async def __aiter__(self):
+        for part in self.parts:
+            if isinstance(part, Exception):
+                raise part
+            yield part
+
+    async def aclose(self):
+        self.closed = True
+
+
+def event(delta=None, finish=None, **extra):
+    chunk = {"choices": [{"index": 0, "delta": delta or {}, "finish_reason": finish}], **extra}
+    return f"data: {json.dumps(chunk)}\n\n".encode()
+
+
+@pytest.fixture
+async def adapter():
+    providers = []
+
+    async def create(handler):
+        provider = Provider(SimpleNamespace(base_url="http://local/v1/", api_key="secret", model="test"))
+        headers = dict(provider.client.headers)
+        await provider.client.aclose()
+        provider.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), headers=headers)
+        providers.append(provider)
+        return provider
+
+    yield create
+    for provider in providers:
+        await provider.close()
+
+
+def response(stream):
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
+
+
+async def test_sse_handles_multiline_events_crlf_unicode_and_usage(adapter):
+    text = (
+        ': heartbeat\r\nevent: message\r\ndata: {"choices": [\r\n'
+        'data: {"delta": {"content": "héllo"}, "finish_reason": "stop"}]}\r\n\r\n'
+        'data: {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}}\r\n\r\n'
+        'data: [DONE]\r\n\r\n'
+    ).encode()
+    stream = Stream([text[index:index + 1] for index in range(len(text))])
+    requests, events = [], []
+
+    def handler(request):
+        requests.append(request)
+        return response(stream)
+
+    provider = await adapter(handler)
+    result = await provider.complete([{"role": "user", "content": "hi"}], [],
+                                     lambda kind, **data: events.append((kind, data)))
+    assert result["content"] == "héllo"
+    assert stream.closed
+    assert events[-1] == ("usage", {"prompt_tokens": 12, "completion_tokens": 3})
+    assert requests[0].url.path == "/v1/chat/completions"
+    assert requests[0].headers["authorization"] == "Bearer secret"
+    assert "tools" not in json.loads(requests[0].content)
+
+
+async def test_interleaved_tool_fragments_are_assembled_by_index(adapter):
+    parts = [event({"tool_calls": [{"index": 1, "id": "second", "function": {
+        "name": "mcp__math__add", "arguments": '{"a":',
+    }}]}), event({"tool_calls": [{"index": 0, "id": "first", "function": {
+        "name": "bash", "arguments": '{"command":"true"}',
+    }}, {"index": 1, "function": {"arguments": '2,"b":3}'}}]}),
+        event(finish="tool_calls"), b"data: [DONE]\n\n"]
+    provider = await adapter(lambda request: response(Stream(parts)))
+    message = await provider.complete([], [], lambda *args, **kwargs: None)
+    assert [call["id"] for call in message["tool_calls"]] == ["first", "second"]
+    assert json.loads(message["tool_calls"][1]["function"]["arguments"]) == {"a": 2, "b": 3}
+
+
+@pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
+async def test_reasoning_and_answer_are_separate_streams_and_message_fields(adapter, field):
+    parts = [event({field: "First "}), event({field: "check."}),
+             event({"content": "The answer."}, "stop"), b"data: [DONE]\n\n"]
+    provider = await adapter(lambda request: response(Stream(parts)))
+    events = []
+    message = await provider.complete([], [], lambda kind, **data: events.append((kind, data)))
+    assert message["content"] == "The answer."
+    assert message["reasoning_content"] == "First check."
+    assert [data["text"] for kind, data in events if kind == "reasoning"] == ["First ", "check."]
+    assert [data["text"] for kind, data in events if kind == "text"] == ["The answer."]
+
+
+@pytest.mark.parametrize("parts,match", [
+    ([event({"content": "partial"}, "stop")], "before.*DONE"),
+    ([b"data: not-json\n\n"], "Malformed"),
+    ([b'data: {"error": {"message": "model unavailable"}}\n\n'], "model unavailable"),
+    ([event(finish="tool_calls"), b"data: [DONE]\n\n"], "returned no tools"),
+    ([event({"tool_calls": [{"index": -1}]}), b"data: [DONE]\n\n"], "nonnegative"),
+])
+async def test_invalid_streams_are_rejected_and_closed(adapter, parts, match):
+    stream = Stream(parts)
+    provider = await adapter(lambda request: response(stream))
+    with pytest.raises(RuntimeError, match=match):
+        await provider.complete([], [], lambda *args, **kwargs: None)
+    assert stream.closed
+
+
+async def test_http_errors_report_response_body(adapter):
+    provider = await adapter(lambda request: httpx2.Response(401, content=b'{"error":"invalid key"}'))
+    with pytest.raises(RuntimeError, match="HTTP 401.*invalid key"):
+        await provider.complete([], [], lambda *args, **kwargs: None)
+
+
+async def test_transient_http_failure_retries_before_output(adapter):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx2.Response(503, content=b"busy")
+        return response(Stream([event({"content": "ready"}, "stop"), b"data: [DONE]\n\n"]))
+
+    provider = await adapter(handler)
+    message = await provider.complete([], [], lambda *args, **kwargs: None)
+    assert message["content"] == "ready"
+    assert len(attempts) == 2
+
+
+async def test_broken_stream_is_not_retried(adapter):
+    attempts = []
+    stream = Stream([event({"content": "partial"}), httpx2.ReadError("connection lost")])
+
+    def handler(request):
+        attempts.append(request)
+        return response(stream)
+
+    provider = await adapter(handler)
+    with pytest.raises(httpx2.ReadError):
+        await provider.complete([], [], lambda *args, **kwargs: None)
+    assert len(attempts) == 1
+    assert stream.closed
+
+
+async def test_interrupt_closes_stream(adapter):
+    entered = asyncio.Event()
+
+    class WaitingStream(Stream):
+        async def __aiter__(self):
+            entered.set()
+            await asyncio.Event().wait()
+            yield b""
+
+    stream = WaitingStream([])
+    provider = await adapter(lambda request: response(stream))
+    task = asyncio.create_task(provider.complete([], [], lambda *args, **kwargs: None))
+    await asyncio.wait_for(entered.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stream.closed
+
+
+async def test_context_limit_cache_and_generation_speed_use_server_measurements(adapter):
+    def handler(request):
+        if request.url.path == "/props":
+            return httpx2.Response(200, json={"default_generation_settings": {"n_ctx": 4096}})
+        return response(Stream([
+            event({"content": "ok"}, "stop", usage={
+                "prompt_tokens": 100, "completion_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 70},
+            }, timings={"predicted_per_second": 42.5}), b"data: [DONE]\n\n",
+        ]))
+    provider = await adapter(handler)
+    await provider.initialize()
+    await provider.complete([], [], lambda *args, **kwargs: None)
+    assert provider.metrics == {"context_limit": 4096, "context_tokens": 120,
+                                "cached_tokens": 70, "tokens_per_second": 42.5}
+
+
+async def test_model_metadata_fallback_uses_served_context_not_training_limit(adapter):
+    def handler(request):
+        if request.url.path == "/props":
+            return httpx2.Response(404)
+        return httpx2.Response(200, json={"data": [{
+            "id": "test", "meta": {"n_ctx": 2048, "n_ctx_train": 999999},
+        }]})
+    provider = await adapter(handler)
+    await provider.initialize()
+    assert provider.context_limit == 2048

@@ -1,341 +1,37 @@
 <!doctype html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description"
-        content="logician is a local-first coding agent with a streaming terminal UI. SSH-ready, thinking-visible, and built for real code editing workflows." />
-    <title>logician — Local AI Agent Framework</title>
-
-    <!-- Preconnect for fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,400&family=JetBrains+Mono:wght@400;500&display=swap"
-        rel="stylesheet" />
-
-    <!-- External CSS -->
-    <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Logician: a small Python terminal coding agent inspired by FreeHand.">
+  <title>Logician</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101820; color: #dce7ef; }
+    body { max-width: 58rem; margin: 10vh auto; padding: 0 1.5rem; line-height: 1.7; }
+    img { width: 4rem; }
+    h1 { font-size: clamp(2.5rem, 8vw, 5rem); margin: .3rem 0; letter-spacing: -.04em; }
+    p { max-width: 44rem; color: #aabfce; font-size: 1.15rem; }
+    a { color: #78c9ad; }
+    pre { padding: 1.4rem; border-radius: .8rem; background: #1a2630; overflow-x: auto; }
+    code { font-size: 1rem; }
+    nav { display: flex; gap: 1.5rem; margin-top: 2rem; }
+  </style>
 </head>
-
 <body>
-
-    <!-- ══════════════════════════
-     BACKGROUND LAYERS
-══════════════════════════ -->
-    <div class="bg-mesh" aria-hidden="true">
-        <div class="blob blob-1"></div>
-        <div class="blob blob-2"></div>
-        <div class="blob blob-3"></div>
-    </div>
-    <div class="bg-grid" aria-hidden="true"></div>
-    <div class="bg-grain" aria-hidden="true"></div>
-
-    <!-- ══════════════════════════
-     NAV
-══════════════════════════ -->
-    <nav id="main-nav">
-        <div class="nav-inner">
-            <a href="#" class="brand">
-                <img src="logo.svg" alt="" class="brand-logo" aria-hidden="true" />
-                <span class="brand-name">logician</span>
-                <span class="brand-version">v0.2</span>
-            </a>
-
-            <div class="nav-actions">
-                <a class="btn btn-ghost" href="architecture/architecture.html">Architecture</a>
-                <a class="btn btn-ghost" href="explorer/logician-explorer.html">Explorer</a>
-                <a class="btn btn-ghost" href="https://github.com/lseman/logician" target="_blank" rel="noopener">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                        <path
-                            d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-                    </svg>
-                    GitHub
-                </a>
-            </div>
-        </div>
+  <main>
+    <img src="logo.svg" alt="">
+    <h1>Logician</h1>
+    <p>A small Python coding agent inspired by FreeHand. A model, bash, and an editable conversation.</p>
+    <p>Stream thinking and answers above a pinned input. Use local llama.cpp models, skills, and MCP tools through the shell.</p>
+    <pre><code>git clone https://github.com/lseman/logician.git
+cd logician
+uv sync
+uv run logician</code></pre>
+    <p>Requires Python 3.12+ and bash on Linux or macOS. Install the command with <code>uv tool install .</code>.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/lseman/logician#readme">Documentation</a>
+      <a href="https://github.com/lseman/logician">Source</a>
     </nav>
-
-    <!-- ══════════════════════════
-     HERO
-══════════════════════════ -->
-    <section class="hero">
-        <div class="hero-inner">
-
-            <!-- Large logo -->
-            <div class="hero-logo-wrap reveal">
-                <div class="hero-logo-ring"></div>
-                <div class="hero-logo-ring hero-logo-ring-2"></div>
-                <img src="logo.svg" alt="logician" class="hero-logo" />
-            </div>
-
-            <!-- Copy -->
-            <div class="hero-copy">
-                <div class="reveal">
-                    <div class="hero-kicker">Local AI · Tool-first · Reproducible</div>
-                </div>
-
-                <h1 class="hero-title reveal reveal-d1">
-                    Agents that<br>
-                    <span class="grad">reason,</span><br>
-                    locally.
-                </h1>
-
-                <p class="hero-desc reveal reveal-d2">
-                    logician is a local-first coding agent with a streaming terminal UI. SSH-ready,
-                    thinking-visible, and built for real code editing workflows.
-                </p>
-
-                <div class="hero-actions reveal reveal-d3">
-                    <a class="btn btn-primary btn-large" href="/docs/">View the docs</a>
-                    <a class="btn btn-ghost btn-large" href="https://github.com/lseman/logician" target="_blank"
-                        rel="noopener">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-                            <path
-                                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-                        </svg>
-                        Open source
-                    </a>
-                </div>
-
-                <div class="hero-tags reveal reveal-d4">
-                    <span class="tag">🛠️ Tool-driven agents</span>
-                    <span class="tag">📚 Repo grounding</span>
-                    <span class="tag">📝 Streaming traces</span>
-                    <span class="tag">🔌 MCP & skills</span>
-                    <span class="tag">🧠 Persistent memory</span>
-                </div>
-            </div>
-        </div>
-
-        <div class="scroll-hint" aria-hidden="true">scroll</div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     WHY LOGICIAN
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">01 — Capabilities</div>
-                <h2 class="section-title">Why <span class="grad">logician?</span></h2>
-                <p class="section-copy">Most agent frameworks hide what they're doing. logician makes every tool call,
-                    trace, and reasoning step visible and inspectable.</p>
-            </div>
-
-            <div class="features-grid">
-                <div class="feat reveal reveal-d1">
-                    <span class="feat-icon">🎯</span>
-                    <div class="feat-title">Structured tool flow</div>
-                    <div class="feat-desc">Typed tools and explicit execution paths make agent behavior trivial to
-                        inspect, log, and debug — no black boxes.</div>
-                </div>
-                <div class="feat reveal reveal-d2">
-                    <span class="feat-icon">🧠</span>
-                    <div class="feat-title">Persistent context</div>
-                    <div class="feat-desc">Semantic memory and repo grounding keep answers tied to your actual work,
-                        session after session.</div>
-                </div>
-                <div class="feat reveal reveal-d3">
-                    <span class="feat-icon">🔍</span>
-                    <div class="feat-title">Repo grounding</div>
-                    <div class="feat-desc">Index repositories, build searchable code graphs, and let the agent reason
-                        directly over your real codebase.</div>
-                </div>
-                <div class="feat reveal reveal-d1">
-                    <span class="feat-icon">🖥️</span>
-                    <div class="feat-title">Local-first design</div>
-                    <div class="feat-desc">Runs entirely on your machine. Connect to any OpenAI-compatible backend
-                        or swap providers with a single config change.</div>
-                </div>
-                <div class="feat reveal reveal-d2">
-                    <span class="feat-icon">📊</span>
-                    <div class="feat-title">Research-ready</div>
-                    <div class="feat-desc">Built-in workflows for code review, literature synthesis, and reproducible
-                        investigation with audit trails.</div>
-                </div>
-                <div class="feat reveal reveal-d3">
-                    <span class="feat-icon">🔌</span>
-                    <div class="feat-title">Extensible skills</div>
-                    <div class="feat-desc">Plug new tools and domain-specific workflows on top of the stable agent core
-                        without rewriting anything.</div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     QUICK COMMANDS
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">02 — Quick start</div>
-                <h2 class="section-title">Up in <span class="grad">three commands</span></h2>
-                <p class="section-copy">Clone, install, launch. The TUI connects to any OpenAI-compatible backend —
-                    configure once, start reasoning.</p>
-            </div>
-
-            <div class="commands-wrap reveal reveal-d1">
-                <div class="commands-header">
-                    <span class="term-dot" style="background:#ff5f57"></span>
-                    <span class="term-dot" style="background:#ffbd2e"></span>
-                    <span class="term-dot" style="background:#28c840"></span>
-                    <span class="commands-header-label">terminal — quick start</span>
-                </div>
-
-                <div class="command-item">
-                    <div class="command-code">git clone https://github.com/lseman/logician.git</div>
-                    <div class="command-desc">Clone the repo</div>
-                </div>
-                <div class="command-item">
-                    <div class="command-code">cd logician &amp;&amp; bun install</div>
-                    <div class="command-desc">Install dependencies</div>
-                </div>
-                <div class="command-item">
-                    <div class="command-code">bun start</div>
-                    <div class="command-desc">Launch the TUI</div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     CODE EXAMPLE
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">03 — Skills</div>
-                <h2 class="section-title">Extend with <span class="grad">SKILL.md</span></h2>
-                <p class="section-copy">Skills are plain Markdown with YAML frontmatter. Add domain expertise without touching the agent core.</p>
-            </div>
-
-            <div class="code-block reveal reveal-d1">
-                <div class="code-header">
-                    <span>SKILL.md</span>
-                    <button class="copy-btn" onclick="copyCode(this)">copy</button>
-                </div>
-                <pre><code><span class="kw">---</span>
-<span class="key">name</span>: code-review
-<span class="key">description</span>: <span class="str">Review code changes for correctness, risks, and missing tests.</span>
-<span class="key">aliases</span>:
-  <span class="kw">-</span> <span class="str">code review</span>
-  <span class="kw">-</span> <span class="str">review code</span>
-<span class="key">triggers</span>:
-  <span class="kw">-</span> <span class="str">review the code</span>
-  <span class="kw">-</span> <span class="str">review changes</span>
-  <span class="kw">-</span> <span class="str">check this PR</span>
-  <span class="kw">-</span> <span class="str">code review</span>
-<span class="key">preferred_tools</span>:
-  <span class="kw">-</span> <span class="str">read</span>
-  <span class="kw">-</span> <span class="str">grep</span>
-  <span class="kw">-</span> <span class="str">git</span>
-  <span class="kw">-</span> <span class="str">file_diff</span>
-<span class="key">example_queries</span>:
-  <span class="kw">-</span> <span class="str">review the latest changes</span>
-  <span class="kw">-</span> <span class="str">check this PR for bugs</span>
-<span class="key">when_not_to_use</span>:
-  <span class="kw">-</span> <span class="str">the user wants a style/formatting review only</span>
-<span class="key">next_skills</span>:
-  <span class="kw">-</span> <span class="str">cpp-code-review</span>
-  <span class="kw">-</span> <span class="str">python-code-review</span>
-  <span class="kw">-</span> <span class="str">javascript-code-review</span>
-<span class="kw">---</span>
-
-<span class="kw">#</span> Code Review
-
-Inspect changed files for bugs, regressions, and quality issues.
-
-<span class="kw">##</span> Workflow
-
-<span class="num">1</span>. Identify changed files using <span class="str">`git diff`</span> or <span class="str">`file_diff`</span>
-<span class="num">2</span>. Read each changed file to understand context
-<span class="num">3</span>. Check for logic errors, missing error handling, and performance issues
-<span class="num">4</span>. Report findings prioritized by severity</code></pre>
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     PRINCIPLES STRIP
-══════════════════════════ -->
-    <section class="section">
-        <div class="container">
-            <div class="reveal">
-                <div class="section-tag">04 — Design principles</div>
-                <h2 class="section-title">Built for <span class="grad">developers</span></h2>
-                <p class="section-copy">Every design decision prioritises inspectability, local operation, and
-                    composability over convenience magic.</p>
-            </div>
-
-            <div class="principles-strip reveal reveal-d1">
-                <div class="principle">
-                    <div class="principle-num">01</div>
-                    <div class="principle-label">Tool-first architecture</div>
-                    <div class="principle-sub">Every agent capability is a typed, inspectable tool call — not a hidden
-                        chain.</div>
-                </div>
-                <div class="principle">
-                    <div class="principle-num">02</div>
-                    <div class="principle-label">Audit-ready logs</div>
-                    <div class="principle-sub">Every step is recorded. Replay, diff, and verify agent reasoning at any
-                        point.</div>
-                </div>
-                <div class="principle">
-                    <div class="principle-num">03</div>
-                    <div class="principle-label">Local or cloud</div>
-                    <div class="principle-sub">Start with llama.cpp, swap to any API backend with a single config
-                        change.</div>
-                </div>
-                <div class="principle">
-                    <div class="principle-num">04</div>
-                    <div class="principle-label">Composable skills</div>
-                    <div class="principle-sub">Extend the agent core without breaking existing workflows or tools.</div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <div class="divider"></div>
-
-    <!-- ══════════════════════════
-     FOOTER
-══════════════════════════ -->
-    <footer>
-        <div class="footer-inner">
-            <div>
-                <div class="footer-brand">
-                    <img src="logo.svg" alt="" class="footer-logo" aria-hidden="true" />
-                    <span class="footer-name">logician</span>
-                </div>
-                <div class="footer-desc">Local AI agent framework for code, research, and reproducible workflows.</div>
-            </div>
-            <div class="footer-links">
-                <a class="btn btn-ghost" href="architecture/architecture.html">Architecture</a>
-                <a class="btn btn-ghost" href="explorer/logician-explorer.html">Explorer</a>
-                <a class="btn btn-ghost" href="https://github.com/lseman/logician" target="_blank"
-                    rel="noopener">GitHub</a>
-                <a class="btn btn-ghost" href="README.md">Docs</a>
-            </div>
-        </div>
-        <div class="footer-bottom">
-            <span>logician — MIT License</span>
-            <span>github.com/lseman/logician</span>
-        </div>
-    </footer>
-
-    <!-- External JS -->
-    <script src="app.js" defer></script>
+  </main>
 </body>
-
 </html>

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "local": {
+      "command": "/absolute/path/to/python",
+      "args": ["/absolute/path/to/server.py"],
+      "timeout": 60,
+      "connectTimeout": 10
+    },
+    "remote": {
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {"Authorization": "Bearer ${MCP_TOKEN}"},
+      "disabled": true
+    }
+  }
+}
