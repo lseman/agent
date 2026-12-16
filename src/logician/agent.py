@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 
+from .ask import ASK_TOOL, AskUser
 from .config import Settings
 from .images import ImageStore
 from .mcp import load_servers
@@ -28,6 +29,7 @@ class Agent:
         self.provider = provider
         self.shell = shell
         self.emit = emit
+        self.ask = AskUser()
         self.review = None
         self.before_step = lambda: False
         self._configure_session()
@@ -134,7 +136,7 @@ class Agent:
             self.before_step()
             self.reload_mcp()
             try:
-                message = await self.provider.complete(self.messages(), [TOOL], self.emit)
+                message = await self.provider.complete(self.messages(), [TOOL, ASK_TOOL], self.emit)
             except RequestError as error:
                 if error.status in {400, 413, 422} and self.session.rollback_context():
                     self.emit("context_rejected", message=str(error))
@@ -153,6 +155,8 @@ class Agent:
                         name = call["function"]["name"]
                         if name == "bash":
                             result = await self.shell.execute(arguments)
+                        elif name == "ask_user":
+                            result = await self.ask.ask(arguments)
                         else:
                             raise ValueError(f"Unknown tool: {name}")
                     except (ValueError, OSError) as error:

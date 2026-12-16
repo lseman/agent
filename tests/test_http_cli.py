@@ -135,7 +135,7 @@ def test_cli_routes_model_tool_call_to_real_mcp_server(tmp_path):
     assert result.returncode == 0, result.stderr + result.stdout
     events = [json.loads(line) for line in result.stdout.splitlines()]
     assert not any(e["type"] == "mcp_status" for e in events)
-    assert all([t["function"]["name"] for t in request["tools"]] == ["bash"] for request in requests)
+    assert all([t["function"]["name"] for t in request["tools"]] == ["bash", "ask_user"] for request in requests)
     receipt = json.loads(json.loads(requests[2]["messages"][-1]["content"])["output"])
     assert receipt["structured_content"]["sum"] == 15
     assert "search_tools" not in requests[0]["messages"][0]["content"]

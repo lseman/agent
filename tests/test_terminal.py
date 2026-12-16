@@ -119,6 +119,7 @@ async def test_queued_input_and_interrupt_keep_the_application_alive(tmp_path, m
         )
         session = SimpleNamespace(id="test", messages=[], path=tmp_path / "session.jsonl")
         shell = Shell()
+        ask = SimpleNamespace(handler=None)
 
         def messages(self):
             return []
@@ -185,6 +186,7 @@ async def test_pending_image_count_and_queued_attachment_are_kept_with_the_sent_
         config = SimpleNamespace(state_dir=tmp_path, workspace=tmp_path, model="vision")
         session = SimpleNamespace(id="test", path=tmp_path / "journal.jsonl", messages=[])
         shell = Shell()
+        ask = SimpleNamespace(handler=None)
 
         def messages(self):
             return []

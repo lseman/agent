@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from prompt_toolkit.application import set_app
+from prompt_toolkit.shortcuts import radiolist_dialog
 from rich import box
 from rich.console import Console, Group
 from rich.live import Live
@@ -26,6 +27,7 @@ from .config import Settings, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .themes import resolve as resolve_theme
+from .themes import style as theme_style
 
 COMMANDS = {
     "/model": "Choose and save a model: /model [NAME]",
@@ -89,7 +91,13 @@ def tool_result_view(result, expanded=False):
         parts.append(Text("  Full output: " + result["output_path"], style="dim"))
     elif result.get("truncated"):
         parts.append(Text("  Output exceeded the capture limit; use a log file.", style="yellow"))
-    if "error" in result:
+    if "answers" in result:
+        answers = result["answers"]
+        if answers == "__dismissed__":
+            parts.append(Text("  ~ user dismissed the questionnaire", style="yellow"))
+        else:
+            parts.append(Text("  " + json.dumps(answers, ensure_ascii=False), style="cyan"))
+    elif "error" in result:
         parts.append(Text("  × " + result["error"], style="red"))
     elif "is_error" in result:
         failed = result["is_error"]
@@ -352,6 +360,13 @@ class Display:
             result = data["result"]
             if "error" in result:
                 self.console.print(Text(result["error"], style="red"))
+            elif "answers" in result:
+                answers = result["answers"]
+                self.console.print(Text(
+                    "[questionnaire dismissed]" if answers == "__dismissed__"
+                    else "[answers: " + json.dumps(answers, ensure_ascii=False) + "]",
+                    style="cyan",
+                ))
             elif "is_error" in result:
                 self.console.print(Text(result.get("output", "")))
                 self.console.print("[tool failed]" if result["is_error"] else "[tool completed]",
@@ -680,12 +695,33 @@ async def interactive(agent, display):
         display.pending_images = 0
         screen.invalidate()
 
+    async def questionnaire(questions):
+        answers = {}
+        total = len(questions)
+        for index, item in enumerate(questions, 1):
+            title = item["header"] or f"Question {index}"
+            if total > 1:
+                title += f" ({index} of {total})"
+            values = [(choice["value"],
+                       Text.assemble(choice["label"], ("  ·  " + choice["description"], "dim")
+                                     if choice["description"] else ""))
+                      for choice in item["choices"]]
+            answer = await radiolist_dialog(
+                title=title, text=item["question"] + "\n\nChoose an option; Esc dismisses.",
+                values=values, style=theme_style(getattr(agent.config, "theme", "auto")),
+            ).run_async()
+            if answer is None:
+                return None
+            answers[item["id"]] = answer
+        return answers
+
     screen = TerminalScreen(agent.config.state_dir, display.footer, COMMANDS,
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
                             clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"))
     previous_before_step = getattr(agent, "before_step", None)
     agent.before_step = consume_steering
+    agent.ask.handler = questionnaire
     original_console = display.console
     display.screen = screen
     display.console = screen.console
@@ -704,6 +740,7 @@ async def interactive(agent, display):
         display.close()
         screen.interrupt_command()
         agent.before_step = previous_before_step or (lambda: False)
+        agent.ask.handler = None
         display.screen = None
         display.console = original_console
         # Restore normal scrollback after leaving the alternate screen.

@@ -70,7 +70,7 @@ async def test_server_rejected_edit_rolls_back_and_retains_new_user_request(tmp_
 
         async def complete(self, messages, tools, emit):
             self.calls += 1
-            assert {tool["function"]["name"] for tool in tools} == {"bash"}
+            assert {tool["function"]["name"] for tool in tools} == {"bash", "ask_user"}
             if self.calls == 1:
                 assert "new summary" in json.dumps(messages)
                 raise RequestError(400, "bad edited context")
@@ -120,7 +120,7 @@ async def test_local_image_added_by_bash_context_edit_reaches_next_model_turn(tm
 
         async def complete(self, messages, tools, emit):
             self.calls += 1
-            assert {tool["function"]["name"] for tool in tools} == {"bash"}
+            assert {tool["function"]["name"] for tool in tools} == {"bash", "ask_user"}
             if self.calls == 1:
                 code = ("import json; from pathlib import Path; "
                         f"p=Path({str(session.context_path)!r}); data=json.loads(p.read_text()); "
