@@ -33,17 +33,15 @@ def test_normalize_questions_form():
                                       {"value": "redesign", "label": "Full redesign", "description": ""}]}]
 
 
-def test_normalize_legacy_form():
-    questions = normalize({"question": "Push now?", "choices": ["yes", "no"]})
-    assert [item["id"] for item in questions] == ["answer"]
-    assert [choice["value"] for choice in questions[0]["choices"]] == ["yes", "no"]
-    assert questions[0]["choices"][0]["label"] == "yes"
+def test_normalize_rejects_legacy_single_question_form():
+    with pytest.raises(ValueError, match="accepts only a questions key"):
+        normalize({"question": "Push now?", "choices": ["yes", "no"]})
 
 
 @pytest.mark.parametrize("arguments, message", [
-    ("not a dict", "must be an object"),
-    ({}, "Provide questions"),
-    ({"question": "Only one choice"}, "needs 2 to"),
+    ("not a dict", "accepts only a questions key"),
+    ({}, "accepts only a questions key"),
+    ({"questions": [{"question": "Q?", "choices": ["a"]}]}, "needs 2 to"),
     ({"questions": []}, "list of 1 to"),
     ({"questions": [{"question": "Q?", "choices": ["a", "a"]}]}, "duplicate choice values"),
     ({"questions": [{"question": "Q?", "choices": ["a", "b"], "id": "one"},

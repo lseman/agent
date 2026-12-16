@@ -23,7 +23,7 @@ ASK_TOOL = {
             "properties": {
                 "questions": {
                     "type": "array",
-                    "description": "Independent questions answered together; prefer this over the legacy single-question shape.",
+                    "description": "The questions to ask; independent decisions are collected together.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -46,8 +46,6 @@ ASK_TOOL = {
                         "required": ["question", "choices"],
                     },
                 },
-                "question": {"type": "string", "description": "Legacy single-question form: the question text."},
-                "choices": {"type": "array", "items": {"type": "string"}, "description": "Legacy single-question form: the choices."},
             },
             "additionalProperties": False,
         },
@@ -76,22 +74,11 @@ def _choice(raw, position):
 
 def normalize(arguments):
     """Validate ask_user arguments into a list of question dicts."""
-    if not isinstance(arguments, dict):
-        raise ValueError("ask_user arguments must be an object")  # noqa: TRY004
-    if "questions" in arguments:
-        if set(arguments) - {"questions"}:
-            raise ValueError("the questions form accepts only a questions key")
-        raw = arguments["questions"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_QUESTIONS:
-            raise ValueError(f"questions must be a list of 1 to {MAX_QUESTIONS} questions")
-        legacy = False
-    elif "question" in arguments:
-        if set(arguments) - {"question", "choices"}:
-            raise ValueError("the single-question form accepts only question and choices")
-        raw = [arguments]
-        legacy = True
-    else:
-        raise ValueError("Provide questions, or a single question with choices")
+    if not isinstance(arguments, dict) or set(arguments) - {"questions"} or "questions" not in arguments:
+        raise ValueError("ask_user accepts only a questions key")
+    raw = arguments["questions"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_QUESTIONS:
+        raise ValueError(f"questions must be a list of 1 to {MAX_QUESTIONS} questions")
     questions, seen = [], set()
     for index, item in enumerate(raw, 1):
         if not isinstance(item, dict):
@@ -105,7 +92,7 @@ def normalize(arguments):
         choices = [_choice(choice, f"{index}.{position}") for position, choice in enumerate(choices, 1)]
         if len({choice["value"] for choice in choices}) != len(choices):
             raise ValueError(f"question {index} has duplicate choice values")
-        question_id = item.get("id") or ("answer" if legacy else f"q{index}")
+        question_id = item.get("id") or f"q{index}"
         if not isinstance(question_id, str) or not question_id.strip():
             raise ValueError(f"question {index} has an invalid id")
         if question_id in seen:
