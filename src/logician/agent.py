@@ -4,21 +4,35 @@ import asyncio
 import json
 import time
 
+import httpx2
+
 from .ask import ASK_TOOL, AskUser
 from .config import Settings
-from .images import ImageStore
+from .context import estimate, partition
+from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
 from .provider import RequestError
 from .review import Review
 from .shell import TOOL
 from .skills import catalog, discover, prepare_prompt
+from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
 
 PROMPT = """You are Logician, a coding agent working in {workspace}. Use bash to complete the task.
+Inspect relevant code before editing and preserve unrelated user changes.
+Complete the task autonomously. Make reasonable assumptions for low-risk, reversible decisions.
+Check available context first. If a missing decision materially affects the outcome, use ask_user
+when available and wait for its result before issuing further calls.
+If the user dismisses the question or cannot answer, continue only with independent, safe work
+and explain what remains blocked. Never treat dismissal as approval.
+Verify changes with relevant checks. Investigate failures, adapt your approach, and recheck fixes.
+When finished, reply without calling a tool. Report what changed, check results, and anything unverified.
+"""
+
+SESSION_PATHS = """
 Your editable context is the JSON message array at {context_path}. Edit it to remove, shorten,
 or reorganize context; keep tool calls paired with results. Changes are read before the next request.
 To view an image, append a user message with text content and "images": [{{"path": "/path/to/image.png"}}].
-The complete conversation is saved at {transcript}. A runtime meter reports context, tokens, and elapsed time.
-When finished, reply without calling a tool. Explain what was produced and the checks you ran.
+The complete conversation is saved at {transcript}.
 """
 
 
@@ -39,8 +53,10 @@ class Agent:
             self.shell.output_dir = self.config.state_dir / "sessions" / self.session.id / "outputs"
         if hasattr(self.provider, "metrics"):
             self.provider.metrics = {"context_limit": getattr(self.provider, "context_limit", None)}
-        self.system = PROMPT.format(workspace=self.config.workspace, transcript=self.session.path,
-                                    context_path=self.session.context_path)
+        self._usage = None
+        self.system = PROMPT.format(workspace=self.config.workspace)
+        self._paths = SESSION_PATHS.format(transcript=self.session.path,
+                                           context_path=self.session.context_path)
         instructions = self.config.workspace / "AGENTS.md"
         if instructions.is_file():
             self.system += "\nProject instructions (AGENTS.md):\n" + instructions.read_text()
@@ -65,6 +81,7 @@ class Agent:
 
     def reload_skills(self):
         self.skills = discover(getattr(self.config, "skills_dir", None))
+        self._catalog = catalog(self.skills)
         self.reload_mcp()
 
     def reload_mcp(self):
@@ -83,12 +100,100 @@ class Agent:
             text = ("\nMCP servers: " + ", ".join(server.name for server in self.mcp_servers) + ". "
                     "Use `logician mcp tools SERVER [TOOL]` to inspect tools and "
                     "`logician mcp call SERVER TOOL '{\"key\":\"value\"}'` to call one through bash.\n")
-        self.system = self._base_system + text + catalog(self.skills)
+        self.system = self._base_system + self._catalog + text + self._paths
 
     def messages(self):
-        metrics = getattr(self.provider, "metrics", {})
-        meter = "\nRuntime meter (last measured request): " + json.dumps(metrics) if metrics else ""
-        return [{"role": "system", "content": self.system + meter}, *self.session.messages]
+        return [{"role": "system", "content": self.system}, *self.session.messages]
+
+    def _context_size(self):
+        messages = self.session.messages
+        if self._usage:
+            system, model, count, last, tokens = self._usage
+            if (system == self.system and model == getattr(self.provider, "model", None)
+                    and len(messages) >= count and messages[count - 1] is last):
+                return tokens + estimate(messages[count:])
+        return estimate(self.messages())
+
+    async def _auto_compact(self):
+        """Return None if unnecessary, otherwise whether compaction succeeded."""
+        limit = getattr(self.provider, "context_limit", None)
+        if (not limit or not getattr(self.config, "auto_compact", True)
+                or self.session.pending_rollback is not None or len(self.session.groups) < 2
+                or self._context_size() < limit * 0.8):
+            return None
+        older, keep = partition(self.session.groups, limit)
+        if not older:
+            return None
+
+        strategy = getattr(self.config, "compaction_strategy", "summary")
+        model_key = (getattr(self.config, "base_url", None), getattr(self.provider, "model", None))
+        if strategy == "snapcompact" and getattr(self, "_rejected_snapcompact", None) == model_key:
+            strategy = "summary"
+            self.emit("compaction_fallback", message="The active model rejected bitmap context", strategy="summary")
+        self.emit("compacting", strategy=strategy)
+        previous = getattr(self.provider, "metrics", {}).copy()
+        try:
+            if strategy == "snapcompact":
+                try:
+                    receipt = await self._snap_compact(older, keep)
+                except (RuntimeError, ValueError, OSError) as error:
+                    if self.session.context_dirty():
+                        self.emit("compaction_skipped", message="Context edited during bitmap rendering")
+                        self._adopt_context()
+                        return False
+                    self.emit("compaction_fallback", message=str(error), strategy="summary")
+                else:
+                    self.emit("context_compacted", messages=len(older), **receipt)
+                    return True
+            # During long tasks the retained goal can precede the older tool calls.
+            history = older
+            if older[0]["role"] == "assistant" and self.session.messages[0]["role"] == "user":
+                history = [self.session.messages[0], *older]
+            summary = await self._summarize(history, report_usage=True)
+            if self.session.context_dirty():
+                self.emit("compaction_skipped", message="Context edited during summarization")
+                self._adopt_context()
+                return False
+            replacement = {"role": "user", "content": "Previous conversation summary:\n" + summary}
+            if estimate([replacement]) >= estimate(older):
+                self.emit("compaction_skipped", message="Summary did not reduce context")
+                return False
+        except (RuntimeError, ValueError, OSError, httpx2.HTTPError) as error:
+            self.emit("compaction_skipped", message=str(error))
+            return False
+        finally:
+            if hasattr(self.provider, "metrics"):
+                self.provider.metrics = previous
+
+        self.session.compact(summary, keep)
+        self._usage = None
+        self.emit("context_compacted", messages=len(older), strategy="summary")
+        return True
+
+    async def _snap_compact(self, older, keep):
+        if getattr(self.provider, "supports_vision", None) is False:
+            raise ValueError("SnapCompact requires a vision-capable model")
+        if self.session.pending_rollback is not None:
+            raise ValueError("Validate the pending context edit before bitmap compaction")
+        replacement = await asyncio.to_thread(
+            build_archive, older, self.session.state_dir,
+            shape=getattr(self.config, "snapcompact_shape", "auto"),
+            frame_size=getattr(self.config, "snapcompact_frame_size", 1568),
+        )
+        kept = [m for group in self.session.groups if group["id"] in keep for m in group["messages"]]
+        if sum(len(m.get("images", ())) for m in [replacement, *kept]) > MAX_CONTEXT_IMAGES:
+            raise ValueError("SnapCompact would exceed the context image limit")
+        if estimate([replacement]) >= estimate(older):
+            raise ValueError("SnapCompact did not reduce estimated context; use /compact summary")
+        limit = getattr(self.provider, "context_limit", None)
+        if limit and estimate([self.messages()[0], replacement, *kept]) >= limit * .8:
+            raise ValueError("SnapCompact cannot reclaim enough context; use /compact summary")
+        if self.session.context_dirty():
+            raise ValueError("Context edited during bitmap rendering; context was preserved")
+        self.session.compact_message(replacement, keep)
+        self._usage = None
+        return {"strategy": "snapcompact", "changed": True,
+                "frames": sum(image["name"].startswith(FRAME_NAME) for image in replacement["images"])}
 
     def _adopt_context(self, *, preserve=()):
         result = self.session.adopt_context(preserve=preserve)
@@ -130,29 +235,45 @@ class Agent:
 
     async def _run(self):
         started = time.monotonic()
+        skip_compaction = False
         for turn in range(1, self.config.max_turns + 1):
             self.emit("turn", turn=turn)
             self._adopt_context()
             self.before_step()
             self.reload_mcp()
+            if not skip_compaction:
+                compacted = await self._auto_compact()
+                if compacted is not None:
+                    skip_compaction = not compacted
+                    self.before_step()  # Include steering received while summarizing.
             try:
-                message = await self.provider.complete(self.messages(), [TOOL, ASK_TOOL], self.emit)
+                tools = [TOOL, ASK_TOOL] if self.ask.handler is not None else [TOOL]
+                message = await self.provider.complete(self.messages(), tools, self.emit)
             except RequestError as error:
+                bitmap_context = any((m.get("content") or "").startswith(HEADER)
+                                     for m in self.session.messages)
                 if error.status in {400, 413, 422} and self.session.rollback_context():
+                    if bitmap_context:
+                        self._rejected_snapcompact = (getattr(self.config, "base_url", None),
+                                                     getattr(self.provider, "model", None))
                     self.emit("context_rejected", message=str(error))
                     self.session.append([{"role": "user", "content":
-                        "The server rejected your edited context; its prior version has been restored. " + str(error)}])
+                        "The server rejected the active context; its prior version has been restored. " + str(error)}])
                     continue
                 raise
             self.session.accept_context()
             calls = message.get("tool_calls", [])
             transaction = [message]
+            asked = False
             try:
                 for call in calls:
-                    self.emit("tool_start", call_id=call["id"], **call["function"])
                     try:
-                        arguments = json.loads(call["function"]["arguments"])
+                        if asked:
+                            raise ValueError("Skipped after ask_user. Reconsider this call using the question result.")
+                        self.emit("tool_start", call_id=call["id"], **call["function"])
                         name = call["function"]["name"]
+                        asked = name == "ask_user"
+                        arguments = json.loads(call["function"]["arguments"])
                         if name == "bash":
                             result = await self.shell.execute(arguments)
                         elif name == "ask_user":
@@ -173,7 +294,11 @@ class Agent:
                     "inspect the workspace before continuing.",
                 }])
                 raise
+            count = len(self.session.messages) + 1
             self.session.append(transaction)
+            tokens = getattr(self.provider, "metrics", {}).get("context_tokens")
+            self._usage = (self.system, getattr(self.provider, "model", None),
+                           count, message, tokens) if tokens else None
             self._adopt_context(preserve=transaction)
             self.emit("meter", turn=turn, elapsed_seconds=round(time.monotonic() - started, 2),
                       context_characters=len(json.dumps(self.messages())),
@@ -183,14 +308,46 @@ class Agent:
                 return
         raise RuntimeError(f"Stopped after {self.config.max_turns} model turns; session saved")
 
-    async def compact(self):
+    async def compact(self, strategy=None):
+        strategy = strategy or getattr(self.config, "compaction_strategy", "summary")
+        if strategy not in {"summary", "snapcompact"}:
+            raise ValueError("Usage: /compact [summary|snapcompact]")
+        self._adopt_context()
         if not self.session.messages:
-            return
-        request = [*self.messages(), {"role": "user", "content": (
-            "Summarize this conversation for continuation. Preserve the user's goal, constraints, "
-            "decisions, changed files, test evidence, and unresolved problems."
-        )}]
-        response = await self.provider.complete(request, [], lambda *_args, **_kwargs: None)
-        if not response.get("content"):
+            return {"strategy": strategy, "changed": False}
+        if strategy == "snapcompact":
+            older, keep = partition(self.session.groups, getattr(self.provider, "context_limit", None) or 32768)
+            if not older:
+                return {"strategy": strategy, "changed": False}
+            return await self._snap_compact(older, keep)
+        summary = await self._summarize(self.session.messages)
+        if self.session.context_dirty():
+            raise ValueError("Context edited during summarization; context was preserved")
+        self.session.compact(summary)
+        self._usage = None
+        return {"strategy": "summary", "changed": True}
+
+    async def _summarize(self, messages, *, report_usage=False):
+        messages = expand_archives(messages, self.session.state_dir)
+        def on_event(event, **data):
+            if event == "connection" or (report_usage and event == "usage"):
+                self.emit(event, **data)
+
+        instructions = """Summarize this history concisely for continuation. Do not perform the task.
+Use the following Markdown headings in order, omitting empty sections.
+## Objective
+## User constraints
+## Decisions made
+## Files modified
+## Completed work
+## Verification results
+## Remaining work
+## Known problems
+
+Separate user decisions from assumptions. Preserve unanswered questions and dismissals.
+Include exact paths, checks run and their outcomes. Distinguish planned work from completed work."""
+        request = [{"role": "system", "content": self.system}, *messages, {"role": "user", "content": instructions}]
+        response = await self.provider.complete(request, [], on_event)
+        if not (response.get("content") or "").strip():
             raise RuntimeError("Compaction returned an empty summary; context was preserved")
-        self.session.compact(response["content"])
+        return response["content"].strip()

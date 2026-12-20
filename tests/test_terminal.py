@@ -149,7 +149,11 @@ async def test_queued_input_and_interrupt_keep_the_application_alive(tmp_path, m
             await until(lambda: screens and screens[0].app.is_running)
             pipe.send_text("first\n")
             await until(lambda: started == ["first"])
-            pipe.send_text("second\n")
+            await until(lambda: "Steer" in rows(screens[0])[-4])
+            pipe.send_text("second\x1bq")
+            await until(lambda: "Queue" in rows(screens[0])[-4])
+            assert screens[0].input.text == "/queue second"
+            pipe.send_text("\x1bq\n")
             await until(lambda: display.pending == 1)
             await until(lambda: "pending" in rows(screens[0])[-1])
             pipe.send_text("\x03")
@@ -216,9 +220,16 @@ async def test_pending_image_count_and_queued_attachment_are_kept_with_the_sent_
             pipe.send_text("\x1b[200~image.png\x1b[201~")
             await until(lambda: display.pending_images == 1)
             await until(lambda: "1 img" in rows(screens[0])[-1])
-            pipe.send_text("Describe it\n")
+            await until(lambda: "image.png" in rows(screens[0])[-4])
+            pipe.send_text("Describe it\x16")
+            await until(lambda: display.pending_images == 2)
+            pipe.send_text("\x1bx")
+            await until(lambda: display.pending_images == 1)
+            assert screens[0].input.text == "Describe it"
+            pipe.send_text("\n")
             await until(lambda: received)
             assert received[0][0] == "Describe it"
+            assert len(received[0][1]) == 1
             assert received[0][1][0]["width"] == 10
             assert display.pending_images == 0
             pipe.send_text("/exit\n")
@@ -386,7 +397,7 @@ async def test_command_groups_expand_full_logs_with_control_o(tmp_path):
                     result.update(output_path=str(log), truncated=True)
                 display.emit("tool_result", result=result)
             compact = Text.from_ansi(screen.visible_transcript).plain
-            assert "Ran 3 commands · 1 failed" in compact
+            assert "Ran 3 tools · 1 failed" in compact
             assert "FAILURE" in compact and "short preview" not in compact
             assert "middle-output" not in compact
             pipe.send_text("\x0f")
@@ -421,7 +432,7 @@ def test_resumed_history_groups_commands_and_keeps_failures_visible(tmp_path):
         display = Display(interactive=True)
         display.screen, display.console = screen, screen.console
         display.welcome(agent)
-        assert "Ran 2 commands · 1 failed" in screen.visible_transcript
+        assert "Ran 2 tools · 1 failed" in screen.visible_transcript
         assert "failure details" in screen.visible_transcript
         assert "success details" not in screen.visible_transcript
         screen.set_expanded_tools(True)
@@ -429,3 +440,75 @@ def test_resumed_history_groups_commands_and_keeps_failures_visible(tmp_path):
         screen.begin_command("unfinished")
         screen.interrupt_command()
         assert "Command interrupted" in screen.visible_transcript
+
+
+async def test_wheel_scrolls_transcript_without_recalling_history(tmp_path):
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=ResizableOutput())
+        screen.input.buffer.history.append_string("previous prompt")
+        for index in range(80):
+            screen.console.print(f"line {index}")
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: rows(screen) and "line 79" in "\n".join(rows(screen)))
+            assert screen.app.mouse_support()
+            bottom = screen.output.vertical_scroll
+            pipe.send_text("\x1b[<64;5;4M")
+            await until(lambda: screen.output.vertical_scroll == bottom - 3)
+            assert not screen.input.text
+            assert "line 79" not in "\n".join(rows(screen))
+            pipe.send_text("draft")
+            await until(lambda: screen.input.text == "draft")
+            pipe.send_text("\x1b[<64;5;23M")
+            await until(lambda: screen.output.vertical_scroll == bottom - 6)
+            screen.console.print("line 80")
+            await until(lambda: screen.scroll_offset == 7)
+            assert screen.output.vertical_scroll == bottom - 6
+            pipe.send_text("\x1b[<65;5;4M" * 3)
+            await until(lambda: "line 80" in "\n".join(rows(screen)))
+            assert screen.scroll_offset == 0
+            assert screen.input.text == "draft"
+            pipe.send_text("\x01\x0b\x1b[A")
+            await until(lambda: screen.input.text == "previous prompt")
+        finally:
+            if not screen.app.is_done:
+                screen.app.exit()
+            await app
+
+
+async def test_composer_queue_toggle_and_compact_layout(tmp_path):
+    output = ResizableOutput()
+    submitted = []
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, submitted.append, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=output)
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: "Ask Logician…" in "\n".join(rows(screen)))
+            screen.set_theme("light")
+            pipe.send_text("x" * 80 + "\x1b\r")
+            await until(lambda: "Line 2/2" in "\n".join(rows(screen)))
+            assert rows(screen)[-4].startswith("   xxx")
+            assert rows(screen)[-3].rstrip() == ""
+            pipe.send_text("\x03")
+            await until(lambda: "Ask Logician…" in "\n".join(rows(screen)))
+            pipe.send_text('Read @"my folder/file.py"\x1b\rplease\x02\x1bq')
+            await until(lambda: "Line 2/2" in "\n".join(rows(screen)))
+            assert rows(screen)[-3].startswith("   please")
+            assert rows(screen)[-4].startswith(" ❯ /queue ")
+            draft = 'Read @"my folder/file.py"\nplease'
+            assert screen.input.text == "/queue " + draft
+            pipe.send_text("\x1bq")
+            await until(lambda: screen.input.text == draft)
+            assert screen.input.buffer.cursor_position == len(draft) - 1
+            output.size = Size(rows=5, columns=32)
+            screen.app._on_resize()
+            await until(lambda: "please" in "\n".join(rows(screen)))
+            assert "Alt+Enter" not in "\n".join(rows(screen))
+            pipe.send_text("\r")
+            await until(lambda: submitted)
+            assert submitted == [draft]
+        finally:
+            screen.app.exit()
+            await app

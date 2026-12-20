@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import os
 import tempfile
 from dataclasses import dataclass
@@ -11,7 +12,10 @@ DEFAULTS = {
     "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
     "base_url": "http://100.102.123.74:8080/v1",
     "theme": "auto", "max_turns": 100, "checkpoints": True,
-    "bash_timeout_s": 120, "show_thinking": True,
+    "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
+    "compaction_strategy": "summary",
+    "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
+    "request_max_retries": 2, "retry_budget_s": 30, "stream_idle_timeout_s": 120,
 }
 EFFORTS = ("default", "none", "low", "medium", "high", "xhigh", "max")
 
@@ -32,13 +36,27 @@ def validate(data):
             raise ValueError(f"{key} must be positive (an integer)")
     if data.get("bash_timeout_s", 120) > 86400:
         raise ValueError("bash_timeout_s must not exceed 86400")
-    for key in ("checkpoints", "show_thinking", "no_skills"):
+    retries = data.get("request_max_retries", 2)
+    if type(retries) is not int or not 0 <= retries <= 20:
+        raise ValueError("request_max_retries must be an integer from 0 to 20")
+    for key, minimum in (("retry_budget_s", 0), ("stream_idle_timeout_s", 0.01)):
+        value = data.get(key, DEFAULTS[key])
+        if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= 86400:
+            raise ValueError(f"{key} must be a finite number from {minimum} to 86400")
+    for key in ("checkpoints", "show_thinking", "auto_compact", "no_skills"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
     if data.get("theme", "auto") not in ("auto", "dark", "light"):
         raise ValueError("theme must be auto, dark or light")
     if data.get("reasoning_effort") not in (None, *EFFORTS):
         raise ValueError("Unsupported reasoning_effort")
+    if data.get("compaction_strategy", "summary") not in ("summary", "snapcompact"):
+        raise ValueError("compaction_strategy must be summary or snapcompact")
+    if data.get("snapcompact_shape", "auto") not in ("auto", "8on22-bw", "8on16-bw", "11on16-bw", "cjk16-bw"):
+        raise ValueError("Unsupported snapcompact_shape")
+    size = data.get("snapcompact_frame_size", 1568)
+    if type(size) is not int or not 64 <= size <= 2576:
+        raise ValueError("snapcompact_frame_size must be an integer from 64 to 2576")
     if "mcp_servers" in data and not isinstance(data["mcp_servers"], dict):
         raise ValueError("mcp_servers must be an object")
     return data
@@ -120,6 +138,13 @@ class Config:
     bash_timeout_s: int = 120
     reasoning_effort: str | None = None
     show_thinking: bool = True
+    auto_compact: bool = True
+    compaction_strategy: str = "summary"
+    snapcompact_shape: str = "auto"
+    snapcompact_frame_size: int = 1568
+    request_max_retries: int = 2
+    retry_budget_s: float = 30
+    stream_idle_timeout_s: float = 120
 
     @classmethod
     def load(cls, args):
@@ -159,4 +184,11 @@ class Config:
         return cls(model, base_url, os.getenv(data.get("api_key_env", "OPENAI_API_KEY"), "local"),
                    workspace, state_dir, max_turns, mcp_config,
                    None if no_skills else Path(skills_dir).expanduser().resolve(), context_window,
-                   checkpoints, config_path, theme, timeout, effort, data.get("show_thinking", True))
+                   checkpoints, config_path, theme, timeout, effort, data.get("show_thinking", True),
+                   auto_compact=data.get("auto_compact", True),
+                   compaction_strategy=data.get("compaction_strategy", "summary"),
+                   snapcompact_shape=data.get("snapcompact_shape", "auto"),
+                   snapcompact_frame_size=data.get("snapcompact_frame_size", 1568),
+                   request_max_retries=data.get("request_max_retries", 2),
+                   retry_budget_s=data.get("retry_budget_s", 30),
+                   stream_idle_timeout_s=data.get("stream_idle_timeout_s", 120))

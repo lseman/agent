@@ -7,16 +7,20 @@ name = "logician"
 version = "0.1.0"
 description = "A small terminal coding agent"
 requires-python = ">=3.12"
-dependencies = ["httpx2>=2.18,<3", "prompt-toolkit>=3,<4", "rich>=13,<15", "mcp>=2.3,<3", "pillow>=12,<13"]
+dependencies = ["httpx2>=2.18,<3", "prompt-toolkit>=3,<4", "rich>=13,<15", "pillow>=12,<13", "regex>=2024.11.6,<2027"]
 
 [project.scripts]
 logician = "logician.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9", "mcp>=2.3,<3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+logician = ["_snapcompact_rules.json", "_snapcompact_native/Cargo.toml", "_snapcompact_native/Cargo.lock", "_snapcompact_native/LICENSE.upstream", "_snapcompact_native/UPSTREAM.json", "_snapcompact_native/src/*.rs", "_snapcompact_native/data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

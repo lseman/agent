@@ -1,0 +1,129 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Logician · Task review concept</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101317;color:#e5ebf2;font:15px/1.6 system-ui;color-scheme:dark;--line:#2a3039;--blue:#8bc7ff;--green:#78dbaf}
+header,footer,.row,nav{display:flex;align-items:center;gap:14px}header,footer{padding:0 24px;background:#14181e}header{height:60px;border-bottom:1px solid var(--line)}footer{height:38px;border-top:1px solid var(--line);font-size:12px;color:#abb7c6}svg{width:31px}strong{font-size:18px;letter-spacing:-.5px}small,.muted{color:#a4b0bf}small{font-size:13px}.end{margin-left:auto}button,textarea{font:inherit;color:inherit}button,summary{cursor:pointer}button{font-size:13px;border:1px solid #39424e;background:#202630;border-radius:8px;padding:7px 13px}button:hover,summary:hover{color:white;background:#293340}button[aria-pressed=true]{background:#203449;color:var(--blue);border-color:#335271}
+main{display:grid;grid-template-columns:54% 46%;height:calc(100dvh - 98px)}article,aside{min-width:0;display:flex;flex-direction:column}aside{background:#15191f;border-left:1px solid var(--line);padding:24px;overflow:auto}article{padding:0 clamp(20px,4vw,90px)}section{overflow:auto;flex:1;padding:32px 0 12px}h1{font-size:25px;letter-spacing:-.8px;margin:5px 0 22px}h2{font-size:17px;margin:0}p{margin:10px 0 22px}.prompt{background:#1b2530;border-left:3px solid #6bb5f8;padding:14px 18px;border-radius:0 10px 10px 0;margin-bottom:24px}details{padding:10px 0;color:#b9c6d6;font-size:14px}summary{padding:4px;border-radius:5px}code,pre{font:13px/1.85 monospace}code{color:var(--blue)}pre{overflow:auto;background:#0e1217;padding:14px;border-radius:8px}.pass{color:var(--green)}.minus{color:#ff9e9e}.label{color:var(--blue);font-size:11px;font-weight:700;letter-spacing:1.6px}
+form{padding:14px;border:1px solid #46556a;border-radius:14px;margin:18px 0 24px;background:#181e25}textarea{display:block;width:100%;resize:none;background:none;border:none;font-size:15px}form:focus-within{border-color:var(--blue)}.primary{background:var(--blue);color:#0a243c;font-weight:600;border:none}nav{margin:22px 0 12px;gap:6px;flex-wrap:wrap}nav button{background:none;border-color:transparent}#detail{border:1px solid var(--line);border-radius:10px;overflow:hidden;flex:none}#detail pre{margin:0;border-radius:0;padding:14px 0}pre span{display:block;padding:0 14px;min-width:max-content}pre .pass{background:#153029}pre .minus{background:#361f27}.bar{padding:12px;background:#1d232b;font-size:13px}.note{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}body.clean main{grid-template-columns:1fr}body.clean aside{display:none}body.clean article{width:min(900px,100%);margin:auto}
+@media(max-width:850px){main{display:block;height:auto}aside{border:0;padding:20px}header,footer{padding:0 12px;gap:8px}.wide{display:none}section{overflow:visible;padding-top:18px}h1{font-size:22px}article{margin:auto}footer{height:auto;padding:12px}nav button{padding:6px}form .row{flex-wrap:wrap}}
+</style>
+<header>
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 320 320"
+     role="img"
+     aria-labelledby="title desc">
+  <title id="title">Logician dark icon</title>
+  <desc id="desc">A stylized lowercase L integrated with a logarithmic graph, optimized for dark backgrounds.</desc>
+
+  <defs>
+    <linearGradient id="logCurve" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#58A6FF"/>
+      <stop offset="100%" stop-color="#79C0FF"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(20 20)">
+    <path d="M30 238 V28 M30 238 H268"
+          fill="none"
+          stroke="#8C959F"
+          stroke-width="5"
+          stroke-linecap="round"/>
+    <path d="M22 40 L30 28 L38 40 M256 230 L268 238 L256 246"
+          fill="none"
+          stroke="#8C959F"
+          stroke-width="5"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+    <g stroke="#8C959F" stroke-width="4" stroke-linecap="round">
+      <path d="M24 178 H36"/>
+      <path d="M24 118 H36"/>
+      <path d="M24 58 H36"/>
+      <path d="M92 232 V244"/>
+      <path d="M154 232 V244"/>
+      <path d="M216 232 V244"/>
+    </g>
+
+    <path fill="#F0F6FC"
+          d="M68 44
+             C68 34 76 26 86 26
+             H108
+             V188
+             C108 202 116 210 130 210
+             H232
+             C242 210 250 218 250 228
+             V234
+             H120
+             C88 234 68 214 68 184
+             Z"/>
+
+    <path d="M70 258
+             C77 220 90 190 108 168
+             C132 139 163 118 198 105
+             C224 96 248 91 276 88"
+          fill="none"
+          stroke="url(#logCurve)"
+          stroke-width="11"
+          stroke-linecap="round"/>
+  </g>
+</svg>
+<strong>Logician</strong><small class="wide">/　logician　 /　main</small><small class="end">Demo</small><button id="toggle" aria-pressed="true">Changes</button></header>
+<main><article><section id="thread">
+<div class="label">TASK 04　 /　 <span class="pass">COMPLETE</span></div>
+<h1>Handle empty parser fields</h1>
+<div class="prompt">Fix the parser so empty fields return None. Keep whitespace in quoted values and run the parser tests.</div>
+<details><summary>Inspected 2 files　·　Edited 2 files　·　2.4s</summary>
+<pre>Read  src/parser.py
+Read  tests/test_parser.py
+Edit  src/parser.py
+Edit  tests/test_parser.py</pre></details>
+<details><summary class="pass">✓　18 tests passed　·　0.24s</summary><pre>$ python -m pytest tests/test_parser.py -q
+.................. [100%]
+18 passed in 0.24s</pre></details>
+<br><b>Empty fields now return <code>None</code>.</b>
+<p>The parser checks for an empty string before removing quotes. A quoted space stays a space, and a quoted empty string stays an empty string.</p>
+<small>Only the parser tests ran. The full suite is still unchecked.</small>
+</section>
+<form><textarea aria-label="Follow-up draft" placeholder="Ask a follow-up…" rows="2"></textarea><div class="row"><small>Qwen4 35B　·　Draft only</small><button class="end primary" type="button" id="suggest">Draft full test run ↑</button></div></form>
+</article>
+<aside><div class="row"><h2>Changes</h2><small>2 files</small><small class="end"><span class="pass">+7</span>　<span class="minus">−1</span></small></div>
+<nav aria-label="Review files"><button aria-pressed="true">parser.py</button><button aria-pressed="false">test_parser.py</button><button aria-pressed="false">Tests</button></nav>
+<div id="detail" aria-live="polite"></div>
+<details class="note"><summary>Preview undo</summary><p>Restore both files to their state before task 04. Keep earlier workspace edits. If either file has changed since this task, stop and show the conflict.</p><small>Preview only. No files will be restored.</small></details>
+</aside></main>
+<footer><span class="pass">●　Ready</span><span class="wide">Context 12.8k / 500k</span><span class="end">Sample session　·　No agent connected</span></footer>
+<script>
+const views=[
+['src/parser.py',[
+'  11  def parse_field(value: str) -> str | None:',
+'- 12      return unquote(value)',
+'+ 12      if value == "":',
+'+ 13          return None',
+'+ 14      return unquote(value)']],
+['tests/test_parser.py',[
+'+ 30  def test_empty_fields():',
+'+ 31      assert parse_field(\'\') is None',
+'+ 32      assert parse_field(\'" "\') == \' \'',
+'+ 33      assert parse_field(\'""\') == \'\'']],
+['Parser tests · exit 0',['$ python -m pytest tests/test_parser.py -q','.................. [100%]','18 passed in 0.24s']]];
+const tabs=[...document.querySelectorAll('nav button')];
+function select(i){
+ tabs.forEach((tab,j)=>tab.setAttribute('aria-pressed',i===j));
+ const [title,lines]=views[i];
+ const bar=document.createElement('div'),pre=document.createElement('pre');
+ bar.className='bar';bar.textContent=title;
+ for(const line of lines){
+  const span=document.createElement('span');
+  span.textContent=line;
+  span.className=line.startsWith('+')?'pass':line.startsWith('-')?'minus':'';
+  pre.append(span);
+ }
+ document.querySelector('#detail').replaceChildren(bar,pre);
+}
+tabs.forEach((tab,i)=>tab.onclick=()=>select(i));select(0);
+const toggle=document.querySelector('#toggle');
+toggle.onclick=()=>toggle.setAttribute('aria-pressed',!document.body.classList.toggle('clean'));
+document.querySelector('#suggest').onclick=()=>{
+ const draft=document.querySelector('textarea');
+ draft.value+=(draft.value?'\n':'')+'Run the full test suite and report any failures.';
+ draft.focus();
+};
+</script></html>

@@ -21,7 +21,7 @@ def records(path):
 
 
 class Session:
-    def __init__(self, state_dir: Path, workspace: Path, session_id: str | None = None):
+    def __init__(self, state_dir: Path, workspace: Path, session_id: str | None = None, *, trash=False):
         self.state_dir, self.workspace = state_dir, workspace
         self.id = session_id or uuid4().hex
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", self.id):
@@ -43,6 +43,8 @@ class Session:
         self.messages, self.groups = [], []
         self.name, self._next_id = "", 1
         try:
+            if self.path.with_suffix(".trash").exists() != trash:
+                raise ValueError("Session has moved. Check /sessions and its Trash view.")
             self._file.seek(0)
             data = self._file.read()
             end = data.rfind(b"\n") + 1
@@ -120,6 +122,15 @@ class Session:
             {"role": "user", "content": "Previous conversation summary:\n" + summary},
         ]}
         self.set_context([summary_group, *kept])
+
+    def compact_message(self, message, keep_ids=()):
+        """Commit a validated archive; retain rollback until a provider accepts it."""
+        if self.pending_rollback is not None:
+            raise ValueError("Validate the pending context edit before bitmap compaction")
+        messages = editable.parse(json.dumps([message]).encode(), self.state_dir, self.workspace)
+        kept = [group for group in self.groups if group["id"] in keep_ids]
+        group = {"id": self._next_id, "messages": messages}
+        self.set_context([group, *kept], rollback_groups=copy.deepcopy(self.groups))
 
     def rename(self, name):
         name = " ".join(name.split())
@@ -209,20 +220,54 @@ class Session:
         self.set_context(groups)
         return True
 
+    def set_trashed(self, value):
+        # The open journal holds the exclusive lock. Keep paths stable for forks.
+        marker = self.path.with_suffix(".trash")
+        if value:
+            marker.touch(mode=0o600, exist_ok=False)
+        else:
+            marker.unlink()
+
     @staticmethod
-    def list(state_dir, workspace, query=""):
-        found = []
+    def catalog(state_dir, workspace, *, trash=False, searchable=False):
         for path in (state_dir / "sessions").glob("*.jsonl"):
             try:
+                if path.with_suffix(".trash").exists() != trash:
+                    continue
                 saved = records(path)
                 if not saved or saved[0].get("workspace") != str(workspace):
                     continue
-                if query and query.casefold() not in json.dumps(saved, ensure_ascii=False).casefold():
-                    continue
                 name = next((r["name"] for r in reversed(saved) if "name" in r), path.stem)
-                found.append({"id": path.stem, "name": name, "updated": saved[-1].get("at", "")})
-            except (OSError, ValueError, KeyError):
+                activity = next((r["at"] for r in reversed(saved)
+                                 if r["type"] in {"messages", "context", "reset"}), "")
+                item = {"id": path.stem, "name": name, "updated": saved[-1].get("at", ""),
+                        "activity": activity}
+                if searchable:
+                    item["search"] = path.stem.casefold() + " " + json.dumps(
+                        saved, ensure_ascii=False).casefold()
+                    for record in reversed(saved):
+                        for msg in reversed(record.get("messages", record.get("introduced", []))):
+                            role = msg["role"]
+                            if role in {"user", "assistant"} and msg.get("content") and role not in item:
+                                item[role] = " ".join(str(msg["content"])[:800].split())
+                        if "user" in item and "assistant" in item:
+                            break
+                yield item
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
+
+    @staticmethod
+    def latest(state_dir, workspace):
+        latest = max(Session.catalog(state_dir, workspace), key=lambda item: item["activity"], default=None)
+        if not latest or not latest["activity"]:
+            raise ValueError("No previous conversation in this workspace. Start one with logician.")
+        return latest["id"]
+
+    @staticmethod
+    def list(state_dir, workspace, query=""):
+        items = Session.catalog(state_dir, workspace, searchable=bool(query))
+        found = [{key: item[key] for key in ("id", "name", "updated")} for item in items
+                 if not query or query.casefold() in item["search"]]
         return sorted(found, key=lambda item: item["updated"], reverse=True)
 
     def close(self):

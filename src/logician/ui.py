@@ -9,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 
 from prompt_toolkit.application import set_app
-from prompt_toolkit.shortcuts import radiolist_dialog
 from rich import box
 from rich.console import Console, Group
 from rich.live import Live
@@ -27,7 +26,6 @@ from .config import Settings, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .themes import resolve as resolve_theme
-from .themes import style as theme_style
 
 COMMANDS = {
     "/model": "Choose and save a model: /model [NAME]",
@@ -47,7 +45,7 @@ COMMANDS = {
     "/open": "Open a file in EDITOR: /open PATH[:LINE]",
     "/context": "Open the editable context file in EDITOR",
     "/queue": "Queue a separate follow-up: /queue MESSAGE",
-    "/compact": "Summarize context, keeping the full journal",
+    "/compact": "Compact context: /compact [summary|snapcompact] (vision required for bitmap)",
     "/tools": "Toggle full command output",
     "/status": "Connection, session, and usage",
     "/mcp": "MCP servers and available tools",
@@ -201,16 +199,15 @@ class Display:
         self.model = agent.config.model
         self.context_limit = getattr(agent.provider, "context_limit", None) if hasattr(agent, "provider") else None
         self.context_characters = len(json.dumps(agent.messages()))
-        details = Table.grid(padding=(0, 2), expand=True)
+        accent = "#135fa6" if resolve_theme(self.theme) == "light" else "#85c5ff"
+        self.console.print(Text("╰╱  L O G I C I A N", style=f"bold {accent}"))
+        details = Table.grid(padding=(0, 2))
         details.add_column(style="dim", no_wrap=True)
         details.add_column()
-        details.add_row("model", Text(self.model))
-        details.add_row("workspace", Text(str(agent.config.workspace)))
-        details.add_row("session", Text(agent.session.id))
-        self.console.print(Panel(
-            details, title="[bold cyan]L O G I C I A N[/]", subtitle="[dim]a shell, a model, a conversation[/]",
-            border_style="cyan", box=box.ROUNDED, padding=(1, 2),
-        ))
+        details.add_row("Workspace", Text(str(agent.config.workspace), style="bold"))
+        details.add_row("Model", Text(self.model))
+        details.add_row("Session", Text(agent.session.id))
+        self.console.print(Padding(details, (0, 0, 0, 2)))
         self.console.print("  /help for commands · Ctrl+C interrupts · Ctrl+D exits", style="dim")
         servers = getattr(agent, "mcp_servers", [])
         if servers:
@@ -265,9 +262,11 @@ class Display:
             table.add_row(command, description)
         table.add_row("!command / !!command", "Run shell; share output with next message / keep private")
         table.add_row("Enter / Alt+Enter", "Send or steer at next step / insert a new line")
+        table.add_row("Alt+Q", "Toggle /queue on a message draft")
         table.add_row("↑ on empty input", "Take back the last pending message")
         table.add_row("@path", "Complete a file or directory reference")
         table.add_row("Ctrl+V / drop image", "Add an image to this message")
+        table.add_row("Alt+X", "Remove the last draft image")
         table.add_row("Alt+Backspace on empty input", "Clear draft images")
         table.add_row("Ctrl+G / Ctrl+X Ctrl+E", "Edit draft in VISUAL or EDITOR")
         table.add_row("↑ ↓ / Ctrl+R", "History / search history")
@@ -331,6 +330,60 @@ class Display:
     def emit(self, event, **data):
         if self.jsonl:
             print(json.dumps({"version": 1, "type": event, **data}, ensure_ascii=False), flush=True)
+            return
+        if event == "connection":
+            state = data["state"]
+            attempt = f"attempt {data['attempt']}/{data['max_attempts']}"
+            if state == "retrying":
+                label = f"{data['reason']} · retrying in {data['delay_seconds']:g}s · {attempt}"
+            elif state == "connecting":
+                label = f"Connecting to model · {attempt}"
+            else:
+                label = "Waiting for model response"
+            if self.interactive:
+                self.state = state
+                self._start(Spinner("dots", text=label + " · Ctrl+C to cancel", style="cyan"),
+                            "connection", transient=True)
+                if self.screen:
+                    self.screen.invalidate()
+            else:
+                self.console.print(Text(label, style="dim"))
+            return
+        if event == "compacting":
+            if self.interactive:
+                self.state = "compacting"
+                label = ("Rendering older context…" if data.get("strategy") == "snapcompact"
+                         else "Summarizing older context…")
+                self._start(Spinner("dots", text=label, style="cyan"),
+                            "thinking", transient=True)
+            else:
+                self.console.print("Compacting older context…", style="dim")
+            return
+        if event == "compaction_fallback":
+            if self.interactive:
+                self._stop()
+            self.console.print(Text("SnapCompact unavailable: " + data["message"]
+                                    + " · Using text summarization.", style="yellow"))
+            if self.interactive:
+                self._start(Spinner("dots", text="Summarizing older context…", style="cyan"),
+                            "thinking", transient=True)
+            return
+        if event in {"context_compacted", "compaction_skipped"}:
+            if self.interactive:
+                self._stop()
+            if event == "context_compacted":
+                if data.get("strategy") == "snapcompact":
+                    label = f"Archived {data['messages']} older messages · {data['frames']} bitmap pages"
+                else:
+                    label = f"Summarized {data['messages']} older messages"
+                self.context_tokens = None
+                self.console.print(Text(label, style="dim"))
+            else:
+                self.console.print(Text("Summary skipped · " + data["message"], style="yellow"))
+            if self.interactive:
+                self.state = "thinking"
+                self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
+                            "thinking", transient=True)
             return
         if self.interactive:
             self._emit_terminal(event, data)
@@ -483,6 +536,14 @@ async def interactive(agent, display):
     def exit_screen():
         screen.app.exit()
 
+    def can_steer():
+        return running_task and all(item[2] for item in queue)
+
+    def delivery():
+        if can_steer():
+            return "Steer"
+        return "Queue" if queue or (active and not active.done()) else "Send"
+
     def submit(text):
         if drop_images(text):
             return
@@ -551,7 +612,7 @@ async def interactive(agent, display):
                 screen.set_hidden("tool", text.endswith(" hide"))
         elif text == "/queue":
             display.console.print("Usage: /queue MESSAGE", style="dim")
-        elif (text.startswith("/") and text != "/compact" and not text.startswith("/skill ")
+        elif (text.startswith("/") and text.partition(" ")[0] != "/compact" and not text.startswith("/skill ")
               and text.partition(" ")[0] not in QUEUED and not text.startswith("/queue ")):
             display.console.print("Unknown command. Use /help.", style="red")
         else:
@@ -559,13 +620,12 @@ async def interactive(agent, display):
             if follow_up:
                 text = text[7:].strip()
             attached = []
-            if not text.startswith("!") and text != "/compact" and text.partition(" ")[0] not in QUEUED:
+            if not text.startswith("!") and text.partition(" ")[0] != "/compact" and text.partition(" ")[0] not in QUEUED:
                 attached = list(pending_images)
                 pending_images.clear()
                 display.pending_images = 0
-            steering = (running_task and not text.startswith("!") and not follow_up and text != "/compact"
-                        and text.partition(" ")[0] not in QUEUED
-                        and all(item[2] for item in queue))
+            steering = (can_steer() and not text.startswith("!") and not follow_up
+                        and text.partition(" ")[0] != "/compact" and text.partition(" ")[0] not in QUEUED)
             queue.append((text, attached, steering))
             display.pending = len(queue)
             wake.set()
@@ -579,17 +639,25 @@ async def interactive(agent, display):
             if agent.session.id != previous:
                 pending_images.clear()
                 display.pending_images = 0
-        elif text == "/compact":
+        elif text.partition(" ")[0] == "/compact":
             display.state = "compacting"
-            display._start(Spinner("dots", text="Summarizing context…", style="cyan"),
+            display._start(Spinner("dots", text="Compacting context…", style="cyan"),
                            "thinking", transient=True)
             try:
-                await agent.compact()
+                strategy = text.partition(" ")[2].strip()
+                receipt = await agent.compact(strategy) if strategy else await agent.compact()
             finally:
                 display.close()
             display.context_characters = len(json.dumps(agent.messages()))
+            display.context_tokens = None
             display.state = "ready"
-            display.console.print("Context summarized; full journal preserved.", style="dim")
+            if receipt and not receipt["changed"]:
+                label = "No older context to compact; recent exchanges were kept."
+            elif receipt and receipt["strategy"] == "snapcompact":
+                label = f"Context archived as {receipt['frames']} bitmap pages; full journal preserved."
+            else:
+                label = "Context summarized; full journal preserved."
+            display.console.print(label, style="dim")
         else:
             display.console.print(Text("\n❯ " + text + "\n", style="bold cyan"))
             commands.flush_shell()
@@ -690,6 +758,12 @@ async def interactive(agent, display):
             return False
         return True
 
+    def remove_image():
+        if pending_images:
+            pending_images.pop()
+            display.pending_images = len(pending_images)
+            screen.invalidate()
+
     def clear_images():
         pending_images.clear()
         display.pending_images = 0
@@ -703,13 +777,14 @@ async def interactive(agent, display):
             if total > 1:
                 title += f" ({index} of {total})"
             values = [(choice["value"],
-                       Text.assemble(choice["label"], ("  ·  " + choice["description"], "dim")
-                                     if choice["description"] else ""))
+                       [("", choice["label"])] +
+                       ([("class:status-muted", "  ·  " + choice["description"])]
+                        if choice["description"] else []))
                       for choice in item["choices"]]
-            answer = await radiolist_dialog(
-                title=title, text=item["question"] + "\n\nChoose an option; Esc dismisses.",
-                values=values, style=theme_style(getattr(agent.config, "theme", "auto")),
-            ).run_async()
+            answer = await screen.choose(
+                title=title, text=item["question"],
+                values=values,
+            )
             if answer is None:
                 return None
             answers[item["id"]] = answer
@@ -718,6 +793,7 @@ async def interactive(agent, display):
     screen = TerminalScreen(agent.config.state_dir, display.footer, COMMANDS,
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
+                            delivery=delivery, attachments=pending_images, remove_image=remove_image,
                             clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"))
     previous_before_step = getattr(agent, "before_step", None)
     agent.before_step = consume_steering

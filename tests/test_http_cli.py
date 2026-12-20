@@ -135,7 +135,7 @@ def test_cli_routes_model_tool_call_to_real_mcp_server(tmp_path):
     assert result.returncode == 0, result.stderr + result.stdout
     events = [json.loads(line) for line in result.stdout.splitlines()]
     assert not any(e["type"] == "mcp_status" for e in events)
-    assert all([t["function"]["name"] for t in request["tools"]] == ["bash", "ask_user"] for request in requests)
+    assert all([t["function"]["name"] for t in request["tools"]] == ["bash"] for request in requests)
     receipt = json.loads(json.loads(requests[2]["messages"][-1]["content"])["output"])
     assert receipt["structured_content"]["sum"] == 15
     assert "search_tools" not in requests[0]["messages"][0]["content"]
@@ -199,3 +199,18 @@ def test_mcp_image_results_reach_model_as_visual_observations(tmp_path):
     receipt = json.loads(json.loads(next(m for m in reversed(messages) if m["role"] == "tool")["content"])["output"])
     assert receipt["images"][0]["width"] == 16
     assert Path(receipt["images"][0]["path"]).is_file()
+
+
+def test_pipe_and_continue(tmp_path):
+    with endpoint([[({"content": "first"}, "stop")], [({"content": "second"}, "stop")]]) as (url, requests):
+        first = invoke(tmp_path, url)
+        assert first.returncode == 0
+        result = subprocess.run([
+            sys.executable, "-m", "logician", "--base-url", url, "--workspace", str(tmp_path),
+            "--state-dir", str(tmp_path / "state"), "-c", "-p", "-", "--jsonl",
+        ], check=False, input="Review this diff\n+ hello\n", text=True, capture_output=True, cwd=tmp_path, timeout=10)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert requests[1]["messages"][-2]["content"] == "first"
+        assert "Review this diff\n+ hello" in requests[1]["messages"][-1]["content"]
+        assert json.loads(first.stdout.splitlines()[0])["session_id"] == json.loads(
+            result.stdout.splitlines()[0])["session_id"]

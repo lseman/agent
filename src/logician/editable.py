@@ -3,7 +3,7 @@
 import copy
 import json
 
-from .images import MAX_CONTEXT_IMAGES, ImageStore
+from .images import ARCHIVE_NAME, MAX_BATCH_IMAGES, MAX_CONTEXT_IMAGES, ImageStore
 
 MAX_CONTEXT_BYTES = 16 * 1024 * 1024
 
@@ -32,7 +32,8 @@ def parse(raw, state_dir, workspace):
         if "images" in message:
             if role != "user":
                 raise ValueError("Images must belong to a user observation")
-            message["images"] = store.normalize(message["images"], workspace)
+            limit = MAX_CONTEXT_IMAGES if message.get("name") == ARCHIVE_NAME else MAX_BATCH_IMAGES
+            message["images"] = store.normalize(message["images"], workspace, limit=limit)
             image_count += len(message["images"])
             if image_count > MAX_CONTEXT_IMAGES:
                 raise ValueError("Active context may contain at most 16 images")

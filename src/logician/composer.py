@@ -1,5 +1,6 @@
 """A small multiline composer with persistent history and slash completion."""
 
+import asyncio
 import io
 import re
 import time
@@ -9,17 +10,30 @@ from pathlib import Path
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.data_structures import Point
+from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition, has_focus, to_filter
-from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import FileHistory
-from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding import ConditionalKeyBindings, KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import Float, FloatContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    DynamicContainer,
+    Float,
+    FloatContainer,
+    HSplit,
+    Layout,
+    VSplit,
+    Window,
+)
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
+from prompt_toolkit.lexers import Lexer
+from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from prompt_toolkit.utils import get_cwidth
-from prompt_toolkit.widgets import SearchToolbar, TextArea
+from prompt_toolkit.widgets import Button, Label, RadioList, SearchToolbar, TextArea
 from rich.console import Console
 from rich.text import Text
 
@@ -34,6 +48,19 @@ def compact_count(value):
     return str(value)
 
 
+def fit_label(text, width):
+    """Clip display labels by terminal cells without changing the underlying draft."""
+    text = "".join(c for c in text if c.isprintable())
+    if get_cwidth(text) <= width:
+        return text
+    used = 0
+    for index, char in enumerate(text):
+        used += get_cwidth(char)
+        if used >= width:
+            return text[:index] + "…" if width else ""
+    return text
+
+
 def status_bar(state, model, context, input_tokens, output_tokens, elapsed, width=None, *,
                context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None):
     """Measured request context when available; secondary details yield on narrow terminals."""
@@ -43,9 +70,7 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
     color = "status-ready" if base == "ready" else "status-busy"
     left = [(f"class:{color}", " ● "), ("class:status-model", state.capitalize())]
     name = model.rsplit("/", 1)[-1].split(":", 1)[0].removesuffix("-GGUF")
-    name = "".join(character for character in name if character.isprintable())
-    if get_cwidth(name) > 24:
-        name = name[:21] + "…"
+    name = fit_label(name, 24)
     if context_tokens is None and context_limit:
         context_text = "?/" + compact_count(context_limit) + " ctx"
     elif context_tokens is None:
@@ -55,48 +80,46 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
         if context_limit:
             context_text += "/" + compact_count(context_limit)
         context_text += " ctx"
-    groups = [
-        (2, [("class:status-model", name)]),
-        (0, [("class:status-value", context_text)]),
-        (1, [("class:status-value", f"↑{compact_count(input_tokens)} ↓{compact_count(output_tokens)} tok")]),
-    ]
-    if tokens_per_second is not None:
-        groups.append((3, [("class:status-value", f"{tokens_per_second:.1f} tok/s")]))
-    if cached_tokens is not None:
-        groups.append((4, [("class:status-muted", f"{compact_count(cached_tokens)} cached")]))
-    if elapsed:
-        groups.append((5, [("class:status-muted", f"{elapsed:.1f}s")]))
-    hint = [("class:status-hint", "/ help ")]
+    near_limit = context_limit and context_tokens is not None and context_tokens >= .8 * context_limit
+    context_style = "class:status-busy" if near_limit else "class:status-value"
+    right = [(context_style, context_text)]
+    separator = ("class:status-muted", "  ·  ")
 
     def cells(fragments):
         return sum(get_cwidth(text) for _, text in fragments)
 
-    def assemble():
-        result = list(left)
-        for _priority, group in groups:
-            result.extend([("", "   "), *group])
-        return result
+    # Reserve room for activity and context before adding optional details.
+    available = width - cells(left) - cells(right) - 4  # minimum gap and right margin
+    if available < 0:
+        if width <= 3:
+            return [(left[0][0], left[0][1][:width])]
+        return [left[0], ("class:status-model", fit_label(state.capitalize(), width - 3))]
 
-    while groups and (cells(assemble()) > width or (
-        max(priority for priority, _group in groups) >= 3
-        and cells(assemble()) + cells(hint) + 3 > width
-    )):
-        groups.remove(max(groups, key=lambda item: item[0]))
-    result = assemble()
-    gap = width - cells(result) - cells(hint)
-    if gap >= 3:
-        return [*result, ("", " " * gap), *hint]
-    clipped, remaining = [], width
-    for style, text in result:
-        fitted = ""
-        for character in text:
-            size = get_cwidth(character)
-            if size > remaining:
-                break
-            fitted += character
-            remaining -= size
-        clipped.append((style, fitted))
-    return clipped
+    def add_detail(group, text):
+        nonlocal available
+        detail = [separator, ("class:status-muted", text)]
+        if text and cells(detail) <= available:
+            group.extend(detail)
+            available -= cells(detail)
+
+    add_detail(left, name)
+    if context_limit and context_tokens is not None:
+        percent = max(0, round(100 * context_tokens / context_limit))
+        meter = f" {percent}%"
+        if get_cwidth(meter) <= available:
+            right.append((context_style, meter))
+            available -= get_cwidth(meter)
+    if base != "ready" or width >= 120:
+        if tokens_per_second is not None:
+            add_detail(right, f"{tokens_per_second:.1f} tok/s")
+        if input_tokens or output_tokens:
+            add_detail(right, f"↑{compact_count(input_tokens)} ↓{compact_count(output_tokens)} tok")
+        if elapsed:
+            add_detail(right, f"{elapsed:.1f}s")
+        if cached_tokens is not None and width >= 120:
+            add_detail(right, f"{compact_count(cached_tokens)} cached")
+    gap = width - cells(left) - cells(right) - 1
+    return [*left, ("", " " * gap), *right, ("", " ")]
 
 
 class CommandCompleter(Completer):
@@ -107,9 +130,16 @@ class CommandCompleter(Completer):
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
         if text.startswith("/") and not any(character.isspace() for character in text):
-            for command, description in self.commands.items():
-                if command.startswith(text):
-                    yield Completion(command, start_position=-len(text), display_meta=description)
+            query = text.casefold()
+            matches = [(command, description) for command, description in self.commands.items()
+                       if command.casefold().startswith(query)]
+            if not matches:
+                words = re.findall(r"\w+", query)
+                matches = [(command, description) for command, description in self.commands.items()
+                           if words and all(word in (command + " " + description).casefold()
+                                            for word in words)]
+            for command, description in matches:
+                yield Completion(command, start_position=-len(text), display_meta=description)
         match = re.search(r'(?:^|\s)@("[^"\n]*|[^\s"]*)$', text)
         if match:
             token = match[1]
@@ -138,6 +168,28 @@ class CommandCompleter(Completer):
                 return
 
 
+class DraftLexer(Lexer):
+    """Style references in place so selection, history and submission still use plain text."""
+
+    tokens = re.compile(r'(?<!\S)@(?:"[^"]*"|[^\s"]+)|\[Paste \d+: \d+ lines, \d+ chars\]')
+
+    def lex_document(self, document):
+        def fragments(index):
+            line = document.lines[index]
+            parts = []
+            offset = 0
+            if index == 0 and (command := re.match(r"/\S*|!!?", line)):
+                parts.append(("class:composer-mode", command.group()))
+                offset = command.end()
+            for match in self.tokens.finditer(line, offset):
+                parts.append(("", line[offset:match.start()]))
+                parts.append(("class:attachment", match.group()))
+                offset = match.end()
+            return [*parts, ("", line[offset:])]
+
+        return fragments
+
+
 class TerminalScreen:
     """One persistent application owns the transcript, composer, and footer."""
 
@@ -145,7 +197,8 @@ class TerminalScreen:
 
     def __init__(self, state_dir, footer, commands, submit, interrupt, exit, *,
                  terminal_input=None, terminal_output=None, workspace=None,
-                 take_back=None, paste_image=None, drop_images=None, clear_images=None, theme="auto"):
+                 take_back=None, paste_image=None, drop_images=None, clear_images=None, theme="auto",
+                 delivery=None, attachments=None, remove_image=None):
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
@@ -162,19 +215,107 @@ class TerminalScreen:
         self.scroll_offset = 0
         self._cache_key = None
         self._rendered = ""
+        self._fragments = []
+        self._keep_view = False
+        self._modal = None
         self._rows = 1
         self._version = 0
         self.console = Console(file=self, force_terminal=True, color_system="truecolor",
                                highlight=False)
         self.search = SearchToolbar()
+
+        def placeholder():
+            width = get_app().output.get_size().columns
+            return [("class:status-muted", fit_label("Ask Logician…", max(0, width - 5)))]
+
+        def line_prefix(line, wrap):
+            if get_app().output.get_size().columns <= 4:
+                return []
+            if line == 0 and wrap == 0:
+                return [("class:prompt", " ❯ ")]
+            return [("", "   ")]
+
         self.input = TextArea(
-            multiline=True, height=Dimension(min=1, max=5), dont_extend_height=True,
-            prompt=[("class:prompt", "❯ ")],
+            multiline=True, height=Dimension(min=1, max=8), dont_extend_height=True,
+            get_line_prefix=line_prefix, style="class:composer", lexer=DraftLexer(),
+            input_processors=[ConditionalProcessor(AfterInput(placeholder),
+                                                   Condition(lambda: not self.input.text))],
             history=FileHistory(str(history)), search_field=self.search,
             completer=CommandCompleter(commands, workspace), complete_while_typing=True,
             accept_handler=lambda buffer: self._accept(buffer, submit),
         )
         self.input.buffer.enable_history_search = to_filter(True)
+
+        def heading():
+            width = get_app().output.get_size().columns
+            text = self.input.text.lstrip()
+            if text.startswith("!!"):
+                mode = "Private shell"
+            elif text.startswith("!"):
+                mode = "Shell"
+            elif text.startswith("/queue "):
+                mode = "Queue"
+            elif text.startswith("/") and not text.startswith("/skill "):
+                mode = "Command"
+            else:
+                mode = delivery() if delivery else "Send"
+            label = f"── {mode} "
+            parts = [("class:composer-rule", "── "),
+                     ("class:composer-mode", f"{mode} ")]
+            remaining = width - get_cwidth(label)
+            if attachments:
+                for image in attachments:
+                    if remaining < 9:
+                        break
+                    name = fit_label(image["name"], min(22, remaining - 5))
+                    parts.extend([("class:attachment", f" {name} "), ("", " ")])
+                    remaining -= get_cwidth(name) + 3
+            parts.append(("class:composer-rule", "─" * max(0, remaining - 1)))
+            return parts
+
+        def hints():
+            width = get_app().output.get_size().columns
+            text = self.input.text.lstrip()
+            items = []
+            if self.scroll_offset:
+                items.append("Ctrl+End follow")
+            if attachments:
+                items.append("Alt+X remove last image")
+            if text.startswith("/queue "):
+                items.append("Alt+Q remove /queue")
+            elif text.startswith("/"):
+                items.append(commands.get(text.split()[0], "Tab complete"))
+            elif text.startswith("!"):
+                items.append("Output stays private" if text.startswith("!!") else "Output shared with next message")
+            elif delivery and delivery() == "Steer":
+                items.append("Alt+Q queue instead")
+            elif not text:
+                items.extend(["@ files", "/ commands", "Ctrl+V image"])
+            lines = self.input.document.line_count
+            if lines > 1:
+                items.append(f"Line {self.input.document.cursor_position_row + 1}/{lines}")
+            if not items:
+                items.append("Alt+Enter new line")
+            if text and not text.startswith(("/", "!")):
+                items.append("Ctrl+G editor")
+            line = "── " + items[0]
+            for item in items[1:]:
+                if get_cwidth(line + "   " + item) <= width - 1:
+                    line += "   " + item
+            line = fit_label(line, max(0, width - 1))
+            remaining = width - 1 - get_cwidth(line)
+            return [("class:composer-rule", line[:3]),
+                    ("class:status-hint", line[3:]),
+                    ("class:composer-rule", " " + "─" * (remaining - 1) if remaining else "")]
+
+        def strip(callback, min_rows):
+            return ConditionalContainer(
+                Window(FormattedTextControl(callback), height=1, wrap_lines=False, style="class:composer"),
+                filter=Condition(lambda: get_app().output.get_size().rows >= min_rows),
+            )
+
+        header = strip(heading, 6)
+        shortcuts = strip(hints, 10)
         self.output = Window(
             FormattedTextControl(
                 self._content, show_cursor=False,
@@ -189,11 +330,30 @@ class TerminalScreen:
 
         @bindings.add("enter", filter=has_focus(self.input))
         def send(event):
+            buffer = self.input.buffer
+            if buffer.complete_state and buffer.complete_state.current_completion:
+                buffer.complete_state = None
+                return
             self.input.buffer.validate_and_handle()
 
         @bindings.add("escape", "enter", filter=has_focus(self.input))
         def newline(event):
             self.input.buffer.insert_text("\n")
+
+        @bindings.add("escape", "q", filter=has_focus(self.input))
+        def toggle_queue(event):
+            buffer = self.input.buffer
+            prefix = "/queue "
+            if buffer.text.startswith(prefix):
+                position = max(0, buffer.cursor_position - len(prefix))
+                buffer.document = Document(buffer.text[len(prefix):], position)
+            elif not buffer.text.lstrip().startswith(("/", "!")):
+                buffer.document = Document(prefix + buffer.text, buffer.cursor_position + len(prefix))
+
+        @bindings.add("escape", "x", filter=has_focus(self.input) & Condition(lambda: bool(attachments)))
+        def remove_last_image(event):
+            if remove_image:
+                remove_image()
 
         @bindings.add("up", filter=has_focus(self.input) & Condition(lambda: not self.input.text))
         def recover(event):
@@ -250,13 +410,38 @@ class TerminalScreen:
             else:
                 exit()
 
+        def scroll(lines):
+            info = self.output.render_info
+            height = info.window_height if info else 1
+            limit = max(0, self._rows - height)
+            self.scroll_offset = min(limit, max(0, self.scroll_offset + lines))
+            # Anchor the virtual cursor at the bottom of the viewport. Otherwise
+            # small movements inside the current window leave the text stationary.
+            self.output.vertical_scroll = 0
+
+        def route_wheel(handler):
+            def handle(event):
+                if event.event_type == MouseEventType.SCROLL_UP:
+                    scroll(3)
+                elif event.event_type == MouseEventType.SCROLL_DOWN:
+                    scroll(-3)
+                else:
+                    return handler(event)
+            return handle
+
+        for control in (self.output.content, self.input.control, self.search.control, self.footer.content,
+                        header.content.content, shortcuts.content.content):
+            control.mouse_handler = route_wheel(control.mouse_handler)
+
+        @bindings.add(Keys.ScrollUp)
         @bindings.add("pageup")
         def page_up(event):
-            self.scroll_offset = min(self._rows, self.scroll_offset + self._page_size())
+            scroll(3 if event.key_sequence[0].key == Keys.ScrollUp else self._page_size())
 
+        @bindings.add(Keys.ScrollDown)
         @bindings.add("pagedown")
         def page_down(event):
-            self.scroll_offset = max(0, self.scroll_offset - self._page_size())
+            scroll(-3 if event.key_sequence[0].key == Keys.ScrollDown else -self._page_size())
 
         @bindings.add("c-o")
         def toggle_output(event):
@@ -266,20 +451,70 @@ class TerminalScreen:
         def follow(event):
             self.scroll_offset = 0
 
-        layout = FloatContainer(
+        empty_picker = Window(height=0)
+        self._layout = FloatContainer(
             content=HSplit([
                 self.output,
-                self.input, self.search, self.footer,
+                DynamicContainer(lambda: self._modal if self._modal is not None else empty_picker),
+                header, self.input, shortcuts, self.search, self.footer,
             ]),
             floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6))],
         )
         self.app = Application(
-            layout=Layout(layout, focused_element=self.input), full_screen=True,
-            key_bindings=bindings, refresh_interval=0.125, min_redraw_interval=0.05,
+            layout=Layout(self._layout, focused_element=self.input), full_screen=True, mouse_support=True,
+            key_bindings=ConditionalKeyBindings(bindings, Condition(lambda: self._modal is None)),
+            refresh_interval=0.125, min_redraw_interval=0.05,
             input=terminal_input, output=terminal_output,
             style=theme_style(theme),
         )
         self.console.width = max(1, self.app.output.get_size().columns)
+
+    async def choose(self, *, title, text, values, default=None):
+        """A modal picker shares the screen's renderer, input, and lifetime."""
+        if self._modal is not None:
+            raise RuntimeError("Another picker is already open")
+        answer = asyncio.get_running_loop().create_future()
+        previous_focus = self.app.layout.current_control
+        choices = RadioList(values=values, default=default, select_on_focus=True, show_scrollbar=False,
+                            show_numbers=True, open_character="", select_character="›", close_character="")
+        choices.window.wrap_lines = to_filter(True)
+
+        def finish(value):
+            if not answer.done():
+                answer.set_result(value)
+
+        bindings = KeyBindings()
+
+        @bindings.add("escape", eager=True)
+        def dismiss(event):
+            finish(None)
+
+        @bindings.add("c-c")
+        def cancel(event):
+            answer.cancel()
+
+        @choices.control.key_bindings.add("enter")
+        def accept(event):
+            finish(choices.current_value)
+
+        panel = HSplit(
+            [Label(title, style="class:composer-mode", dont_extend_height=True),
+             Label(text, dont_extend_height=True), Window(height=1), choices, Window(height=1),
+             VSplit([Button("Confirm", handler=lambda: finish(choices.current_value)),
+                     Button("Cancel", handler=lambda: finish(None)), Window()], padding=1, height=1),
+             Label("↑/↓ choose · Enter confirm · Esc dismiss", style="class:status-muted",
+                   dont_extend_height=True)],
+            key_bindings=bindings, modal=True, style="class:composer",
+        )
+        self._modal = panel
+        self.app.layout.focus(choices)
+        self.invalidate()
+        try:
+            return await answer
+        finally:
+            self._modal = None
+            self.app.layout.focus(previous_focus)
+            self.invalidate()
 
     def set_theme(self, name):
         self.app.style = theme_style(name)
@@ -304,13 +539,72 @@ class TerminalScreen:
 
     @property
     def transcript(self):
-        return "".join(block.get("full") if self.expanded_tools and block.get("full") else block["text"]
-                       for block in self._blocks)
+        return "".join(self._block_text(block) for block in self._blocks)
 
     @property
     def visible_transcript(self):
-        return "".join(block.get("full") if self.expanded_tools and block.get("full") else block["text"]
-                       for block in self._blocks if block["kind"] not in self.hidden_kinds)
+        return "".join(self._block_text(block) for block in self._blocks
+                       if block["kind"] not in self.hidden_kinds)
+
+    def _block_text(self, block):
+        return "".join(text for text, _ in self._block_parts(block))
+
+    def _block_parts(self, block):
+        if "commands" not in block:
+            text = block.get("full") if self.expanded_tools and block.get("full") else block["text"]
+            return [(text, None)]
+        # Match the transcript's existing retention cap without dropping handlers.
+        remaining, parts = 1_000_000, []
+        for text, handler in reversed(list(self._command_parts(block))):
+            if remaining <= 0:
+                break
+            text = text[-remaining:]
+            parts.append((text, handler))
+            remaining -= len(text)
+        return list(reversed(parts))
+
+    def _disclosure(self, target, key, current, group=None):
+        def click(event):
+            if event.event_type != MouseEventType.MOUSE_UP or event.button != MouseButton.LEFT:
+                return NotImplemented
+            target[key] = not target.get(key, current)
+            if group is not None:
+                group["expanded"] = True
+            self._keep_view = True
+            self._version += 1
+            self.invalidate()
+        return click
+
+    @staticmethod
+    def _command_failed(item):
+        result = item["result"]
+        return result is not None and (result.get("error") or result.get("is_error") or
+                                       result.get("timed_out") or
+                                       result.get("exit_code", 0) not in (None, 0))
+
+    def _command_parts(self, block):
+        commands = block["commands"]
+        opened = block.get("expanded", self.expanded_tools)
+        running = any(item["result"] is None for item in commands)
+        count = len(commands)
+        failed = sum(bool(self._command_failed(item)) for item in commands)
+        title = f"{'▾' if opened else '▸'} {'Running' if running else 'Ran'} {count} tool{'s' if count != 1 else ''}"
+        if failed:
+            title += f" · {failed} failed"
+        yield self._encode(Text(title, style="dim")), self._disclosure(block, "expanded", opened)
+        width = max(1, self.app.output.get_size().columns)
+        for item in commands:
+            failure = self._command_failed(item)
+            if not opened and item["result"] is not None and not failure:
+                continue
+            expanded = item.get("expanded", self.expanded_tools) if opened else False
+            state = "running" if item["result"] is None else "failed" if failure else "done"
+            label = fit_label(f"  {'▾' if expanded else '▸'} {item['label']} · {state}", width)
+            yield self._encode(Text(label, style="yellow" if failure else "dim")), self._disclosure(item, "expanded", expanded, block)
+            if expanded:
+                yield item["panel"] + item["detail"], None
+            elif failure:
+                yield item["preview"], None
 
     def _append(self, block):
         for key in ("text", "full"):
@@ -338,8 +632,14 @@ class TerminalScreen:
         if not self._blocks or "commands" not in self._blocks[-1]:
             self._append({"kind": "tool", "text": "", "commands": []})
         block = self._blocks[-1]
+        content = getattr(panel, "renderable", panel)
+        label = getattr(content, "code", None)
+        if label is None:
+            label = Text.from_ansi(self._encode(content)).plain
+        title = getattr(panel, "title", None)
+        label = (f"{title}: " if title else "") + " ".join(label.split())
         block["commands"].append({"id": call_id, "panel": self._encode(panel)[-4096:],
-                                  "detail": "", "preview": "", "result": None})
+                                  "label": label[:4096], "detail": "", "preview": "", "result": None})
         self._render_commands(block)
 
     def finish_command(self, result, preview, full, call_id=None):
@@ -364,23 +664,12 @@ class TerminalScreen:
 
     def _render_commands(self, block):
         commands = block["commands"]
-        completed = [item for item in commands if item["result"] is not None]
-        failed = [item for item in completed if item["result"].get("error") or
-                  item["result"].get("is_error") or item["result"].get("timed_out") or
-                  item["result"].get("exit_code", 0) not in (None, 0)]
-        count = len(commands)
-        running = len(completed) < count
-        title = f"{'Running' if running else 'Ran'} {count} command{'s' if count != 1 else ''}"
-        if failed:
-            title += f" · {len(failed)} failed"
-        title += " · Ctrl+O to expand\n"
-        compact = self._encode(Text(title, style="dim"), end="")
         remaining = 1_000_000
         for item in reversed(commands):
             item["detail"] = item["detail"][-remaining:] if remaining else ""
             remaining -= len(item["detail"])
-        full = compact.replace("to expand", "to collapse") + "".join(item["panel"] + item["detail"] for item in commands)
-        compact += "".join(item["panel"] + item["preview"] for item in failed)
+        compact = self._block_text(block)
+        full = "".join(item["panel"] + item["detail"] for item in commands)
         previous = block["size"]
         block.update(text=compact[-1_000_000:], full=full[-1_000_000:])
         block["size"] = max(len(block["text"]), len(block["full"]))
@@ -404,6 +693,10 @@ class TerminalScreen:
 
     def set_expanded_tools(self, expanded):
         self.expanded_tools = expanded
+        for block in self._blocks:
+            block.pop("expanded", None)
+            for item in block.get("commands", []):
+                item.pop("expanded", None)
         self._version += 1
         self.invalidate()
 
@@ -458,14 +751,27 @@ class TerminalScreen:
                 live = self.live_full if self.expanded_tools and self.live_full is not None else self.live
                 renderer.print(live, end="")
                 active = stream.getvalue()
-            self._rendered = self.visible_transcript + active
-            if self.search_query:
-                highlighted = Text.from_ansi(self._rendered)
-                highlighted.highlight_regex(re.escape(self.search_query), style="reverse", re_flags=re.IGNORECASE)
-                self._rendered = self._encode(highlighted, end="")
+            parts = []
+            for block in self._blocks:
+                if block["kind"] not in self.hidden_kinds:
+                    parts.extend(self._block_parts(block))
+            parts.append((active, None))
+            self._rendered = "".join(text for text, _ in parts)
+            self._fragments = []
+            for text, handler in parts:
+                for style, value, *_ in to_formatted_text(ANSI(text)):
+                    # Keep disclosure handlers attached through search highlighting.
+                    pieces = re.split(f"({re.escape(self.search_query)})", value,
+                                      flags=re.IGNORECASE) if self.search_query else [value]
+                    for index, piece in enumerate(pieces):
+                        fragment = (style + (" reverse" if index % 2 else ""), piece)
+                        # A third tuple element must be callable, even for plain text.
+                        self._fragments.append((*fragment, handler) if handler is not None
+                                               else fragment)
             previous_rows = self._rows
             self._rows = self._rendered.count("\n") + 1
-            if self.scroll_offset:
+            if self.scroll_offset or self._keep_view:
                 self.scroll_offset = max(0, self.scroll_offset + self._rows - previous_rows)
+            self._keep_view = False
             self._cache_key = key
-        return ANSI(self._rendered)
+        return self._fragments

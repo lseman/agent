@@ -2,7 +2,10 @@
 
 import asyncio
 import json
+import math
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx2
 
@@ -36,9 +39,12 @@ class Provider:
     def __init__(self, config):
         self.base_url = config.base_url.rstrip("/")
         self.url = config.base_url.rstrip("/") + "/chat/completions"
+        self.request_max_retries = getattr(config, "request_max_retries", 2)
+        self.retry_budget_s = getattr(config, "retry_budget_s", 30)
+        self.stream_idle_timeout_s = getattr(config, "stream_idle_timeout_s", 120)
         self.client = httpx2.AsyncClient(
             headers={"Authorization": f"Bearer {config.api_key}", "Accept": "text/event-stream"},
-            timeout=httpx2.Timeout(120, connect=10),
+            timeout=httpx2.Timeout(self.stream_idle_timeout_s, connect=10),
         )
         self.model = config.model
         self.reasoning_effort = getattr(config, "reasoning_effort", None)
@@ -54,13 +60,18 @@ class Provider:
 
     async def initialize(self):
         """Discover the served context limit, never the model's training-window limit."""
+        self.supports_vision = None
         if self.context_limit:
             return
         root = self.base_url.removesuffix("/v1")
         try:
             response = await self.client.get(root + "/props", params={"model": self.model}, timeout=3)
             if response.status_code == 200:
-                settings = response.json().get("default_generation_settings", {})
+                properties = response.json()
+                modalities = properties.get("modalities", {})
+                if isinstance(modalities, dict) and type(modalities.get("vision")) is bool:
+                    self.supports_vision = modalities["vision"]
+                settings = properties.get("default_generation_settings", {})
                 limit = settings.get("n_ctx")
                 if type(limit) is int and limit > 0:
                     self.context_limit = limit
@@ -76,21 +87,35 @@ class Provider:
             pass
 
     @asynccontextmanager
-    async def _response(self, payload):
+    async def _response(self, payload, emit):
         # Retry connection failures and transient HTTP statuses before consuming any output.
         # Once streaming starts, never replay a request that may already have produced tool calls.
-        for attempt in range(3):
+        waited = 0
+        for attempt in range(self.request_max_retries + 1):
+            emit("connection", state="connecting", attempt=attempt + 1,
+                 max_attempts=self.request_max_retries + 1)
             request = self.client.build_request("POST", self.url, json=payload)
             try:
                 response = await self.client.send(request, stream=True)
-            except (httpx2.ConnectError, httpx2.ConnectTimeout):
-                if attempt == 2:
-                    raise
-                await asyncio.sleep(0.5 * (attempt + 1))
+            except (httpx2.ConnectError, httpx2.ConnectTimeout) as error:
+                if attempt == self.request_max_retries:
+                    raise httpx2.ConnectError(
+                        f"Cannot reach the model server after {attempt + 1} attempt(s). "
+                        "Check base_url, your connection, and whether the server is running; then try again.",
+                        request=request,
+                    ) from error
+                waited = await self._retry(emit, attempt, waited, 0.5 * (attempt + 1), "Connection failed")
                 continue
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+            except httpx2.TimeoutException as error:
+                raise httpx2.TimeoutException(
+                    "Timed out waiting for model response headers. The request was not retried. "
+                    "Check the server and stream_idle_timeout_s; then try again.", request=request,
+                ) from error
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < self.request_max_retries:
+                delay = retry_delay(response.headers.get("retry-after"), 0.5 * (attempt + 1))
+                reason = f"Model HTTP {response.status_code}"
                 await response.aclose()
-                await asyncio.sleep(0.5 * (attempt + 1))
+                waited = await self._retry(emit, attempt, waited, delay, reason)
                 continue
             try:
                 if response.status_code != 200:
@@ -99,13 +124,54 @@ class Provider:
                         body += part[:4096 - len(body)]
                         if len(body) >= 4096:
                             break
-                    raise RequestError(response.status_code, body.decode(errors="replace"))
+                    hint = ("Check your API key and server permissions." if response.status_code in {401, 403}
+                            else "Check base_url and the configured model." if response.status_code == 404
+                            else "The server is rate limiting requests; try again later." if response.status_code == 429
+                            else "Check the model server and try again.")
+                    raise RequestError(response.status_code, body.decode(errors="replace") + " · " + hint)
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     raise RuntimeError("Model server did not return a text/event-stream response")
+                emit("connection", state="waiting", attempt=attempt + 1,
+                     max_attempts=self.request_max_retries + 1)
                 yield response
             finally:
                 await response.aclose()
             return
+
+    async def _retry(self, emit, attempt, waited, delay, reason):
+        if waited + delay > self.retry_budget_s:
+            raise RuntimeError(
+                f"{reason}. Retry wait budget ({self.retry_budget_s:g}s) exhausted. "
+                "Check the server or increase retry_budget_s, then try again."
+            )
+        emit("connection", state="retrying", attempt=attempt + 2,
+             max_attempts=self.request_max_retries + 1, delay_seconds=delay, reason=reason)
+        await asyncio.sleep(delay)
+        return waited + delay
+
+    async def _stream_events(self, response):
+        iterator = events(response)
+        try:
+            while True:
+                try:
+                    # Heartbeats alone must not keep a stalled response alive forever.
+                    async with asyncio.timeout(self.stream_idle_timeout_s):
+                        data = await anext(iterator)
+                except StopAsyncIteration:
+                    return
+                except (TimeoutError, httpx2.ReadTimeout) as error:
+                    raise httpx2.ReadTimeout(
+                        f"No model data for {self.stream_idle_timeout_s:g}s. The response was not retried. "
+                        "Check the server or increase stream_idle_timeout_s; send another message to continue.",
+                    ) from error
+                except (httpx2.ReadError, httpx2.RemoteProtocolError) as error:
+                    raise httpx2.ReadError(
+                        "The model connection dropped while streaming. The response was not retried. "
+                        "Check the server and connection; send another message to continue.",
+                    ) from error
+                yield data
+        finally:
+            await iterator.aclose()
 
     async def complete(self, messages, tools, emit):
         self.metrics = {"context_limit": self.context_limit}
@@ -123,8 +189,8 @@ class Provider:
             payload["tools"] = tools
         content, reasoning, calls = [], [], {}
         finish, done = None, False
-        async with self._response(payload) as response:
-            async for data in events(response):
+        async with self._response(payload, emit) as response:
+            async for data in self._stream_events(response):
                 if data == "[DONE]":
                     done = True
                     break
@@ -166,7 +232,8 @@ class Provider:
                     raise RuntimeError(f"Malformed model stream: {error}") from error
         if not done or finish not in {"stop", "tool_calls"}:
             reason = finish if done else "connection ended before [DONE]"
-            raise RuntimeError(f"Incomplete model response ({reason})")
+            raise RuntimeError(f"Incomplete model response ({reason}). The response was not retried; "
+                               "check the server and send another message to continue.")
         message = {"role": "assistant", "content": "".join(content) or None}
         if reasoning:
             message["reasoning_content"] = "".join(reasoning)
@@ -198,3 +265,19 @@ class Provider:
 
     async def close(self):
         await self.client.aclose()
+
+
+def retry_delay(value, fallback):
+    """Honor Retry-After seconds or an HTTP date; invalid values use bounded backoff."""
+    if value is not None:
+        try:
+            seconds = float(value)
+        except ValueError:
+            try:
+                date = parsedate_to_datetime(value)
+                seconds = (date - datetime.now(UTC)).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                return fallback
+        if math.isfinite(seconds):
+            return max(0, seconds)
+    return fallback

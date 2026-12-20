@@ -1,0 +1,67 @@
+{
+  "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+  "seed": 2,
+  "source_chars": 30866,
+  "expected": {
+    "NEEDLE_ALPHA": "73a9bef4",
+    "NEEDLE_BETA": "99bbf4dc",
+    "NEEDLE_GAMMA": "7bd2a4f2"
+  },
+  "logician_renderer": "oh-my-pi-19.8.6-port",
+  "reference_shape": {
+    "cellWidth": 8,
+    "cellHeight": 22,
+    "variant": "bw",
+    "lineRepeat": 1,
+    "frameSize": 1568,
+    "frameTokenEstimate": 2882,
+    "imageDetail": "original"
+  },
+  "results": [
+    {
+      "case": "text",
+      "frames": 0,
+      "correct": 3,
+      "total": 3,
+      "answer": "```json\n{\n  \"NEEDLE_ALPHA\": \"73a9bef4\",\n  \"NEEDLE_BETA\": \"99bbf4dc\",\n  \"NEEDLE_GAMMA\": \"7bd2a4f2\"\n}\n```",
+      "usage": {
+        "completion_tokens": 61,
+        "prompt_tokens": 5323,
+        "total_tokens": 5384,
+        "prompt_tokens_details": {
+          "cached_tokens": 13
+        }
+      }
+    },
+    {
+      "case": "logician",
+      "frames": 3,
+      "correct": 2,
+      "total": 3,
+      "answer": "```json\n{\n  \"NEEDLE_ALPHA\": \"73a9bef4\",\n  \"NEEDLE_BETA\": \"99bf4dc\",\n  \"NEEDLE_GAMMA\": \"7bd2a4f2\"\n}\n```",
+      "usage": {
+        "completion_tokens": 60,
+        "prompt_tokens": 4765,
+        "total_tokens": 4825,
+        "prompt_tokens_details": {
+          "cached_tokens": 13
+        }
+      }
+    },
+    {
+      "case": "oh-my-pi",
+      "frames": 3,
+      "correct": 2,
+      "total": 3,
+      "answer": "```json\n{\n  \"NEEDLE_ALPHA\": \"73a9bef4\",\n  \"NEEDLE_BETA\": \"99bf4dc\",\n  \"NEEDLE_GAMMA\": \"7bd2a4f2\"\n}\n```",
+      "usage": {
+        "completion_tokens": 60,
+        "prompt_tokens": 4765,
+        "total_tokens": 4825,
+        "prompt_tokens_details": {
+          "cached_tokens": 13
+        }
+      }
+    }
+  ]
+}

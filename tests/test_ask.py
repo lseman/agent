@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from test_runtime import ScriptedProvider, make_agent
+from test_runtime import ScriptedProvider, make_agent, tool_call
 
 from logician.ask import AskUser, normalize
 
@@ -111,7 +111,7 @@ async def test_agent_reports_ask_user_validation_error(tmp_path):
     await agent.shell.close()
 
 
-def test_agent_registers_ask_tool(tmp_path, monkeypatch):
+async def test_agent_registers_ask_tool(tmp_path):
     seen = {}
 
     class RecordingProvider(ScriptedProvider):
@@ -120,6 +120,45 @@ def test_agent_registers_ask_tool(tmp_path, monkeypatch):
             return {"role": "assistant", "content": "done"}
 
     agent = make_agent(tmp_path, RecordingProvider())
-    import asyncio
-    asyncio.run(agent.run("Say hello"))
+    await agent.run("Say hello")
+    assert seen["tools"] == ["bash"]
+
+    async def dismiss(questions):
+        return None
+
+    agent.ask.handler = dismiss
+    await agent.run("Say hello again")
     assert seen["tools"] == ["bash", "ask_user"]
+    agent.ask.handler = None
+    await agent.run("Say goodbye")
+    assert seen["tools"] == ["bash"]
+    await agent.shell.close()
+
+
+@pytest.mark.parametrize("answer", [{"scope": "focused"}, None, "invalid"])
+async def test_ask_user_stops_batch(tmp_path, answer):
+    batch = ask_call(QUESTIONS)
+    if answer == "invalid":
+        batch["tool_calls"][0]["function"]["arguments"] = "{"
+    batch["tool_calls"].extend(tool_call("touch skipped")["tool_calls"])
+    batch["tool_calls"].append(dict(ask_call(QUESTIONS)["tool_calls"][0], id="another"))
+    provider = ScriptedProvider(batch, tool_call("touch fresh"), {"role": "assistant", "content": "Done"})
+    agent = make_agent(tmp_path, provider)
+    seen = []
+
+    async def handler(questions):
+        seen.append(questions)
+        return answer
+
+    agent.ask.handler = handler
+    try:
+        await agent.run("Choose scope")
+        results = provider.requests[1][-3:]
+        assert [r["tool_call_id"] for r in results] == ["call_ask", "call_1", "another"]
+        assert all("Skipped after ask_user" in json.loads(r["content"])["error"] for r in results[1:])
+        assert len(seen) == (0 if answer == "invalid" else 1)
+        assert not (tmp_path / "skipped").exists()
+        assert (tmp_path / "fresh").exists()
+    finally:
+        await agent.shell.close()
+        agent.session.close()

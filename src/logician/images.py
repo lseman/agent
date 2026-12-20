@@ -14,6 +14,7 @@ MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_BATCH_IMAGES = 4
 MAX_CONTEXT_IMAGES = 16
+ARCHIVE_NAME = "logician_snapcompact"
 
 
 class ImageStore:
@@ -97,15 +98,52 @@ class ImageStore:
             raise ValueError("Image attachment is missing, corrupt, or oversized")
         return data, "image/png" if match[2] == "png" else "image/jpeg"
 
-    def normalize(self, references, workspace):
-        if not isinstance(references, list) or len(references) > MAX_BATCH_IMAGES:
-            raise ValueError("Attach at most four images per message")
+    def add_frame(self, raw, *, name, detail, estimated_tokens):
+        """Store a native PNG verbatim; resizing/re-encoding can change glyphs."""
+        from PIL import Image
+
+        if not 0 < len(raw) <= MAX_IMAGE_BYTES:
+            raise ValueError("SnapCompact PNG exceeds the attachment byte limit")
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.format != "PNG" or not (64 <= image.width <= 2576 and 64 <= image.height <= 2576):
+                raise ValueError("Invalid SnapCompact PNG geometry")
+            width, height = image.size
+            image.verify()
+        identifier = hashlib.sha256(raw).hexdigest() + ".png"
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = self.directory / identifier
+        temporary = None
+        try:
+            if not path.exists():
+                with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as stream:
+                    temporary = stream.name
+                    stream.write(raw)
+                os.replace(temporary, path)
+        finally:
+            if temporary and os.path.exists(temporary):
+                os.unlink(temporary)
+        return {"id": identifier, "name": name, "mime_type": "image/png", "width": width,
+                "height": height, "bytes": len(raw), "detail": detail, "estimated_tokens": estimated_tokens}
+
+    def normalize(self, references, workspace, *, limit=MAX_BATCH_IMAGES):
+        if type(limit) is not int or not 1 <= limit <= MAX_CONTEXT_IMAGES:
+            raise ValueError("Invalid image batch limit")
+        if not isinstance(references, list) or len(references) > limit:
+            raise ValueError("Attach at most four images per message" if limit == MAX_BATCH_IMAGES
+                             else "Archive exceeds its image budget")
         normalized = []
         for reference in references:
             if not isinstance(reference, dict):
                 raise ValueError("Image references must be objects containing path or id")  # noqa: TRY004
-            if set(reference) - {"path", "id", "name", "mime_type", "width", "height", "bytes"}:
+            if set(reference) - {"path", "id", "name", "mime_type", "width", "height", "bytes",
+                                 "detail", "estimated_tokens"}:
                 raise ValueError("Unknown image reference field")
+            if "detail" in reference and (not isinstance(reference["detail"], str)
+                                          or reference["detail"] not in {"auto", "low", "high", "original"}):
+                raise ValueError("Invalid image detail hint")
+            if "estimated_tokens" in reference and (type(reference["estimated_tokens"]) is not int
+                                                    or not 1 <= reference["estimated_tokens"] <= 1_000_000):
+                raise ValueError("Invalid image token estimate")
             if ("path" in reference) == ("id" in reference):
                 raise ValueError("Image references need exactly one of path or id")
             if "path" in reference:
@@ -128,6 +166,9 @@ class ImageStore:
                     raise ValueError("Invalid stored image attachment") from error
                 normalized.append({"id": reference["id"], "name": name, "mime_type": mime_type,
                                    "width": width, "height": height, "bytes": len(data)})
+            for key in ("detail", "estimated_tokens"):
+                if key in reference:
+                    normalized[-1][key] = reference[key]
         return normalized
 
     def request_messages(self, messages):
@@ -146,6 +187,7 @@ class ImageStore:
                     content.append({"type": "text", "text": "Image: " + reference.get("name", "attachment")})
                     content.append({"type": "image_url", "image_url": {
                         "url": f"data:{mime_type};base64," + base64.b64encode(data).decode(),
+                        **({"detail": reference["detail"]} if "detail" in reference else {}),
                     }})
                 copy["content"] = content
             result.append(copy)

@@ -26,6 +26,10 @@ class PreviewOutput(DummyOutput):
 def rich_color(color):
     if not color:
         return None
+    if color == "ansigray":
+        return "white"  # ANSI slot 7 in Rich.
+    if color == "ansiwhite":
+        return "bright_white"
     if color.startswith("ansi"):
         name = color.removeprefix("ansi")
         return name.replace("bright", "bright_")
@@ -70,7 +74,8 @@ async def preview():
             display.context_characters, display.elapsed = 24500, 2.4
             display.context_tokens, display.context_limit = 12780, 500224
             display.cached_tokens, display.tokens_per_second = 11000, 42.5
-            pipe.send_text("Explain the edge cases this covers")
+            display.emit("done", session_id=agent.session.id, turns=2)
+            pipe.send_text("Explain the edge cases in @tests/test_parser.py.\x1b\rWhich inputs are missing?")
             await asyncio.sleep(0.2)
             rendered = screen.app.renderer._last_screen
             console = Console(file=io.StringIO(), width=100, record=True, color_system="truecolor")

@@ -14,21 +14,28 @@ from .shell import Shell
 from .ui import Display, interactive
 
 
+def default_state_dir():
+    return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "logician-python"
+
+
 def parser():
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
-        epilog="MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
-    result.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
+        epilog="Cleanup: logician gc --dry-run. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
+    prompts = result.add_mutually_exclusive_group()
+    prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
+    prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
     result.add_argument("--model", help="Model name (or LOGICIAN_MODEL)")
     result.add_argument("--base-url", help="OpenAI-compatible /v1 URL (or OPENAI_BASE_URL)")
     result.add_argument("--workspace", default=".")
-    result.add_argument("--state-dir", default=str(
-        Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "logician-python"
-    ))
+    result.add_argument("--state-dir", default=str(default_state_dir()))
     result.add_argument("--config", help="Settings JSON (default: ~/.config/logician/config.json)")
     result.add_argument("--theme", choices=["auto", "dark", "light"])
     result.add_argument("--effort", choices=EFFORTS)
     result.add_argument("--bash-timeout", type=int, help="Default command timeout in seconds")
-    result.add_argument("--resume", metavar="SESSION_ID")
+    sessions = result.add_mutually_exclusive_group()
+    sessions.add_argument("--resume", metavar="SESSION_ID")
+    sessions.add_argument("-c", "--continue", dest="latest", action="store_true",
+                          help="Resume the most recent conversation in this workspace")
     result.add_argument("--mcp-config", metavar="PATH", help="MCP server configuration JSON")
     skills = result.add_mutually_exclusive_group()
     skills.add_argument("--skills-dir", metavar="PATH", help="Skill catalog (default: ~/.agents/skills)")
@@ -44,7 +51,10 @@ def parser():
 
 async def run(args, display):
     config = Config.load(args)
-    session = Session(config.state_dir, config.workspace, args.resume)
+    session_id = args.resume
+    if args.latest:
+        session_id = Session.latest(config.state_dir, config.workspace)
+    session = Session(config.state_dir, config.workspace, session_id)
     display.show_thinking = config.show_thinking
     display.theme = config.theme
     provider = Provider(config)
@@ -73,12 +83,30 @@ async def run(args, display):
 
 
 def main():
+    if sys.argv[1:2] == ["snapcompact"]:
+        from .snapcompact_native import main as snapcompact_main
+
+        snapcompact_main(sys.argv[2:], default_state_dir=default_state_dir())
+        return
     if sys.argv[1:2] == ["mcp"]:
         from .mcp_cli import main as mcp_main
 
         raise SystemExit(mcp_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["gc"]:
+        from .cleanup import main as cleanup
+
+        cleanup(sys.argv[2:], default_state_dir())
+        return
     arg_parser = parser()
     args = arg_parser.parse_args()
+    if args.task is not None:
+        args.prompt = args.task
+    if args.prompt == "-":
+        if sys.stdin.isatty():
+            arg_parser.error("Pipe a prompt into logician -p -")
+        args.prompt = sys.stdin.read()
+    if args.prompt is not None and not args.prompt.strip():
+        arg_parser.error("Prompt is empty")
     if args.jsonl and not args.prompt:
         arg_parser.error("--jsonl requires a prompt")
     if not args.prompt and not sys.stdin.isatty():

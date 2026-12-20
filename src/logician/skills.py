@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,14 +97,19 @@ def catalog(skills):
     visible = [skill for skill in skills if skill.model_invocation]
     if not visible:
         return ""
-    rows = [json.dumps({"name": s.name, "key": s.key, "description": s.description,
-                        "path": str(s.path)}, ensure_ascii=False) for s in visible]
+    root = Path(os.path.commonpath([skill.path.parent for skill in visible]))
+    rows = []
+    for skill in visible:
+        directory = skill.path.parent.relative_to(root)
+        label = str(directory)
+        if directory.name != skill.name:
+            label += f" ({skill.name})"
+        hint = textwrap.shorten(skill.description, width=64, placeholder="…")
+        rows.append(f"{label} — {hint}" if hint else label)
     return (
-        "\nAvailable skills (metadata only):\n"
-        "When a task matches a skill description, read its SKILL.md using bash and follow its "
-        "instructions. Resolve referenced files relative to that SKILL.md's directory. "
-        "The user can explicitly invoke a skill with /skill NAME or $NAME.\n"
-        + "\n".join(rows)
+        f"\nSkills under {root} (directory, optional name and hint). "
+        "For a matching task read <directory>/SKILL.md with bash and follow it. "
+        "Resolve references relative to that file.\n" + "\n".join(rows)
     )
 
 

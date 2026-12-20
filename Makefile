@@ -24,3 +24,10 @@ check: lint test build
 
 preview:
 	$(UV) run python scripts/preview.py
+
+.PHONY: snapcompact snapcompact-test
+snapcompact:
+	cargo build --release --locked --manifest-path src/logician/_snapcompact_native/Cargo.toml --target-dir build/snapcompact-native
+
+snapcompact-test:
+	cargo test --locked --manifest-path src/logician/_snapcompact_native/Cargo.toml --target-dir build/snapcompact-native

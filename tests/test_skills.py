@@ -28,9 +28,10 @@ def test_nested_discovery_and_metadata_only_catalog(tmp_path):
     assert skill.key == "python/testing"
     assert skill.description == "Test Python code with real fixtures"
     listing = catalog(skills)
-    assert str(skill.path) in listing
+    assert str(skill.path.parent) in listing
+    assert "Test Python code with real fixtures" in listing
     assert "BODY_ONLY" not in listing
-    assert '"name": "manual"' not in listing
+    assert "manual" not in listing
 
 
 def test_symlinks_are_discovered_once_and_cycles_do_not_recurse(tmp_path):
@@ -123,7 +124,7 @@ async def test_agent_loads_and_journals_invoked_skill_and_can_reload(tmp_path):
         make_skill(root, "new", name="new")
         agent.reload_skills()
         assert len(agent.skills) == 2
-        assert '"name": "new"' in agent.system
+        assert "new — An example skill" in agent.system
         assert all(json.loads(line) for line in session.path.read_text().splitlines())
     finally:
         await shell.close()

@@ -166,7 +166,7 @@ def test_status_bar_fits_one_row(width):
     if width >= 80:
         assert "Qwen4-35B-A3B" in text
         assert "↑1.2k ↓350 tok" in text
-        assert text.endswith("/ help ")
+        assert text.index("Running") < text.index("Qwen4") < text.index("chars")
 
 
 def test_status_bar_removes_repository_and_quantization_noise():

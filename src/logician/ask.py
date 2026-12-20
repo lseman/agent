@@ -9,33 +9,32 @@ ASK_TOOL = {
     "function": {
         "name": "ask_user",
         "description": (
-            "Ask the user one or more concise, structured questions through an interactive "
-            "questionnaire instead of guessing. Use when a missing user decision materially "
-            "changes scope, architecture, behavior, risk, or an irreversible action, especially "
-            "when several independent decisions can be collected together. Do not ask about "
-            "facts discoverable from the repository, configuration, or the conversation, and do "
-            "not ask merely to validate an obvious implementation detail. Returns a JSON object "
-            "of answers keyed by question id, or '__dismissed__' when the user dismisses the "
-            "questionnaire without answering."
+            "Ask the user for decisions that affect scope, behavior, risk, or irreversible actions. "
+            "Batch independent questions in one call. Prefer 2–4 mutually exclusive choices per "
+            "question, with the recommended choice first when clear. Explain each tradeoff briefly. "
+            "The answers field contains a map keyed by question id or '__dismissed__'."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "questions": {
                     "type": "array",
-                    "description": "The questions to ask; independent decisions are collected together.",
+                    "minItems": 1,
+                    "maxItems": MAX_QUESTIONS,
                     "items": {
                         "type": "object",
                         "properties": {
-                            "id": {"type": "string", "description": "Stable key the answer is returned under; generated when omitted."},
+                            "id": {"type": "string", "description": "Unique, stable key the answer is returned under; generated when omitted."},
                             "header": {"type": "string", "description": "Scannable one- or two-word label for the question."},
                             "question": {"type": "string"},
                             "choices": {
                                 "type": "array",
+                                "minItems": 2,
+                                "maxItems": MAX_CHOICES,
                                 "items": {
                                     "type": "object",
                                     "properties": {
-                                        "value": {"type": "string"},
+                                        "value": {"type": "string", "description": "Unique within this question."},
                                         "label": {"type": "string"},
                                         "description": {"type": "string"},
                                     },
@@ -47,6 +46,7 @@ ASK_TOOL = {
                     },
                 },
             },
+            "required": ["questions"],
             "additionalProperties": False,
         },
     },

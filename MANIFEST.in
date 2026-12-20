@@ -1,5 +1,5 @@
 include mcp.example.json
 include config.example.json
-recursive-include tests *.py
-recursive-include scripts *.py
-recursive-include docs *.svg
+recursive-include tests *.py *.json
+recursive-include scripts *.py *.ts
+recursive-include docs *.svg *.md *.json

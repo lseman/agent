@@ -12,14 +12,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from prompt_toolkit.application import run_in_terminal
-from prompt_toolkit.shortcuts import radiolist_dialog
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
 from .config import EFFORTS, Settings, settings_path
+from .picker import pick_session
 from .session import Session
-from .themes import style as theme_style
 
 QUEUED = {"/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
 
@@ -82,9 +81,8 @@ class UserCommands:
         self.agent.config = replace(self.agent.config, **changes)
 
     async def choose(self, title, values, current):
-        return await radiolist_dialog(title=title, text="Choose a value; it will be saved in config.json.",
-                                     values=[(value, value) for value in values], default=current,
-                                     style=theme_style(self.agent.config.theme)).run_async()
+        return await self.screen.choose(title=title, text="Choose a value; it will be saved in config.json.",
+                                        values=[(value, value) for value in values], default=current)
 
     def flush_shell(self):
         if self.shared_shell:
@@ -149,11 +147,9 @@ class UserCommands:
                 agent.provider.reasoning_effort = value
                 console.print(Text("Reasoning effort: " + value + " (provider support required)", style="dim"))
         elif command in {"/sessions", "/resume"} and not (command == "/resume" and argument):
-            found = Session.list(agent.config.state_dir, agent.config.workspace, argument)
-            table = Table("ID", "Name", "Updated", title="Sessions · /resume ID")
-            for item in found:
-                table.add_row(Text(item["id"]), Text(item["name"]), Text(item["updated"][:19]))
-            console.print(table if found else "No matching sessions.")
+            selected = await pick_session(agent.session, agent.config.theme, argument)
+            if selected and selected != agent.session.id:
+                self._switch(Session(agent.config.state_dir, agent.config.workspace, selected))
         elif command == "/resume":
             matches = [item for item in Session.list(agent.config.state_dir, agent.config.workspace)
                        if item["id"].startswith(argument) or item["name"].casefold() == argument.casefold()]

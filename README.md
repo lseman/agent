@@ -1,7 +1,8 @@
 # Logician
 
 A small Python coding agent inspired by FreeHand. One agent loop,
-a bash tool, shell-accessible MCP servers, streaming output, and an append-only conversation journal.
+native Bash and interactive question tools, shell-accessible MCP servers, streaming output,
+and an append-only conversation journal.
 Requires Python 3.12+, bash, and Linux or macOS.
 
 ```bash
@@ -10,12 +11,44 @@ uv run logician --workspace .
 uv run logician --workspace . "Fix the failing tests and verify the change"
 uv run logician --workspace . --jsonl "Explain this repository"
 uv run logician --workspace . --resume SESSION_ID
+logician -c
+logician -c "Verify the last change"
+git diff | logician -p -
 ```
+
+After installing with `uv tool install .`, use `logician` directly.
+`-c` or `--continue` resumes the most recent conversation in this workspace.
+Empty sessions, renames and trashed conversations do not count. If no conversation
+exists or the latest one is locked, Logician reports the problem. Use `-p TEXT`
+for a single task or `-p -` for a prompt read from stdin. Both work with `-c`
+and `--jsonl`. Include instructions with the data when piping a diff, for example
+`{ echo 'Review this diff for regressions'; git diff; } | logician -p -`.
 
 By default, connects to llama.cpp at `http://100.102.123.74:8080/v1` using
 `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`. No API key is needed for this server.
 Override with `--base-url` and `--model`, or `OPENAI_BASE_URL` and
 `LOGICIAN_MODEL`. For authenticated providers, set `OPENAI_API_KEY`.
+
+## How the agent works
+
+The system prompt guides the agent to inspect the workspace, preserve existing edits,
+verify changes, and report failed or missing checks. The model chooses the checks.
+Put project-specific instructions such as the preferred test command in the workspace
+root's `AGENTS.md`.
+
+The agent runs commands through `bash`. In interactive sessions it can also call
+`ask_user` to collect decisions. Calls run in order. After a question, Logician
+skips all remaining calls from that response and returns the results to the model.
+This applies even if the question was dismissed or invalid. Earlier commands
+remain in effect. The model must issue any further commands in a new response.
+Questions open directly above the input bar: arrows or a click select a choice,
+Enter confirms, Esc dismisses, and Ctrl+C interrupts. Closing the picker restores
+the draft and typing focus. Model, effort, and theme pickers use the same screen.
+
+Use [skills](#skills) for specialized workflows and [MCP servers](#mcp-servers)
+for external integrations. [Sessions](#sessions-and-context) keep the conversation
+and tool results available across restarts. For guidance that should apply to
+every new session in a project, use `AGENTS.md`.
 
 ## Configuration and appearance
 
@@ -34,6 +67,7 @@ See [config.example.json](config.example.json).
   "theme": "auto",
   "reasoning_effort": "default",
   "show_thinking": true,
+  "auto_compact": true,
   "bash_timeout_s": 120,
   "checkpoints": true,
   "max_turns": 100
@@ -70,8 +104,27 @@ settings in the file and restart to apply them. `/status` shows its path.
 The model protocol is implemented directly in `provider.py`: HTTP requests,
 SSE parsing, streaming text, usage, and fragmented tool calls. There is no OpenAI
 SDK dependency. `httpx2` handles HTTP connections, timeouts, and cancellation;
-the same HTTP library is used by the MCP SDK. Connection failures and transient
+the same HTTP library is used by the native MCP client. Connection failures and transient
 HTTP errors retry before streaming; interrupted streams are never replayed.
+Connection activity shows **Connecting**, **Waiting**, or **Retrying**, including
+the next attempt and retry delay. **Ctrl+C** cancels connections, retry waits, and
+streams immediately while preserving the draft. Headless activity goes to stderr;
+JSONL exposes these transitions as `connection` events.
+
+Recovery settings in `config.json`:
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| `request_max_retries` | `2` | Additional attempts for connection failures or HTTP 429/500/502/503/504; `0` disables retries. |
+| `retry_budget_s` | `30` | Maximum sum of retry delays per model request; `0` disables positive retry waits. |
+| `stream_idle_timeout_s` | `120` | Maximum wait for response headers, network reads, or the next SSE data event. Heartbeat comments do not reset the SSE timer. |
+
+Connection establishment has a separate 10-second timeout per attempt. Retry
+delays grow from 0.5 seconds and respect the server's `Retry-After` seconds or HTTP
+date. If a requested delay exceeds the remaining budget, recovery stops rather
+than retrying early. The wait budget excludes network request time. A timeout or
+disconnect after a stream starts closes it and reports an error; send another
+message to continue. Already completed tools remain in the session.
 
 When the server emits `reasoning_content` (or textual `reasoning`), its thinking
 streams in a muted section above the response. The response remains rendered as
@@ -81,7 +134,6 @@ Headless text sends thinking to stderr and the answer to stdout. JSONL emits
 separate `reasoning` and `text` events. Servers that do not expose reasoning
 continue to display just the response; raw `<think>` tags are not parsed locally.
 
-Install the `logician` command with `uv tool install .` from the repository root.
 The Python implementation replaces the former TypeScript/Bun application; Bun and
 Rust are no longer required. `python -m logician` is also available after installation.
 
@@ -89,9 +141,15 @@ The terminal uses **Rich** for streaming Markdown, syntax highlighting, command
 panels, live activity indicators, and usage receipts, and **prompt_toolkit** for
 the composer. Input includes persistent history, Ctrl+R history search, slash
 command completion, and a context/usage footer. Enter sends; Alt+Enter inserts a
-new line. While a task runs, Enter delivers your message at the next model step,
+new line. With a menu entry selected, Enter confirms the completion first; press
+Enter again to send. Slash lookup also searches descriptions when no command
+prefix matches: `/reasoning` finds `/effort`. While a task runs, Enter delivers your message at the next model step,
 after the current response and complete tool batch. It also works when the model
 is finishing its answer. `/queue MESSAGE` instead waits for the task to finish.
+The composer grows to eight rows and shows **Send**, **Steer**, or **Queue**
+for ordinary messages. **Alt+Q** adds or removes the `/queue ` prefix while
+you edit. File references and collapsed pastes are highlighted in place.
+The shortcut row adapts to your draft and hides on short terminals.
 Press **↑ on an empty input** to take back the last pending message and its images.
 A session or context command queued earlier acts as a boundary: later messages
 wait behind it. Steering shares the active task's file checkpoint and turn limit.
@@ -103,10 +161,12 @@ the full draft in `$VISUAL` or `$EDITOR`; save and exit to return to the input.
 Editor failures preserve the original draft. These are also the terminal libraries used by
 [FreeHand](https://github.com/microsoft/FreeHand/blob/main/pyproject.toml).
 
-The status bar stays on one row: activity, model, measured context tokens versus
-the served window, input/output totals (`↑` / `↓`), generation speed, cached tokens,
-and elapsed time. It drops secondary details on narrow terminals; `/status` shows
-them all. The context count is the **last measured request** (prompt plus generated
+The status bar keeps activity and model on the left and context usage on the right.
+When the context window and token count are known, it also shows the percentage
+used as space allows, highlighted from 80% onward.
+During a task, it adds speed, token totals and elapsed time as space allows.
+Wide terminals also show cached tokens and retain details while idle.
+Use `/status` for the usage breakdown. The context count is the **last measured request** (prompt plus generated
 tokens), including provider tool overhead. It refreshes on the next request after
 context edits. Before a measurement, the count is unknown; character counts are a
 fallback for servers with no context metadata. llama.cpp's `/props` or served
@@ -117,7 +177,7 @@ model `n_ctx` supplies the window; training-window sizes are never used.
 The composer and status bar stay pinned at the bottom while the model thinks,
 streams replies, and runs commands. You can keep drafting; Enter steers the active
 task at its next model step. Ctrl+C interrupts the active task
-and preserves your draft. PageUp/PageDown scroll the transcript; Ctrl+End follows
+and preserves your draft. The mouse wheel and PageUp/PageDown scroll the transcript. Ctrl+End follows
 the newest output again. On exit, the visible transcript returns to normal terminal
 scrollback. The on-screen transcript retains up to one million characters; the
 session journal retains the full conversation.
@@ -127,8 +187,12 @@ Regenerate with `uv run python scripts/preview.py`.
 
 The interactive interface supports `/help`, `/context`, `/compact`,
 `/status`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
-Consecutive commands fold into a summary such as "Ran 6 commands · 1 failed".
-Failed commands keep their details visible. **Ctrl+O** or `/tools` switches earlier
+Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
+Click the summary to reveal a list, then click any tool to expand or collapse its
+arguments and output independently. Each group remembers its own expanded tools.
+Active commands stay visible until they finish; successful commands then fold
+into the summary. Failed and interrupted commands keep their details visible.
+**Ctrl+O** or `/tools` remains a shortcut to switch earlier
 and future command groups between compact and expanded; `/tools hide` and `/tools show`
 hide or restore them. `/thinking` toggles thinking throughout the retained
 transcript. `/search TEXT` opens hidden blocks, highlights matches, and jumps to
@@ -170,6 +234,15 @@ Python sessions; existing TypeScript sessions are not imported. The data directo
 keeps its original `logician-python` name so existing Python sessions, images, and
 MCP configuration remain available.
 
+## Cleaning up shell logs
+
+`logician gc --dry-run` lists full shell logs older than 30 days across **all
+workspaces** in the state directory. Preview is the default. Use `--days 60` to
+change the age or `--state-dir PATH` to select another store. Repeat with
+`--apply` instead of `--dry-run` to permanently remove eligible logs. Open session
+journals are skipped. Older commands in closed sessions and their forks fall back
+to saved previews. Cleanup leaves journals, trash, images and undo snapshots intact.
+
 ## Your own shell commands
 
 Start an input with `!` to run a command yourself:
@@ -200,6 +273,12 @@ images are kept for your next model message.
 /compact
 ```
 
+In `/sessions` or `/resume`, type to filter, use ↑/↓ to preview the last exchange
+and Enter to resume. Ctrl+R edits the selected name. Ctrl+D moves a closed session
+to Trash. Tab switches between sessions and Trash, where Enter restores the selection.
+Esc cancels a rename or closes the picker. Trash adds a marker beside the journal
+and preserves all files. Switch away from the current session before trashing it.
+
 Session names and forks are durable. Forks preserve the original journal, including
 history removed from active context. Resume redraws up to 500 recent journal
 messages; the on-screen transcript remains bounded. Session switching and file
@@ -219,14 +298,82 @@ The rejected file is preserved as `<id>.context.rejected.json`. If the model API
 rejects an adopted edit with HTTP 400, 413, or 422, the previous context is restored
 with a note for the agent. Pending rollback state survives resume. The append-only
 journal preserves earlier messages and accepted edits; forks preserve that history.
-The model also sees its last measured runtime meter. `/compact` remains an explicit
-convenience command; there is no automatic compaction threshold.
+
+Runtime measurements stay in the terminal and JSONL events. Keeping them out of
+the system prompt lets llama.cpp reuse the unchanged conversation prefix. Cache
+reuse depends on the server, model template and available cache space.
+
+### Automatic context management
+
+When context reaches roughly 80% of a known window, Logician asks the model to
+summarize older messages before the next turn. It uses reported token counts plus
+an estimate for new input. After a restart or an edit it estimates the full request.
+Estimates are approximate, especially for images. A single oversized request can
+still exceed the window.
+
+The latest user message and last exchange stay intact. Logician also keeps recent
+complete exchanges up to about a quarter of the window. Tool calls stay paired
+with their results. The full journal remains available even if a summary misses
+details. Summarization makes an extra model request with tools disabled. Empty,
+failed or larger summaries leave the active messages intact. Pending context
+edits awaiting server validation defer automatic compaction.
+
+Set `"auto_compact": false` in `config.json` to opt out. Without a known window,
+automatic compaction stays off. Use `/compact` to summarize the entire active
+context manually. Both modes ask the model to organize the summary by objective,
+user constraints, decisions, modified files, completed work, verification results,
+remaining work, and known problems. Empty sections may be omitted.
+
+### SnapCompact port (experimental)
+
+`/compact snapcompact` uses a port of
+[Oh My Pi SnapCompact 19.8.6](https://github.com/can1357/oh-my-pi/tree/v19.8.6/packages/snapcompact).
+The pipeline runs in Python; the upstream Rust glyph renderer preserves its font
+selection, spacing, baseline, antialiasing, palette, and PNG behavior. No Bun or
+Node runtime is needed.
+
+Build the optional renderer once with Rust 1.97+, Cargo, and a C toolchain:
+
+```bash
+logician snapcompact build
+# In a development checkout: make snapcompact
+```
+
+Use `--state-dir PATH` with the build command when using a separate state store.
+`logician snapcompact path` reports the selected binary. Text summarization needs
+no Rust installation. A missing renderer gives a manual error or automatic summary
+fallback; compaction does not install dependencies or build code implicitly.
+
+```text
+/compact snapcompact        # local archive pass
+/compact summary            # model-written text summary
+```
+
+`/compact` uses the configured strategy. To opt into bitmap maintenance, set
+`"compaction_strategy": "snapcompact"` and restart. The default remains `"summary"`.
+`snapcompact_shape` defaults to `auto` (the OpenAI-compatible `8on22-bw` profile,
+with CJK auto selection); `snapcompact_frame_size` defaults to 1568.
+
+Recent complete exchanges stay live. Older history uses scoped serialization,
+explicit head/tail caps for long tool data, text edges and a bitmap middle, with
+original records saved for exact recovery. Archives survive resume and fork and
+are rebuilt from source during repeated compaction. Provider rejection retains
+rollback behavior. Generated PNGs and image detail hints reach the provider intact.
+
+The port matched upstream pixels on 11 reference cases and matched upstream Qwen
+recall on three generated seeds, including its errors: **6/9 exact values** for
+both. A live continuation recovered **4/4** elided values by reading the exact
+source. These are limited diagnostics, not proof of general task quality; keep
+summaries selected for dependable exact recall. See [port details](docs/snapcompact.md)
+and [verification results](docs/snapcompact-port-results.md).
 
 ## Images
 
 Paste an image with **Ctrl+V**, or drag image files into the input. Images are
 added to your draft; write your message and press Enter. The status bar shows the
-pending image count. **Alt+Backspace on an empty input** clears draft images.
+pending image count. The composer shows filenames as space permits.
+**Alt+X** removes the last image without changing your text.
+**Alt+Backspace on an empty input** clears draft images.
 Clipboard image paste uses `wl-paste` on Wayland or `xclip` on X11. Drag-and-drop
 uses the terminal's bracketed paste of local file paths; if a terminal inserts a
 plain path instead, press Enter on that path to add the image to the draft.
@@ -307,10 +454,10 @@ such as `python/python-implementation/SKILL.md`. Symlinked skills are supported;
 aliases and directory cycles do not create duplicate entries. Hidden folders and
 build/cache directories are skipped. Missing skill directories are harmless.
 
-Following [FreeHand's approach](https://github.com/microsoft/FreeHand/blob/main/src/freehand/session.py),
-the model receives a catalog of names, descriptions, and absolute file paths.
-It reads the relevant `SKILL.md` with bash when a task matches the description.
-Full skill bodies are not added to every request, and no new tool is needed.
+The model gets a compact directory list with one shared root, skill names where
+they differ from the directory, and short hints. Logician builds this list at
+session setup and on `/skills reload`. The model reads the relevant `SKILL.md`
+with bash on demand. Longer descriptions remain available in `/skills`.
 
 ```text
 /skills
@@ -343,7 +490,9 @@ uv run logician --workspace . '$python-implementation Fix the parser'
 ## MCP servers
 
 Connect local servers over **stdio** or remote servers over **Streamable HTTP**
-using the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk).
+using Logician's native MCP client, without an MCP SDK at runtime.
+It implements JSON-RPC initialization, version negotiation, cancellation, tool
+discovery and calls, and JSON/SSE HTTP responses. See [client details](docs/mcp-client.md).
 Start with [mcp.example.json](mcp.example.json), replacing the executable and
 server path with your server's launch command:
 

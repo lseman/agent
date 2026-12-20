@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .images import MAX_BATCH_IMAGES, ImageStore
+from .mcp_protocol import Client, HTTPTransport, StdioTransport
 
 RESULT_LIMIT = 64 * 1024
 
@@ -151,11 +152,6 @@ class MCP:
         await self._stack.aclose()
 
     async def _connect(self, server, resources):
-        # Import the SDK only when at least one server is configured.
-        from mcp import Client
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-        from mcp.client.streamable_http import streamable_http_client
-
         options = server.options
         if "command" in options:
             logs = self.state_dir / "mcp-logs"
@@ -164,40 +160,36 @@ class MCP:
             cwd = Path(expand(options.get("cwd", str(self.workspace)))).expanduser()
             if not cwd.is_absolute():
                 cwd = self.workspace / cwd
-            parameters = StdioServerParameters(
-                command=expand(options["command"]), args=[expand(arg) for arg in options.get("args", [])],
-                env={**os.environ, **{k: expand(v) for k, v in options.get("env", {}).items()}}, cwd=cwd,
+            transport = StdioTransport(
+                expand(options["command"]), [expand(arg) for arg in options.get("args", [])],
+                env={**os.environ, **{k: expand(v) for k, v in options.get("env", {}).items()}},
+                cwd=cwd, stderr=log,
             )
-            transport = stdio_client(parameters, errlog=log)
         else:
-            import httpx2
-
-            http = await resources.enter_async_context(httpx2.AsyncClient(
+            transport = HTTPTransport(
+                expand(options["url"]), timeout=server.timeout,
                 headers={key: expand(value) for key, value in options.get("headers", {}).items()},
-                timeout=httpx2.Timeout(30, read=server.timeout),
-            ))
-            transport = streamable_http_client(expand(options["url"]), http_client=http,
-                                               max_sse_event_size=32 * 1024 * 1024)
-        return await resources.enter_async_context(Client(transport, read_timeout_seconds=server.timeout))
+            )
+        return await resources.enter_async_context(Client(transport, timeout=server.timeout))
 
     async def _discover(self, client, server):
         tools, names, cursors = [], set(), set()
         cursor = None
         while True:
             page = await client.list_tools(cursor=cursor)
-            for tool in page.tools:
-                name = tool_name(server, tool.name)
+            for tool in page["tools"]:
+                name = tool_name(server, tool["name"])
                 if name in names or name in self.routes:
                     raise ValueError(f"Duplicate MCP tool: {name}")
                 names.add(name)
                 tools.append({
-                    "type": "function", "original_name": tool.name,
+                    "type": "function", "original_name": tool["name"],
                     "function": {
-                        "name": name, "description": f"[{server}] {tool.description or tool.name}",
-                        "parameters": tool.input_schema,
+                        "name": name, "description": f"[{server}] {tool.get('description') or tool['name']}",
+                        "parameters": tool["inputSchema"],
                     },
                 })
-            cursor = page.next_cursor
+            cursor = page.get("nextCursor")
             if not cursor:
                 return tools
             if cursor in cursors:
@@ -217,32 +209,34 @@ class MCP:
             return {"error": f"MCP server {server.name}: {error_summary(error)}"}
         text, images, image_errors = [], [], []
         store = ImageStore(self.state_dir)
-        for block in result.content:
-            if block.type == "text":
-                text.append(block.text)
-            elif block.type == "image" or (
-                block.type == "resource" and getattr(block.resource, "blob", None)
-                and (getattr(block.resource, "mime_type", None) or "").startswith("image/")
+        for block in result["content"]:
+            kind = block["type"]
+            resource = block.get("resource", {})
+            if kind == "text":
+                text.append(block["text"])
+            elif kind == "image" or (
+                kind == "resource" and resource.get("blob")
+                and resource.get("mimeType", "").startswith("image/")
             ):
                 if len(images) >= MAX_BATCH_IMAGES:
                     text.append("[Additional image omitted: four-image result limit]")
                     continue
                 try:
-                    source = block if block.type == "image" else block.resource
-                    encoded = source.data if block.type == "image" else source.blob
-                    images.append(store.add_base64(encoded, source.mime_type,
+                    source = block if kind == "image" else resource
+                    encoded = source["data"] if kind == "image" else source["blob"]
+                    images.append(store.add_base64(encoded, source["mimeType"],
                                                    name=f"{server.name}/{original} image {len(images) + 1}"))
                 except (ValueError, OSError) as error:
                     image_errors.append(str(error))
                     text.append("[Image could not be attached: " + str(error) + "]")
-            elif block.type == "resource" and getattr(block.resource, "text", None) is not None:
-                text.append(block.resource.text)
+            elif kind == "resource" and resource.get("text") is not None:
+                text.append(resource["text"])
             else:
-                text.append(f"[{block.type} content is not supported]")
-        structured = result.structured_content
+                text.append(f"[{kind} content is not supported]")
+        structured = result.get("structuredContent")
         output = "\n".join(text) or (json.dumps(structured, ensure_ascii=False) if structured else "")
         data = {"server": server.name, "tool": original, "output": output,
-                "is_error": result.is_error or bool(image_errors), "structured_content": structured,
+                "is_error": result.get("isError", False) or bool(image_errors), "structured_content": structured,
                 "truncated": False}
         if images:
             data["images"] = images

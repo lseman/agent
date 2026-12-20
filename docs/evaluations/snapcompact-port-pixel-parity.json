@@ -1,0 +1,192 @@
+{
+  "reference": "@oh-my-pi/snapcompact@19.8.6",
+  "results": [
+    {
+      "case": "spaces",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "ea1422d693fc557790c8c308ab1dd70492e2043c5927305354387c344d6ac7dc"
+        }
+      ]
+    },
+    {
+      "case": "ansi",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "e096f304fe7007e60b355b5abdc0c1862aa1fa5d0e677428e5a6da7ccab265e2"
+        }
+      ]
+    },
+    {
+      "case": "emoji",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "61b52d374e8a8fca5b9afb09756720a54546313c50b1f6f8515aa8c60896ad5c"
+        }
+      ]
+    },
+    {
+      "case": "unicode",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 0,
+      "pixels": [],
+      "matching_unrenderable_case": "SnapCompact: No single font covers enough text (7.1% fallback)"
+    },
+    {
+      "case": "format",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "43b4fb5ebe2e8230254c17e750ea986b6b960959e980a49d35252eaba2dd2da7"
+        }
+      ]
+    },
+    {
+      "case": "dim",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "78c7e8bd2b0d84324c944c4e86dbe4f00f19d84f05705e32f8f53835a51e2eca"
+        }
+      ]
+    },
+    {
+      "case": "latin",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "f1153ed690717bf6e71849c5f7013228020a600723cebedf146b5dc3b722938a"
+        }
+      ]
+    },
+    {
+      "case": "identifier",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 1,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            64
+          ],
+          "rgba_sha256": "b07f27991699b7b97de804b69accc7d24db68d4aab9fbf5b9a2b246653143589"
+        }
+      ]
+    },
+    {
+      "case": "multiple-pages",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 4,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            1562
+          ],
+          "rgba_sha256": "185e8f7d17b73d75a040d02d674dd560cbb38d35b414bc6a3d93f3056ce07bb3"
+        },
+        {
+          "size": [
+            1568,
+            1562
+          ],
+          "rgba_sha256": "a0fb5785e47ef64c24be94b4ca5e0ca13202151a9e051b46f9718704d5e0fedd"
+        },
+        {
+          "size": [
+            1568,
+            1562
+          ],
+          "rgba_sha256": "b0a67c8349a27080fb10aa9aefe04912a49b1b6b970f09a4f0745f8f0699ce16"
+        },
+        {
+          "size": [
+            1568,
+            572
+          ],
+          "rgba_sha256": "0102c2e598c3f89972c312333eb025ee61aa10242c2cb6359a95584f564609fa"
+        }
+      ]
+    },
+    {
+      "case": "cjk-heavy",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 0,
+      "pixels": [],
+      "matching_unrenderable_case": "SnapCompact: No single font covers enough text (100.0% fallback)"
+    },
+    {
+      "case": "dim-page-boundary",
+      "normalization_equal": true,
+      "pixels_equal": true,
+      "frames": 3,
+      "pixels": [
+        {
+          "size": [
+            1568,
+            1562
+          ],
+          "rgba_sha256": "b613b50e2de573aa4385bd81e9cb671c68f45089a557752bebbc72b2ba24233b"
+        },
+        {
+          "size": [
+            1568,
+            1562
+          ],
+          "rgba_sha256": "0e4e631a612022c6f4d6077e6270f2a08d14cbbb653bd4968397e8a2f27a8804"
+        },
+        {
+          "size": [
+            1568,
+            528
+          ],
+          "rgba_sha256": "92663bd46cac718b25cdb898c5bba6702ffbee95799e9cfe2a47fe38a66f5acd"
+        }
+      ]
+    }
+  ],
+  "all_equal": true
+}

@@ -19,13 +19,18 @@ def resolve(name):
 
 def style(name):
     light = resolve(name) == "light"
-    background, foreground = ("#f7f8fa", "#243443") if light else ("#101820", "#dce7ef")
-    bar, muted = ("#e7edf2", "#4d6173") if light else ("#131a22", "#8295a8")
-    accent = "#176952" if light else "#78c9ad"
+    background, foreground = ("#f3f7fc", "#182b42") if light else ("#192330", "#e5edf7")
+    bar, muted = ("#e2ebf6", "#455e78") if light else ("#101720", "#a0b3c9")
+    accent = "#135fa6" if light else "#85c5ff"
+    success = "#10664b" if light else "#77dfb2"
     return Style.from_dict({
         "": "",
         "bottom-toolbar": f"noreverse bg:{bar} {muted}",
-        "status-ready": accent, "status-busy": "#936117" if light else "#e4b574",
+        "composer": foreground,
+        "composer-mode": f"bold {accent}",
+        "composer-rule": "#9cb7d2" if light else "#395872",
+        "attachment": accent,
+        "status-ready": success, "status-busy": "#885309" if light else "#ffc77c",
         "status-model": foreground, "status-value": "#255b7b" if light else "#a7c9dd",
         "status-muted": muted, "status-hint": muted, "prompt": f"bold {accent}",
         "completion-menu.completion": f"bg:{bar} {foreground}",
@@ -33,5 +38,6 @@ def style(name):
         "completion-menu.meta.completion": f"bg:{bar} {muted}",
         "completion-menu.meta.completion.current": f"bg:{accent} {background}",
         "dialog": f"bg:{background} {foreground}", "dialog.body": f"bg:{background} {foreground}",
+        "dialog frame.label": f"bold {accent}", "dialog frame.border": muted,
         "button.focused": f"bg:{accent} {background}",
     })

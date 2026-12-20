@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/can1357/oh-my-pi",
+  "tag": "v19.8.6",
+  "revision": "d2bc257862d32a378efb5d776714949235aa3153",
+  "package": "@oh-my-pi/snapcompact@19.8.6",
+  "source": "crates/natives/src/snapcompact.rs",
+  "source_sha256": "908c74466a087d0a76292f7e64784fc6fe288393b7c82dd467e7cd83de5d06e5",
+  "adaptations": [
+    "Replace N-API worker bindings with a bounded JSON subprocess interface",
+    "Load system fonts with fontdb directly instead of resvg",
+    "Keep native glyph, baseline, cmap, palette, font fallback and PNG logic",
+    "Use serde 1.0.228: the upstream lockfile version 1.0.229 is yanked; glyph dependencies retain pinned versions",
+    "Remove N-API string conversion/error property access from the CLI boundary and tests"
+  ]
+}
