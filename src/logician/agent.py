@@ -356,8 +356,17 @@ class Agent:
                 or "command" not in arguments or arguments.get("background")):
             return await self.shell.execute(arguments)
         before = None
+        paths = review.command_paths(arguments["command"])
+
+        def capture_command():
+            snapshot = review.capture()
+            external = review.capture_paths(paths)
+            snapshot["files"].update(external["files"])
+            snapshot["skipped"].extend(external["skipped"])
+            return snapshot
+
         try:
-            before = await asyncio.to_thread(review.capture)
+            before = await asyncio.to_thread(capture_command)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # Change summaries must never prevent command execution.
         result = await self.shell.execute(arguments)
@@ -365,7 +374,7 @@ class Agent:
             return {**result, "file_changes_unavailable": True}
         if before is not None:
             try:
-                after = await asyncio.to_thread(review.capture)
+                after = await asyncio.to_thread(capture_command)
                 changes = await asyncio.to_thread(review.file_changes, before, after,
                                                  self.session.state_dir / "sessions" / self.session.id / "diffs")
                 if changes:

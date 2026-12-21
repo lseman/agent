@@ -42,7 +42,6 @@ def test_thinking_stays_visible_when_answer_arrives_and_does_not_leak_between_tu
     assert display.state == "responding"
     display.emit("meter", elapsed_seconds=1, context_characters=100)
     output = stream.getvalue()
-    assert "Thinking" in output
     assert "Check the arithmetic." in output
     assert "The answer is 42." in output
     assert "**The answer" not in output
@@ -59,7 +58,7 @@ def test_headless_thinking_uses_stderr_and_keeps_stdout_clean(capsys):
     display.emit("done", turns=1, session_id="test")
     captured = capsys.readouterr()
     assert captured.out == "42\n"
-    assert "Thinking" in captured.err
+    assert "Thinking" not in captured.err
     assert "Check the arithmetic." in captured.err
 
 

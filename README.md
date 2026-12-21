@@ -236,7 +236,10 @@ or **Deleted** file rows with added/removed line counts. These remain visible wh
 tool output is folded; click a file row to inspect its saved diff. They survive
 session resume. Detection compares the actual workspace immediately before and
 after the command, including failed commands, and follows checkpoint ignore rules
-and size limits. Background writes and files outside the workspace are not watched;
+and size limits. External file and directory paths written explicitly in the command
+(such as `/tmp/example.txt` or `cd /tmp/project`) are also compared and shown with
+absolute path labels. These external summaries do not extend workspace undo.
+Paths constructed entirely at runtime and background writes are not watched;
 concurrent edits can be included in the observed delta. Diff previews show up to
 64 KiB, with the full diff retained in the session's `diffs` directory.
 Click the summary to reveal a list, then click any tool to expand or collapse its

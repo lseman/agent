@@ -65,7 +65,6 @@ def response_view(reasoning, content, code_theme="ansi_dark"):
     if not reasoning:
         return answer
     return Group(
-        Text("Thinking", style="dim italic"),
         Padding(Markdown(reasoning, code_theme=code_theme, style="dim"), (0, 0, 1, 2)),
         answer,
     )
@@ -453,9 +452,7 @@ class Display:
         elif event == "reasoning":
             if not self.show_thinking:
                 return
-            if not self._headless_thinking:
-                self.console.print("Thinking", style="dim italic")
-                self._headless_thinking = True
+            self._headless_thinking = True
             self.console.print(Text(data["text"], style="dim"), end="")
         elif event == "text":
             if self._headless_thinking:

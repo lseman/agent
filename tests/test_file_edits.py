@@ -141,3 +141,54 @@ def test_change_colors_survive_terminal_encoding(marker, background, foreground,
     assert all(f'bg:{background}' in style for style, _ in changed)
     assert all(foreground in style for style, _ in changed)
     assert all('dim' not in style for style, _ in changed)
+
+
+async def test_external_files_report_creation_edit_deletion_and_saved_diffs(tmp_path):
+    from pathlib import Path
+
+    workspace = tmp_path / 'project'
+    workspace.mkdir()
+    external = tmp_path / 'outside folder' / 'example.txt'
+    external.parent.mkdir()
+    config = Config('test', 'http://local/v1', 'local', workspace, tmp_path / 'state')
+    session = Session(config.state_dir, workspace)
+    shell = Shell(workspace, lambda *args, **kwargs: None)
+    agent = Agent(config, session, ScriptedProvider(), shell, lambda *args, **kwargs: None)
+    try:
+        for operation, kind, added, removed in [
+            (f'printf "first\\n" > {shlex.quote(str(external))}', 'added', 1, 0),
+            (f'printf "second\\n" > {shlex.quote(str(external))}', 'edited', 1, 1),
+            (f'rm {shlex.quote(str(external))}', 'deleted', 0, 1),
+        ]:
+            result = await agent._execute_bash({'command': operation})
+            assert result['exit_code'] == 0
+            assert len(result['file_changes']) == 1
+            change = result['file_changes'][0]
+            assert change['path'] == str(external)
+            assert (change['kind'], change['added'], change['removed']) == (kind, added, removed)
+            assert Path(change['diff_path']).read_text()
+        assert str(external) not in agent.review.capture()['files']
+    finally:
+        await shell.close()
+        session.close()
+
+
+async def test_external_directory_tracks_relative_script_writes(tmp_path):
+    workspace = tmp_path / 'project'
+    workspace.mkdir()
+    external = tmp_path / 'external'
+    external.mkdir()
+    config = Config('test', 'http://local/v1', 'local', workspace, tmp_path / 'state')
+    session = Session(config.state_dir, workspace)
+    shell = Shell(workspace, lambda *args, **kwargs: None)
+    agent = Agent(config, session, ScriptedProvider(), shell, lambda *args, **kwargs: None)
+    try:
+        command = f'cd {shlex.quote(str(external))} && printf "new\\n" > new.txt'
+        result = await agent._execute_bash({'command': command})
+        assert [change['path'] for change in result['file_changes']] == [str(external / 'new.txt')]
+        script = f'from pathlib import Path; Path({str(external / "new.txt")!r}).write_text("edited\\n")'
+        result = await agent._execute_bash({'command': shlex.join([sys.executable, '-c', script])})
+        assert result['file_changes'][0]['kind'] == 'edited'
+    finally:
+        await shell.close()
+        session.close()

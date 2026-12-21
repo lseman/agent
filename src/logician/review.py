@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -109,6 +110,72 @@ class Review:
                     total += entry.get("size", 0)
             except (ValueError, OSError):
                 skipped.append(name)
+        return {"files": files, "skipped": skipped}
+
+    def command_paths(self, command):
+        """Find explicit external paths without evaluating shell code."""
+        if not isinstance(command, str):
+            return []
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            tokens = []
+        # Also inspect embedded script literals, such as Path('/tmp/example').
+        tokens.extend(match.group(2) for match in re.finditer(
+            r"([\"'])([^\"'\n]+)\1", command))
+        tokens.extend(re.findall(r"(?<![\w/])(?:/|\.\./|~/)[^\s\"'`;|&(){}<>\\]+", command))
+        paths = set()
+        for token in tokens:
+            token = os.path.expandvars(os.path.expanduser(token))
+            if not token.startswith(("/", "../")) or "\n" in token:
+                continue
+            path = Path(os.path.abspath(self.workspace / token))
+            if path == Path(path.anchor) or path == self.workspace or self.workspace in path.parents:
+                continue
+            if path in self.workspace.parents:
+                continue
+            if any(path == excluded or excluded in path.parents for excluded in self.excluded):
+                continue
+            paths.add(path)
+        return sorted(paths)[:128]
+
+    def capture_paths(self, paths):
+        """Bounded snapshots for command summaries only; never used for undo."""
+        files, skipped, total = {}, [], 0
+
+        def capture(path):
+            nonlocal total
+            name = str(path)
+            if name in files:
+                return
+            if any(part in CACHES for part in path.parts):
+                return
+            if any(path == excluded or excluded in path.parents for excluded in self.excluded):
+                return
+            try:
+                if total >= TOTAL_LIMIT or len(files) >= 5000:
+                    raise ValueError("Checkpoint budget exhausted")
+                entry = self._entry(path, store=True)
+                if entry is not None:
+                    if total + entry.get("size", 0) > TOTAL_LIMIT:
+                        raise ValueError("Checkpoint budget exhausted")
+                    files[name] = entry
+                    total += entry.get("size", 0)
+            except (ValueError, OSError):
+                skipped.append(name)
+
+        for path in paths:
+            if path.is_dir() and not path.is_symlink():
+                for parent, directories, names in os.walk(path, followlinks=False):
+                    base = Path(parent)
+                    directories[:] = sorted(name for name in directories if name not in CACHES
+                                             and not any(base / name == excluded or
+                                                         excluded in (base / name).parents
+                                                         for excluded in self.excluded))
+                    for name in sorted(names):
+                        capture(base / name)
+            else:
+                capture(path)
         return {"files": files, "skipped": skipped}
 
     def _save(self, path, data):
