@@ -20,7 +20,7 @@ from .config import EFFORTS, Settings, settings_path
 from .picker import pick_session
 from .session import Session
 
-QUEUED = {"/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
+QUEUED = {"/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
 
 
 def code_blocks(text):
@@ -70,8 +70,7 @@ class UserCommands:
         self.display.close()
         self.screen.clear()
         self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
-        self.display.input_tokens = self.display.output_tokens = 0
-        self.display.elapsed = 0
+        self.display.reset_stats()
         self.display.state = "ready"
         self.display.welcome(self.agent)
 
@@ -100,7 +99,7 @@ class UserCommands:
         self.display.emit("tool_start", call_id="user-shell", name="bash",
                           arguments=json.dumps({"command": command}))
         try:
-            result = await self.agent.shell.execute({"command": command})
+            result = await self.agent._execute_bash({"command": command})
             self.display.emit("tool_result", result=result)
             if not private:
                 self.shared_shell.append("$ " + command + "\n" + json.dumps(result, ensure_ascii=False))
@@ -118,7 +117,13 @@ class UserCommands:
         command, _, argument = text.partition(" ")
         argument = argument.strip()
         agent, console = self.agent, self.display.console
-        if command == "/theme":
+        if command == "/refresh":
+            if argument:
+                raise ValueError("Usage: /refresh")
+            agent.refresh()
+            self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
+            console.print("Reloaded project instructions, skills and MCP servers.", style="dim")
+        elif command == "/theme":
             value = argument or await self.choose("Theme", ("auto", "dark", "light"), agent.config.theme)
             if value is not None:
                 self.save(theme=value)

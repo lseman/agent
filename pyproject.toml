@@ -7,7 +7,7 @@ name = "logician"
 version = "0.1.0"
 description = "A small terminal coding agent"
 requires-python = ">=3.12"
-dependencies = ["httpx2>=2.18,<3", "prompt-toolkit>=3,<4", "rich>=13,<15", "pillow>=12,<13", "regex>=2024.11.6,<2027"]
+dependencies = ["httpx2>=2.18,<3", "prompt-toolkit>=3,<4", "rich>=13,<15", "markdown-it-py>=3,<5", "pillow>=12,<13", "regex>=2024.11.6,<2027"]
 
 [project.scripts]
 logician = "logician.cli:main"

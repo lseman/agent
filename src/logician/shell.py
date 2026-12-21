@@ -2,10 +2,13 @@
 
 import asyncio
 import codecs
+import json
 import os
 import signal
 import tempfile
 from pathlib import Path
+
+from .background import ACTIVE, BackgroundJobs
 
 OUTPUT_LIMIT = 16 * 1024
 
@@ -17,14 +20,21 @@ TOOL = {
             "Run a bash command in the workspace and return its output and exit code. "
             "timeout_s overrides the configured timeout (120 seconds by default). "
             "Returns a bounded preview and output_path containing the complete raw output."
+            " Set background=true for servers, watchers, or long builds: returns job_id immediately; "
+            "no timeout applies unless timeout_s is explicit. Launched does not mean ready; check the port/health. "
+            "Use action=list, or action=status/logs/stop with job_id, to manage this session's background jobs. "
+            "Background jobs survive interrupts and exit; stop them explicitly."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
                 "timeout_s": {"type": "integer", "minimum": 1, "maximum": 86400},
+                "background": {"type": "boolean"},
+                "action": {"type": "string", "enum": ["list", "status", "logs", "stop"]},
+                "job_id": {"type": "string"},
             },
-            "required": ["command"],
+            "required": [],
             "additionalProperties": False,
         },
     },
@@ -41,6 +51,10 @@ class Shell:
         self.output_dir = Path(output_dir) if output_dir is not None else Path(state) / "outputs"
         self.process = None
         self._stop_task = None
+
+    @property
+    def background_jobs(self):
+        return BackgroundJobs(self.output_dir / "jobs")
 
     async def _terminate(self, process):
         try:
@@ -67,14 +81,40 @@ class Shell:
     async def execute(self, arguments):
         if not isinstance(arguments, dict):
             raise ValueError("bash arguments must be an object")  # noqa: TRY004
-        if set(arguments) - {"command", "timeout_s"}:
-            raise ValueError("bash accepts only command and timeout_s")
+        if set(arguments) - {"command", "timeout_s", "background", "action", "job_id"}:
+            raise ValueError("Unsupported bash argument")
+        if "action" in arguments:
+            if set(arguments) - {"action", "job_id"}:
+                raise ValueError("Job actions cannot include a command or execution options")
+            action = arguments["action"]
+            if action not in ("list", "status", "logs", "stop"):
+                raise ValueError("Job action must be list, status, logs, or stop")
+            if action == "list":
+                if "job_id" in arguments:
+                    raise ValueError("list does not accept a job_id")
+                jobs = await self.background_jobs.list()
+                return {"background": True, "jobs": jobs, "output": json.dumps(jobs)}
+            result = await getattr(self.background_jobs, action)(arguments.get("job_id"))
+            return {**result, "background": True,
+                    "running": None if result["state"] == "unknown" else result["state"] in ACTIVE,
+                    "output": result.get("output", f"Job {result['job_id']}: {result['state']}")}
+        if "job_id" in arguments:
+            raise ValueError("job_id requires a job action")
         command = arguments.get("command")
         timeout = arguments.get("timeout_s", self.timeout_s)
         if not isinstance(command, str) or not command.strip():
             raise ValueError("Provide a nonempty command")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 86400:
             raise ValueError("timeout_s must be an integer between 1 and 86400")
+        background = arguments.get("background", False)
+        if type(background) is not bool:
+            raise ValueError("background must be a boolean")
+        if background:
+            result = await self.background_jobs.start(command, self.workspace, self.env, arguments.get("timeout_s"))
+            return {**result, "background": True,
+                    "running": None if result["state"] == "unknown" else result["state"] in ACTIVE,
+                    "output": f"Background job {result['job_id']}: {result['state']}. "
+                              "Launch is not a readiness check. Inspect logs and verify its port/health endpoint."}
         if self.process is not None:
             raise ValueError("A bash command is already running")
         self.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

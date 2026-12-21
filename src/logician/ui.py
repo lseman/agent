@@ -9,10 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from prompt_toolkit.application import set_app
+from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from rich import box
 from rich.console import Console, Group
 from rich.live import Live
-from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.spinner import Spinner
@@ -20,11 +20,13 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from .background import ACTIVE
 from .commands import QUEUED, UserCommands
-from .composer import TerminalScreen, status_bar
+from .composer import TerminalScreen, fit_label, status_bar
 from .config import Settings, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
+from .markdown import Markdown
 from .themes import resolve as resolve_theme
 
 COMMANDS = {
@@ -47,8 +49,11 @@ COMMANDS = {
     "/queue": "Queue a separate follow-up: /queue MESSAGE",
     "/compact": "Compact context: /compact [summary|snapcompact] (vision required for bitmap)",
     "/tools": "Toggle full command output",
+    "/refresh": "Reload AGENTS.md, skills and MCP servers between tasks",
+    "/stats": "Latest task timing and reported token usage",
     "/status": "Connection, session, and usage",
     "/mcp": "MCP servers and available tools",
+    "/jobs": "Background jobs: /jobs [status|logs|stop JOB_ID]",
     "/skills": "Browse skills; /skills reload refreshes the catalog",
     "/skill": "Use a skill: /skill NAME [task]",
     "/exit": "Save and exit",
@@ -61,7 +66,7 @@ def response_view(reasoning, content, code_theme="ansi_dark"):
         return answer
     return Group(
         Text("Thinking", style="dim italic"),
-        Padding(Text(reasoning, style="dim"), (0, 0, 1, 2)),
+        Padding(Markdown(reasoning, code_theme=code_theme, style="dim"), (0, 0, 1, 2)),
         answer,
     )
 
@@ -89,7 +94,12 @@ def tool_result_view(result, expanded=False):
         parts.append(Text("  Full output: " + result["output_path"], style="dim"))
     elif result.get("truncated"):
         parts.append(Text("  Output exceeded the capture limit; use a log file.", style="yellow"))
-    if "answers" in result:
+    if result.get("background"):
+        if result.get("job_id"):
+            parts.append(Text(f"  Job {result['job_id']} · {result['state']} · /jobs for logs and stop", style="cyan"))
+        if result.get("error"):
+            parts.append(Text("  × " + result["error"], style="red"))
+    elif "answers" in result:
         answers = result["answers"]
         if answers == "__dismissed__":
             parts.append(Text("  ~ user dismissed the questionnaire", style="yellow"))
@@ -110,6 +120,18 @@ def tool_result_view(result, expanded=False):
     return Group(*parts)
 
 
+def edit_summary(result):
+    rows = []
+    for change in result.get("file_changes", []):
+        label = f"{change['kind'].capitalize()} {fit_label(change['path'], 4096)}"
+        if "added" in change:
+            label += f" +{change['added']} −{change['removed']}"
+        rows.append(Text(label, style="cyan"))
+    if result.get("file_changes_unavailable"):
+        rows.append(Text("File change summary unavailable; use /diff.", style="yellow"))
+    return Group(*rows)
+
+
 class Display:
     def __init__(self, jsonl=False, *, interactive=False, console=None):
         self.jsonl = jsonl
@@ -123,9 +145,7 @@ class Display:
         self.state = "ready"
         self.context_characters = 0
         self.context_tokens = self.context_limit = self.cached_tokens = self.tokens_per_second = None
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.elapsed = 0
+        self.reset_stats()
         self._live = None
         self.screen = None
         self.pending = 0
@@ -158,7 +178,7 @@ class Display:
             self.screen.finish_live(transient=True)
             if self._mode == "reply":
                 if self._thinking:
-                    self.screen.print_block("thinking", response_view("".join(self._thinking), ""))
+                    self.screen.print_block("thinking", response_view("".join(self._thinking), "", self.code_theme))
                 if self._reply:
                     self.screen.print_block("answer", Markdown("".join(self._reply), code_theme=self.code_theme))
         if self._live:
@@ -170,7 +190,8 @@ class Display:
 
     def _refresh(self, renderable, full=None):
         now = time.monotonic()
-        if now - self._last_refresh >= 0.1:
+        # The persistent application throttles redraws itself; never discard its latest content.
+        if self.screen or now - self._last_refresh >= 0.1:
             if self.screen:
                 self.screen.show_live(renderable, kind="tool" if self._mode == "tool" else "reply", full=full)
             elif self._live:
@@ -190,7 +211,8 @@ class Display:
             self.state + (f" · {self.pending} pending" if self.pending else "")
             + (f" · {self.pending_images} img" if self.pending_images else ""),
             self.model, self.context_characters,
-            self.input_tokens, self.output_tokens, self.elapsed,
+            self.input_tokens if "prompt_tokens" in self._reported else None,
+            self.output_tokens if "completion_tokens" in self._reported else None, self.elapsed,
             context_tokens=self.context_tokens, context_limit=self.context_limit,
             cached_tokens=self.cached_tokens, tokens_per_second=self.tokens_per_second,
         )
@@ -227,9 +249,9 @@ class Display:
                 elif message["role"] == "assistant":
                     if thought := message.get("reasoning_content"):
                         if self.screen:
-                            self.screen.print_block("thinking", response_view(thought, ""))
+                            self.screen.print_block("thinking", response_view(thought, "", self.code_theme))
                         elif self.show_thinking:
-                            self.console.print(response_view(thought, ""))
+                            self.console.print(response_view(thought, "", self.code_theme))
                     if message.get("content"):
                         answer = Markdown(message["content"], code_theme=self.code_theme)
                         if self.screen:
@@ -276,7 +298,35 @@ class Display:
         table.add_row("Ctrl+End", "Follow the newest output")
         self.console.print(Panel(table, title="Commands", border_style="dim", box=box.ROUNDED))
 
+    def reset_stats(self):
+        self.input_tokens = self.output_tokens = self.elapsed = 0
+        self.turns = self.tool_count = self.tool_seconds = 0
+        self._tool_started = None
+        self._reported = set()
+        self._last_prompt = None
+        self._task_started = self.first_response = None
+
+    def token_counts(self):
+        incoming = f"{self.input_tokens:,}" if "prompt_tokens" in self._reported else "?"
+        outgoing = f"{self.output_tokens:,}" if "completion_tokens" in self._reported else "?"
+        return incoming, outgoing
+
+    def stats(self):
+        incoming, outgoing = self.token_counts()
+        latency = f"{self.first_response:.2f}s" if self.first_response is not None else "?"
+        cache = "?"
+        if self.cached_tokens is not None and self._last_prompt:
+            cache = f"{self.cached_tokens:,} / {self._last_prompt:,} ({self.cached_tokens / self._last_prompt:.0%})"
+        self.console.print(Text(
+            f"Latest task · {self.turns} completed turns · {self.elapsed:.2f}s\n"
+            f"Time to first response · {latency}\n"
+            f"Reported tokens · {incoming} input · {outgoing} output\n"
+            f"Tools · {self.tool_count} completed · {self.tool_seconds:.2f}s\n"
+            f"Last request · cached prompt tokens {cache}"
+        ))
+
     def status(self, agent):
+        incoming, outgoing = self.token_counts()
         table = Table.grid(padding=(0, 2))
         for label, value in (
             ("Model", agent.config.model), ("Endpoint", agent.config.base_url),
@@ -287,7 +337,7 @@ class Display:
              f"{self.context_limit or '?'} tokens")),
             ("Cached prompt tokens", str(self.cached_tokens if self.cached_tokens is not None else "?")),
             ("Generation speed", f"{self.tokens_per_second:.1f} tok/s" if self.tokens_per_second is not None else "not reported"),
-            ("Latest task tokens", f"{self.input_tokens:,} input · {self.output_tokens:,} output"),
+            ("Latest task tokens", f"{incoming} input · {outgoing} output"),
         ):
             table.add_row(Text(label, style="dim"), Text(value))
         self.console.print(Panel(table, title="Status", border_style="dim", box=box.ROUNDED))
@@ -299,7 +349,7 @@ class Display:
         try:
             arguments = json.loads(data["arguments"])
             if name == "bash":
-                command = arguments.get("command", "")
+                command = arguments.get("command") or f"jobs {arguments.get('action', '')} {arguments.get('job_id', '')}"
             else:
                 command = json.dumps(arguments, ensure_ascii=False, indent=2)
         except (ValueError, AttributeError):
@@ -326,6 +376,8 @@ class Display:
             self.screen.finish_command(result, tool_result_view(result), tool_result_view(result, True))
         else:
             self.console.print(tool_result_view(result, self.show_tools))
+            if result.get("file_changes") or result.get("file_changes_unavailable"):
+                self.console.print(edit_summary(result))
 
     def emit(self, event, **data):
         if self.jsonl:
@@ -348,6 +400,9 @@ class Display:
                     self.screen.invalidate()
             else:
                 self.console.print(Text(label, style="dim"))
+            return
+        if event == "context_overflow":
+            self.console.print("Server context limit reached · trying a shorter history", style="yellow")
             return
         if event == "compacting":
             if self.interactive:
@@ -376,7 +431,9 @@ class Display:
                     label = f"Archived {data['messages']} older messages · {data['frames']} bitmap pages"
                 else:
                     label = f"Summarized {data['messages']} older messages"
-                self.context_tokens = None
+                if "estimated_before" in data:
+                    label += f" · estimated tokens {data['estimated_before']:,} → {data['estimated_after']:,}"
+                self.context_tokens = self.tokens_per_second = self.cached_tokens = None
                 self.console.print(Text(label, style="dim"))
             else:
                 self.console.print(Text("Summary skipped · " + data["message"], style="yellow"))
@@ -411,7 +468,11 @@ class Display:
             self.console.print(Text("\n$ " + data["arguments"]))
         elif event == "tool_result":
             result = data["result"]
-            if "error" in result:
+            if result.get("background"):
+                self.console.print(Text(result.get("output", "")))
+                if result.get("error"):
+                    self.console.print(Text(result["error"], style="red"))
+            elif "error" in result:
                 self.console.print(Text(result["error"], style="red"))
             elif "answers" in result:
                 answers = result["answers"]
@@ -426,6 +487,8 @@ class Display:
                                    markup=False)
             else:
                 self.console.print(Text(f"[exit {result['exit_code']}]"))
+            if result.get("file_changes") or result.get("file_changes_unavailable"):
+                self.console.print(edit_summary(result))
         elif event == "error":
             self.console.print(Text(data["message"], style="red"))
         elif event == "mcp_status":
@@ -440,8 +503,10 @@ class Display:
         elif event == "skill_loaded":
             self.console.print(Text(f"[skill: {data['name']}]", style="cyan"))
         elif event == "usage":
+            incoming, outgoing = (f"{value:,}" if type(value) is int and value >= 0 else "?"
+                                  for value in (data.get("prompt_tokens"), data.get("completion_tokens")))
             self.console.print(Text(
-                f"[tokens: {data['prompt_tokens']:,} input · {data['completion_tokens']:,} output]",
+                f"[tokens: {incoming} input · {outgoing} output]",
                 style="dim",
             ))
         elif event == "meter":
@@ -453,12 +518,15 @@ class Display:
             print(flush=True)
 
     def _emit_terminal(self, event, data):
+        if event in {"text", "reasoning", "tool_start"} and self._task_started is not None and self.first_response is None:
+            self.first_response = time.monotonic() - self._task_started
         if event == "turn":
             self._stop()
             self._reply = []
             self._thinking = []
             if data["turn"] == 1:
-                self.input_tokens = self.output_tokens = 0
+                self.reset_stats()
+                self._task_started = time.monotonic()
             self.state = "thinking"
             self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
                         "thinking", transient=True)
@@ -475,22 +543,37 @@ class Display:
             else:
                 self._refresh(rendered)
         elif event == "tool_start":
+            if data.get("call_id") != "user-shell":
+                self._tool_started = time.monotonic()
             self._tool_start(data)
         elif event == "shell_output":
             self._output = (self._output + data["text"])[-65536:]
             if self._mode == "tool":
                 lines = self._output.splitlines()[-4:]
-                self._refresh(Group(Spinner("dots", text="Running command…", style="cyan"),
-                                    Text("\n".join(lines), style="dim")),
+                preview = Spinner("dots", text="Running command…", style="cyan")
+                if not self.screen:
+                    preview = Group(preview, Text("\n".join(lines), style="dim"))
+                self._refresh(preview,
                               full=Group(Spinner("dots", text="Running command…", style="cyan"),
                                          Text(self._output, style="dim")))
         elif event == "tool_result":
+            if self._tool_started is not None:
+                self.tool_seconds += time.monotonic() - self._tool_started
+                self.tool_count += 1
+                self._tool_started = None
             self._tool_result(data["result"])
         elif event == "usage":
-            self.input_tokens += data["prompt_tokens"]
-            self.output_tokens += data["completion_tokens"]
+            for key, field in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+                value = data.get(key)
+                if type(value) is int and value >= 0:
+                    self._reported.add(key)
+                    setattr(self, field, getattr(self, field) + value)
+            prompt = data.get("prompt_tokens")
+            self._last_prompt = prompt if type(prompt) is int and prompt > 0 else None
         elif event == "meter":
             self._stop()
+            self.turns += 1
+            self.context_tokens = self.cached_tokens = self.tokens_per_second = None
             self.context_characters = data["context_characters"]
             self.elapsed = data["elapsed_seconds"]
             for field in ("context_tokens", "context_limit", "cached_tokens", "tokens_per_second"):
@@ -500,8 +583,9 @@ class Display:
             self._stop()
             self.state = "ready"
             if not self.screen:
+                incoming, outgoing = self.token_counts()
                 self.console.print(Text(
-                    f"\n  ✓ {self.elapsed:.1f}s · {self.input_tokens:,} in / {self.output_tokens:,} out"
+                    f"\n  ✓ {self.elapsed:.1f}s · {incoming} in / {outgoing} out"
                     f" · {self.context_characters:,} context chars\n", style="dim",
                 ))
         elif event == "error":
@@ -526,6 +610,82 @@ async def interactive(agent, display):
     display.pending_images = len(pending_images)
     image_store = ImageStore(agent.config.state_dir)
     active = None
+    steer_requested = False
+    job_cache = []
+    job_owner = None
+    job_actions = set()
+
+    async def refresh_jobs():
+        nonlocal job_cache, job_owner
+        if not hasattr(agent.shell, "background_jobs"):
+            return
+        store = agent.shell.background_jobs
+        loaded = await store.list()
+        if store.directory == agent.shell.background_jobs.directory:
+            previous = {job["job_id"]: job for job in job_cache} if job_owner == store.directory else {}
+            for job in loaded:
+                if (previous.get(job["job_id"], {}).get("state") in ACTIVE
+                        and job["state"] in {"exited", "failed", "timed_out"}):
+                    failed = job.get("error") or job.get("exit_code") not in (None, 0)
+                    screen.console.print(Text(f"Background job {job['job_id']} · {job['state']}"
+                                              f" · exit {job.get('exit_code')} · /jobs logs {job['job_id']}",
+                                              style="yellow" if failed else "dim"))
+            job_cache, job_owner = loaded, store.directory
+            screen.invalidate()
+
+    async def job_action(action, job_id=None, store=None):
+        store = store or agent.shell.background_jobs
+        try:
+            if action == "list":
+                jobs = await store.list()
+                screen.console.print(Text("Background jobs (current session)", style="bold cyan"))
+                for job in jobs:
+                    screen.console.print(Text(f"{job['job_id']} · {job['state']} · {job['command']}\n"
+                                              f"  Log: {job['output_path']}"))
+                if not jobs:
+                    screen.console.print("No background jobs in this session.", style="dim")
+                screen.console.print("/jobs logs JOB_ID · /jobs stop JOB_ID", style="dim")
+            else:
+                info = await getattr(store, action)(job_id)
+                screen.console.print(Text(f"Job {info['job_id']} · {info['state']}", style="cyan"))
+                if action == "logs":
+                    screen.console.print(Text(info["output"] or "No output yet."))
+        except (ValueError, OSError) as error:
+            screen.console.print(Text(str(error), style="yellow"))
+        try:
+            await refresh_jobs()
+        except (OSError, ValueError) as error:
+            screen.console.print(Text(str(error), style="yellow"))
+
+    def launch_job_action(action, job_id=None, store=None):
+        task = asyncio.create_task(job_action(action, job_id, store))
+        job_actions.add(task)
+        task.add_done_callback(job_actions.discard)
+
+    def background_rows():
+        if not hasattr(agent.shell, "background_jobs") or job_owner != agent.shell.background_jobs.directory:
+            return []
+        parts = []
+        store = agent.shell.background_jobs
+        for job in [job for job in job_cache if job["state"] in ACTIVE][:3]:
+            label = fit_label(job["command"], max(0, screen.app.output.get_size().columns - 58))
+            parts.append(("class:status-muted", f"Job {job['job_id']} · {job['state']} · {label} "))
+            for action, title in (("logs", "View logs"), ("stop", "Stop")):
+                def click(event, action=action, job_id=job["job_id"], owner=store):
+                    if event.event_type != MouseEventType.MOUSE_UP or event.button != MouseButton.LEFT:
+                        return NotImplemented
+                    launch_job_action(action, job_id, owner)
+                parts.append(("class:composer-mode", f" [{title}]", click))
+            parts.append(("", "\n"))
+        return parts
+
+    async def monitor_jobs():
+        while True:
+            try:
+                await refresh_jobs()
+            except (OSError, ValueError):
+                pass  # Explicit /jobs reports filesystem errors without flooding the transcript.
+            await asyncio.sleep(1)
 
     def interrupt():
         if active and not active.done():
@@ -544,6 +704,37 @@ async def interactive(agent, display):
             return "Steer"
         return "Queue" if queue or (active and not active.done()) else "Send"
 
+    def pending_messages():
+        parts = []
+        width = max(1, screen.app.output.get_size().columns - 1)
+        for index, item in enumerate(list(queue)[:3]):
+            text, attached, steering = item
+            label = "Steering now" if index == 0 and steer_requested else "Steer" if steering else "Queued"
+            eligible = (index == 0 and running_task and active is not None and not active.done()
+                        and not steer_requested and not text.startswith("!")
+                        and (not text.startswith("/") or text.startswith("/skill ")))
+            action = "  [Steer now]" if eligible else ""
+            suffix = f" · {len(attached)} image(s)" if attached else ""
+            preview = fit_label(" ".join(text.split()) + suffix, max(0, width - len(label) - len(action) - 3))
+            parts.extend([("class:status-muted", label + " · "), ("", preview)])
+            if eligible:
+                def steer_now(event, selected=item):
+                    nonlocal steer_requested
+                    if event.event_type != MouseEventType.MOUSE_UP or event.button != MouseButton.LEFT:
+                        return NotImplemented
+                    if (queue and queue[0] is selected and running_task and active is not None
+                            and not active.done() and not steer_requested):
+                        steer_requested = True
+                        active.cancel()
+                        screen.invalidate()
+                parts.append(("class:composer-mode", action, steer_now))
+            parts.append(("", "\n"))
+        if len(queue) > 3:
+            parts.append(("class:status-muted", f"+{len(queue) - 3} more pending\n"))
+        if queue:
+            parts.append(("class:status-hint", "↑ on empty input takes back the last pending message"))
+        return parts
+
     def submit(text):
         if drop_images(text):
             return
@@ -551,8 +742,18 @@ async def interactive(agent, display):
             exit_screen()
         elif text == "/help":
             display.help()
+        elif text == "/stats":
+            display.stats()
         elif text == "/status":
             display.status(agent)
+        elif text.partition(" ")[0] == "/jobs":
+            arguments = text.split()[1:]
+            if not arguments:
+                launch_job_action("list")
+            elif len(arguments) == 2 and arguments[0] in {"status", "logs", "stop"}:
+                launch_job_action(arguments[0], arguments[1])
+            else:
+                screen.console.print("Usage: /jobs [status|logs|stop JOB_ID]", style="yellow")
         elif text == "/mcp":
             try:
                 if hasattr(agent, "reload_mcp"):
@@ -671,7 +872,7 @@ async def interactive(agent, display):
                 running_task = False
 
     async def work():
-        nonlocal active
+        nonlocal active, steer_requested
         while True:
             while not queue:
                 wake.clear()
@@ -688,11 +889,13 @@ async def interactive(agent, display):
                 screen.interrupt_command()
                 await agent.shell.close()
                 display.state = "ready"
-                display.console.print("\nInterrupted; session saved.", style="yellow")
+                display.console.print("\nSteering now; previous work preserved." if steer_requested
+                                      else "\nInterrupted; session saved.", style="yellow")
             except Exception as error:  # noqa: BLE001 -- UI boundary keeps the composer alive.
                 screen.interrupt_command()
                 display.emit("error", message=str(error))
             finally:
+                steer_requested = False
                 screen.invalidate()
 
     def consume_steering():
@@ -794,6 +997,8 @@ async def interactive(agent, display):
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
                             delivery=delivery, attachments=pending_images, remove_image=remove_image,
+                            pending_messages=pending_messages,
+                            background_jobs=background_rows,
                             clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"))
     previous_before_step = getattr(agent, "before_step", None)
     agent.before_step = consume_steering
@@ -806,13 +1011,17 @@ async def interactive(agent, display):
     commands = UserCommands(agent, display, screen)
     with set_app(screen.app):
         worker = asyncio.create_task(work())
+        job_monitor = asyncio.create_task(monitor_jobs())
     try:
         await screen.app.run_async()
     finally:
         if active and not active.done():
             active.cancel()
         worker.cancel()
-        await asyncio.gather(worker, *([active] if active else []), return_exceptions=True)
+        job_monitor.cancel()
+        for task in job_actions:
+            task.cancel()
+        await asyncio.gather(worker, job_monitor, *job_actions, *([active] if active else []), return_exceptions=True)
         display.close()
         screen.interrupt_command()
         agent.before_step = previous_before_step or (lambda: False)
@@ -821,3 +1030,7 @@ async def interactive(agent, display):
         display.console = original_console
         # Restore normal scrollback after leaving the alternate screen.
         original_console.print(Text.from_ansi(screen.visible_transcript), end="")
+        remaining_jobs = [job["job_id"] for job in job_cache if job["state"] in ACTIVE]
+        if remaining_jobs:
+            original_console.print(Text("Background jobs remain session-owned: " + ", ".join(remaining_jobs)
+                                        + ". Resume this session and use /jobs to inspect or stop them.", style="cyan"))

@@ -38,6 +38,7 @@ from rich.console import Console
 from rich.text import Text
 
 from .draft import edit_draft
+from .file_diff import diff_preview, edit_label
 from .themes import style as theme_style
 
 
@@ -113,7 +114,9 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
         if tokens_per_second is not None:
             add_detail(right, f"{tokens_per_second:.1f} tok/s")
         if input_tokens or output_tokens:
-            add_detail(right, f"↑{compact_count(input_tokens)} ↓{compact_count(output_tokens)} tok")
+            incoming = compact_count(input_tokens) if input_tokens is not None else "?"
+            outgoing = compact_count(output_tokens) if output_tokens is not None else "?"
+            add_detail(right, f"↑{incoming} ↓{outgoing} tok")
         if elapsed:
             add_detail(right, f"{elapsed:.1f}s")
         if cached_tokens is not None and width >= 120:
@@ -198,7 +201,7 @@ class TerminalScreen:
     def __init__(self, state_dir, footer, commands, submit, interrupt, exit, *,
                  terminal_input=None, terminal_output=None, workspace=None,
                  take_back=None, paste_image=None, drop_images=None, clear_images=None, theme="auto",
-                 delivery=None, attachments=None, remove_image=None):
+                 delivery=None, attachments=None, remove_image=None, pending_messages=None, background_jobs=None):
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
@@ -452,9 +455,21 @@ class TerminalScreen:
             self.scroll_offset = 0
 
         empty_picker = Window(height=0)
+        pending_view = ConditionalContainer(
+            Window(FormattedTextControl(pending_messages or list), wrap_lines=True,
+                   dont_extend_height=True, height=Dimension(max=5)),
+            filter=Condition(lambda: self._modal is None and bool(pending_messages and pending_messages())),
+        )
+        jobs_view = ConditionalContainer(
+            Window(FormattedTextControl(background_jobs or list), wrap_lines=True,
+                   dont_extend_height=True, height=Dimension(max=3)),
+            filter=Condition(lambda: self._modal is None and bool(background_jobs and background_jobs())),
+        )
         self._layout = FloatContainer(
             content=HSplit([
                 self.output,
+                jobs_view,
+                pending_view,
                 DynamicContainer(lambda: self._modal if self._modal is not None else empty_picker),
                 header, self.input, shortcuts, self.search, self.footer,
             ]),
@@ -578,6 +593,8 @@ class TerminalScreen:
     @staticmethod
     def _command_failed(item):
         result = item["result"]
+        if result and result.get("background") and result.get("state") == "stopped" and not result.get("error"):
+            return False  # A requested job stop is successful even when its process exits on TERM.
         return result is not None and (result.get("error") or result.get("is_error") or
                                        result.get("timed_out") or
                                        result.get("exit_code", 0) not in (None, 0))
@@ -594,8 +611,9 @@ class TerminalScreen:
         yield self._encode(Text(title, style="dim")), self._disclosure(block, "expanded", opened)
         width = max(1, self.app.output.get_size().columns)
         for item in commands:
+            yield from self._edit_parts(item)
             failure = self._command_failed(item)
-            if not opened and item["result"] is not None and not failure:
+            if not opened and not failure:
                 continue
             expanded = item.get("expanded", self.expanded_tools) if opened else False
             state = "running" if item["result"] is None else "failed" if failure else "done"
@@ -605,6 +623,35 @@ class TerminalScreen:
                 yield item["panel"] + item["detail"], None
             elif failure:
                 yield item["preview"], None
+
+    def _edit_parts(self, item):
+        if (item["result"] or {}).get("file_changes_unavailable"):
+            yield self._encode(Text("File change summary unavailable; use /diff.", style="yellow")), None
+        for change in (item["result"] or {}).get("file_changes", []):
+            expanded = item.setdefault("file_expanded", {}).get(change["path"], False)
+            width = max(1, self.app.output.get_size().columns)
+            label = edit_label(change, width)
+            toggle = self._disclosure(item["file_expanded"], change["path"], expanded)
+            cache = item.setdefault("diff_cache", {})
+            if change["path"] not in cache:
+                try:
+                    with Path(change["diff_path"]).open("rb") as stream:
+                        raw = stream.read(65537)
+                    text = raw[:65536].decode(errors="replace")
+                    if len(raw) > 65536:
+                        text += "\n… Preview truncated; full diff: " + change["diff_path"]
+                    cache[change["path"]] = text
+                except OSError:
+                    cache[change["path"]] = "Saved diff is unavailable; use /diff."
+            full = diff_preview(cache[change["path"]], width, limit=None)
+            has_details = full.plain.count("\n") >= 8
+            yield self._encode(label), toggle if has_details else None
+            preview = (diff_preview(cache[change["path"]], width)
+                       if has_details and not expanded else full)
+            yield self._encode(preview), None
+            if has_details:
+                yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
+                                        style="dim")), toggle
 
     def _append(self, block):
         for key in ("text", "full"):

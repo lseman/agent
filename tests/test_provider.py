@@ -197,3 +197,68 @@ async def test_model_metadata_fallback_uses_served_context_not_training_limit(ad
     provider = await adapter(handler)
     await provider.initialize()
     assert provider.context_limit == 2048
+
+
+async def test_missing_cache_counters_remain_unknown_and_do_not_reuse_old_measurements(adapter):
+    reports = [{"prompt_tokens_details": {"cached_tokens": 70}},
+               {"prompt_tokens_details": {"cached_tokens": 0}}, {}, None]
+
+    def handler(request):
+        details = reports.pop(0)
+        usage = {"prompt_tokens": 100, "completion_tokens": 20, **details} if details is not None else None
+        return response(Stream([event({"content": "ok"}, "stop", usage=usage),
+                                b"data: [DONE]\n\n"]))
+
+    provider = await adapter(handler)
+    for expected in (70, 0, None, None):
+        await provider.complete([], [], lambda *args, **kwargs: None)
+        assert provider.metrics["cached_tokens"] == expected
+
+
+async def test_request_reserves_generation_tokens(adapter):
+    requests = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return response(Stream([event({"content": "ok"}, "stop"), b"data: [DONE]\n\n"]))
+
+    provider = await adapter(handler)
+    provider.context_limit = 4096
+    await provider.complete([{"role": "user", "content": "hi"}], [], lambda *args, **kwargs: None)
+    assert requests[0]["max_tokens"] == 820
+
+
+async def test_tool_schemas_are_budgeted_before_any_http_request(adapter):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx2.Response(500)
+
+    provider = await adapter(handler)
+    provider.context_limit = 4096
+    tools = [{"type": "function", "function": {"name": "large", "description": "x" * 14000}}]
+    with pytest.raises(ValueError, match="prompt budget"):
+        await provider.complete([{"role": "user", "content": "hi"}], tools,
+                                lambda *args, **kwargs: None)
+    assert not requests
+
+
+@pytest.mark.parametrize("interactive", [True, False])
+async def test_partial_usage_does_not_discard_reply(adapter, interactive):
+    from logician.ui import Display
+
+    def handler(request):
+        return response(Stream([event({"content": "ok"}, "stop", usage={"prompt_tokens": 18}),
+                                b"data: [DONE]\n\n"]))
+
+    provider = await adapter(handler)
+    display = Display(interactive=interactive)
+    try:
+        message = await provider.complete([], [], display.emit)
+        assert message["content"] == "ok"
+        assert provider.metrics.get("context_tokens") is None
+        if interactive:
+            assert display.token_counts() == ("18", "?")
+    finally:
+        display.close()

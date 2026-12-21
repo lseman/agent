@@ -1,0 +1,63 @@
+{
+  "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+  "task": "fixture",
+  "variant": "hybrid",
+  "frames": 3,
+  "expected": {
+    "RECALL_PATH": "src/parser_deep.py",
+    "RECALL_SYMBOL": "read_field_v2",
+    "RECALL_TESTS": "146 passed; 2 skipped",
+    "RECALL_FLAG": "--empty=none"
+  },
+  "answer": "{\n  \"RECALL_PATH\": \"src/parser_deep.py\",\n  \"RECALL_SYMBOL\": \"read_field_v2\",\n  \"RECALL_TESTS\": \"146 passed; 2 skipped\",\n  \"RECALL_FLAG\": \"--empty=none\"\n}\n",
+  "correct": 4,
+  "total": 4,
+  "tool_commands": [
+    "{\"command\":\"ls -la /tmp/logician-port-continuation-t02wumj_/ && find /tmp/logician-port-continuation-t02wumj_ -name \\\"parser-case*\\\" -o -name \\\"*RECALL*\\\" 2>/dev/null | head\"}",
+    "{\"command\":\"grep -o \\\"RECALL_[A-Z]*=[^ ]*\\\" /tmp/logician-port-continuation-t02wumj_/state/archives/6b5ac886d0120f17ff193a2592c00c9649cd501a6c7aa70cfd0429aa3c6312cb.json | sort -u\"}",
+    "{\"command\":\"grep -o \\\"RECALL_PATH=src/parser_deep.py[^\\\\\\\"]*\\\" /tmp/logician-port-continuation-t02wumj_/state/archives/6b5ac886d0120f17ff193a2592c00c9649cd501a6c7aa70cfd0429aa3c6312cb.json | head -2; echo ---; ls -R /tmp/logician-port-continuation-t02wumj_/state | head -40\"}",
+    "{\"command\":\"cat > /tmp/logician-port-continuation-t02wumj_/parser-case.json <<'EOF'\\n{\\n  \\\"RECALL_PATH\\\": \\\"src/parser_deep.py\\\",\\n  \\\"RECALL_SYMBOL\\\": \\\"read_field_v2\\\",\\n  \\\"RECALL_TESTS\\\": \\\"146 passed; 2 skipped\\\",\\n  \\\"RECALL_FLAG\\\": \\\"--empty=none\\\"\\n}\\nEOF\\npython3 -m json.tool /tmp/logician-port-continuation-t02wumj_/parser-case.json\"}"
+  ],
+  "source_used": true,
+  "final_usage": {
+    "context_limit": 500224,
+    "cached_tokens": 16666,
+    "context_tokens": 16988,
+    "tokens_per_second": 135.60265252876934
+  },
+  "elapsed_seconds": 11.6,
+  "usage_reports": [
+    {
+      "completion_tokens": 484,
+      "prompt_tokens": 11461,
+      "total_tokens": 11945,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    {
+      "completion_tokens": 258,
+      "prompt_tokens": 12280,
+      "total_tokens": 12538,
+      "prompt_tokens_details": {
+        "cached_tokens": 11944
+      }
+    },
+    {
+      "completion_tokens": 287,
+      "prompt_tokens": 16380,
+      "total_tokens": 16667,
+      "prompt_tokens_details": {
+        "cached_tokens": 12537
+      }
+    },
+    {
+      "completion_tokens": 155,
+      "prompt_tokens": 16833,
+      "total_tokens": 16988,
+      "prompt_tokens_details": {
+        "cached_tokens": 16666
+      }
+    }
+  ]
+}

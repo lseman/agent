@@ -110,6 +110,41 @@ These diagnostics explicitly use the selected endpoint. The continuation check
 can issue shell reads in a temporary generated workspace. It requests no workspace
 edits. They do not use existing sessions or change installed configuration.
 
+## Fixture continuation
+
+The fixture task asks Qwen to create a JSON regression fixture from the previous
+investigation without mentioning retrieval in the new request. The ordinary archive
+header still describes the source. The experimental hybrid adds up to twelve short
+uppercase key/value lines extracted from generated tool logs. In this synthetic
+case those lines include all four answers.
+
+| Run | Correct fields | Usage reports | Prompt tokens summed | Generated tokens | Elapsed |
+|---|---:|---:|---:|---:|---:|
+| [Archive](evaluations/snapcompact-fixture-archive.json) | 4/4 | 4 | 55,611 | 1,196 | 12.17 s |
+| [Hybrid](evaluations/snapcompact-fixture-hybrid.json) | 4/4 | 4 | 56,954 | 1,184 | 11.60 s |
+| [Archive 2](evaluations/snapcompact-fixture-archive-2.json) | 4/4 | 4 | 66,210 | 880 | 9.85 s |
+| [Hybrid 2](evaluations/snapcompact-fixture-hybrid-2.json) | 4/4 | 2 | 23,347 | 351 | 4.69 s |
+
+Each variant ran twice on Qwen4-35B-A3B with low reasoning effort. Only the
+second hybrid run skipped the archive read. The second pair used stricter
+scoring for valid JSON and successful reads. The source-use indicator checks
+for a command naming the archive file and a corresponding successful result
+containing at least one recorded value. It may miss
+indirect reads. Prompt sums include cached prefixes. These runs establish no
+latency or quality advantage. Hybrid remains confined to this diagnostic.
+
+Run the fixture comparison in a disposable environment with a trusted endpoint.
+The model has shell access and creates a file in the generated workspace.
+
+```sh
+for variant in archive hybrid
+do
+  uv run --extra dev python scripts/check_snapcompact_continuation.py \
+    --base-url http://YOUR_LLAMA_SERVER:8080/v1 --model YOUR_VISION_MODEL \
+    --task fixture --variant "$variant" --output "/tmp/fixture-$variant.json"
+done
+```
+
 ## Remaining limits
 
 Keep `summary` as the default. The core port matches the tested upstream path,

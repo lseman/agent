@@ -181,6 +181,39 @@ class Review:
             return "symlink: " + entry["target"] + "\n"
         return (self.objects / entry["hash"]).read_bytes().decode("utf-8")
 
+    def file_changes(self, before, after, output_dir):
+        """Describe a command's observed delta, preserving its exact diff for later display."""
+        changes = []
+        checkpoint = {"before": before, "after": after}
+        for name in self.changed(checkpoint):
+            old, new = before["files"].get(name), after["files"].get(name)
+            change = {"path": name, "kind": "added" if old is None else "deleted" if new is None else "edited"}
+            try:
+                old_text, new_text = self._text(old), self._text(new)
+                if "\0" in old_text or "\0" in new_text:
+                    raise UnicodeError("Binary content")
+                old_lines, new_lines = old_text.splitlines(keepends=True), new_text.splitlines(keepends=True)
+                diff = list(difflib.unified_diff(old_lines, new_lines, fromfile="before/" + name,
+                                               tofile="after/" + name))
+                change["added"] = sum(line.startswith("+") for line in diff[2:])
+                change["removed"] = sum(line.startswith("-") for line in diff[2:])
+                text = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                               for line in diff)
+                if not text:
+                    text = (f"{change['kind'].capitalize()} empty file: {name}\n" if old is None or new is None
+                            else f"Mode/type change: {name}\n")
+            except UnicodeError:
+                text = f"Binary change: {name}\n"
+                change["binary"] = True
+            output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = output_dir / (hashlib.sha256(text.encode()).hexdigest() + ".diff")
+            with path.open("w", encoding="utf-8") as stream:
+                os.chmod(path, 0o600)
+                stream.write(text)
+            change["diff_path"] = str(path.resolve())
+            changes.append(change)
+        return changes
+
     def diff(self, task_id=None):
         checkpoint = self.latest(task_id)
         if checkpoint["undone"]:

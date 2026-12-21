@@ -177,3 +177,18 @@ def test_status_bar_removes_repository_and_quantization_noise():
     assert "GGUF" not in text
     assert "UD-Q4" not in text
     assert fragments[0][0] == "class:status-ready"
+
+
+def test_task_stats_clear_missing_measurements_and_reset():
+    display, stream = terminal()
+    display.emit("usage", prompt_tokens=100, completion_tokens=20)
+    display.emit("meter", context_characters=500, elapsed_seconds=1, context_tokens=120,
+                 cached_tokens=70, tokens_per_second=25)
+    display.stats()
+    assert "70 / 100 (70%)" in stream.getvalue()
+    display.emit("meter", context_characters=500, elapsed_seconds=2)
+    assert display.context_tokens is display.cached_tokens is display.tokens_per_second is None
+    assert display.turns == 2
+    display.reset_stats()
+    assert display.token_counts() == ("?", "?")
+    assert display.turns == 0

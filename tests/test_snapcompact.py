@@ -11,7 +11,7 @@ from PIL import Image
 from logician.agent import Agent
 from logician.cli import parser
 from logician.config import Config, Settings
-from logician.context import estimate
+from logician.context import estimate, estimate_request, prompt_budget
 from logician.images import ImageStore
 from logician.provider import RequestError
 from logician.session import Session
@@ -146,8 +146,11 @@ async def test_automatic_bitmap_fallback_to_summary(agent, failure, monkeypatch)
             raise ValueError("No single font covers enough text")
         monkeypatch.setattr("logician.snapcompact.render", fail)
     await agent.run("Continue")
-    assert len(agent.provider.requests) == 2
-    assert not agent.provider.requests[0][1]
+    assert len(agent.provider.requests) >= 2
+    assert all(not tools for _, tools in agent.provider.requests[:-1])
+    assert agent.provider.requests[-1][1]
+    assert all(estimate_request(messages, tools) <= prompt_budget(agent.provider.context_limit)
+               for messages, tools in agent.provider.requests)
     assert any(name == "compaction_fallback" for name, _ in agent.events)
     assert not any((m.get("content") or "").startswith(HEADER) for m in agent.session.messages)
 

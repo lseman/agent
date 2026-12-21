@@ -1,0 +1,143 @@
+"""Observe actual command edits and expose their durable diffs in collapsed tool groups."""
+
+import asyncio
+import json
+import shlex
+import sys
+
+import pytest
+from prompt_toolkit.input import create_pipe_input
+from rich.text import Text
+from test_runtime import ScriptedProvider, tool_call
+from test_terminal import ResizableOutput, rows, until
+
+from logician.agent import Agent
+from logician.composer import TerminalScreen
+from logician.config import Config
+from logician.review import Review
+from logician.session import Session
+from logician.shell import Shell
+from logician.ui import COMMANDS, Display
+
+
+def test_edit_deltas_include_add_delete_binary_and_newline_changes(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    review = Review(workspace, tmp_path / "state", "test")
+    (workspace / "existing.py").write_text("user's dirty work\n")
+    (workspace / "removed.txt").write_text("old\n")
+    (workspace / "newline.txt").write_text("no newline")
+    before = review.capture()
+    (workspace / "existing.py").write_text("++replacement\n")
+    (workspace / "removed.txt").unlink()
+    (workspace / "newline.txt").write_text("no newline\n")
+    (workspace / "new.py").write_text("new\nline\n")
+    (workspace / "binary.dat").write_bytes(b"\0binary")
+    changes = review.file_changes(before, review.capture(), tmp_path / "diffs")
+    by_path = {item["path"]: item for item in changes}
+    assert by_path["existing.py"]["added"] == by_path["existing.py"]["removed"] == 1
+    assert by_path["new.py"]["kind"] == "added" and by_path["new.py"]["added"] == 2
+    assert by_path["removed.txt"]["kind"] == "deleted" and by_path["removed.txt"]["removed"] == 1
+    assert by_path["binary.dat"]["binary"] and "added" not in by_path["binary.dat"]
+    from pathlib import Path
+    diff = Path(by_path["existing.py"]["diff_path"]).read_text()
+    assert "-user's dirty work" in diff and "+++replacement" in diff
+    assert "No newline at end of file" in Path(by_path["newline.txt"]["diff_path"]).read_text()
+    assert Path(by_path["new.py"]["diff_path"]).stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+@pytest.mark.parametrize("line_count", [1, 4, 5])
+async def test_real_bash_edits_render_and_expand_when_tools_are_collapsed(tmp_path, exit_code, line_count):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    (workspace / "parser.py").write_text("old = True\n" * line_count)
+    (workspace / "untouched.py").write_text("user's existing change\n")
+    config = Config("test", "http://local/v1", "local", workspace, tmp_path / "state")
+    session = Session(config.state_dir, workspace)
+    display = Display(interactive=True)
+    script = f"from pathlib import Path; Path('parser.py').write_text('new = True\\n' * {line_count}); raise SystemExit({exit_code})"
+    provider = ScriptedProvider(tool_call(shlex.join([sys.executable, "-c", script])),
+                                {"role": "assistant", "content": "Done"})
+    shell = Shell(workspace, display.emit)
+    agent = Agent(config, session, provider, shell, display.emit)
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(config.state_dir, display.footer, COMMANDS, lambda text: None,
+                                lambda: False, lambda: None, terminal_input=pipe, terminal_output=ResizableOutput())
+        display.screen, display.console = screen, screen.console
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: screen.app.is_running)
+            await agent.run("Edit the parser")
+            result = json.loads(provider.requests[1][-1]["content"])
+            assert result["exit_code"] == exit_code
+            assert [item["path"] for item in result["file_changes"]] == ["parser.py"]
+            assert "Edited parser.py" in Text.from_ansi(screen.visible_transcript).plain
+            assert not screen.expanded_tools
+            assert "+new = True" in Text.from_ansi(screen.visible_transcript).plain
+            has_details = line_count * 2 > 8
+            assert ("Show details" in Text.from_ansi(screen.visible_transcript).plain) == has_details
+            await until(lambda: any("Edited parser.py" in line for line in rows(screen)))
+            y, line = next((y, line) for y, line in enumerate(rows(screen)) if "Edited parser.py" in line)
+            x = line.index("Edited parser.py") + 1
+            pipe.send_text(f"\x1b[<0;{x};{y + 1}M\x1b[<0;{x};{y + 1}m")
+            if has_details:
+                await until(lambda: "Hide details" in Text.from_ansi(screen.visible_transcript).plain)
+            else:
+                await asyncio.sleep(0.05)
+                assert "Hide details" not in Text.from_ansi(screen.visible_transcript).plain
+            assert "-old = True" in Text.from_ansi(screen.visible_transcript).plain
+            # Resumed tool results retain the edit badge and immutable saved diff.
+            screen.clear()
+            display.welcome(agent)
+            assert "Edited parser.py" in Text.from_ansi(screen.visible_transcript).plain
+        finally:
+            display.close()
+            screen.app.exit()
+            await app
+            await shell.close()
+            session.close()
+
+
+def test_numbered_preview_handles_hunks_and_clips_to_terminal_width():
+    from logician.file_diff import diff_preview
+
+    diff = ('--- before/example\n+++ after/example\n@@ -9,2 +9,2 @@\n'
+            ' context\n-old\n+new\n@@ -30 +30 @@\n-last\n+replacement\n')
+    preview = diff_preview(diff, 24, limit=None)
+    lines = preview.plain.splitlines()
+    assert lines[0].strip() == '9  context'
+    assert lines[1].strip() == '10 -old'
+    assert lines[2].strip() == '10 +new'
+    assert lines[3].strip() == '…'
+    assert lines[4].strip() == '30 -last'
+    assert all(len(line) == 24 for line in lines)
+    assert 'more lines' in diff_preview(diff, 24, limit=2).plain
+    assert 'before/example' not in preview.plain
+    assert any(span.style == '#b7e4c7 on #203c2b' for span in preview.spans)
+    assert any(span.style == '#f2b8bd on #49272b' for span in preview.spans)
+
+
+@pytest.mark.parametrize('marker,background,foreground', [
+    ('+', '#203c2b', '#b7e4c7'),
+    ('-', '#49272b', '#f2b8bd'),
+])
+def test_change_colors_survive_terminal_encoding(marker, background, foreground, monkeypatch):
+    import io
+
+    from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+    from rich.console import Console
+
+    from logician.file_diff import diff_preview
+
+    monkeypatch.delenv('NO_COLOR', raising=False)
+    diff = f'--- before/file\n+++ after/file\n@@ -1 +1 @@\n{marker}content\n'
+    stream = io.StringIO()
+    console = Console(file=stream, width=40, force_terminal=True, color_system='truecolor')
+    console.print(diff_preview(diff, 40), soft_wrap=True)
+    fragments = to_formatted_text(ANSI(stream.getvalue()))
+    changed = [(style, text) for style, text in fragments if text.strip()]
+    assert ''.join(text for _, text in fragments).strip() == f'1 {marker}content'
+    assert all(f'bg:{background}' in style for style, _ in changed)
+    assert all(foreground in style for style, _ in changed)
+    assert all('dim' not in style for style, _ in changed)

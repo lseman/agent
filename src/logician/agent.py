@@ -1,14 +1,16 @@
 """The complete agent loop: request, execute, journal, repeat."""
 
 import asyncio
+import copy
 import json
+import subprocess
 import time
 
 import httpx2
 
 from .ask import ASK_TOOL, AskUser
 from .config import Settings
-from .context import estimate, partition
+from .context import check_budget, estimate, estimate_request, partition, prompt_budget
 from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
 from .provider import RequestError
@@ -54,14 +56,9 @@ class Agent:
         if hasattr(self.provider, "metrics"):
             self.provider.metrics = {"context_limit": getattr(self.provider, "context_limit", None)}
         self._usage = None
-        self.system = PROMPT.format(workspace=self.config.workspace)
         self._paths = SESSION_PATHS.format(transcript=self.session.path,
                                            context_path=self.session.context_path)
-        instructions = self.config.workspace / "AGENTS.md"
-        if instructions.is_file():
-            self.system += "\nProject instructions (AGENTS.md):\n" + instructions.read_text()
-        self._base_system = self.system
-        self.reload_skills()
+        self.refresh()
         self.review = None
         if getattr(self.config, "checkpoints", False):
             self.review = Review(self.config.workspace, self.config.state_dir, self.session.id,
@@ -78,6 +75,18 @@ class Agent:
             self._configure_session()
             raise
         previous.close()
+
+    def refresh(self):
+        # Stage all three reads so a bad MCP configuration cannot leave a mixed prompt.
+        staged = copy.copy(self)
+        staged._base_system = PROMPT.format(workspace=self.config.workspace)
+        instructions = self.config.workspace / "AGENTS.md"
+        if instructions.is_file():
+            staged._base_system += "\nProject instructions (AGENTS.md):\n" + instructions.read_text()
+        staged.reload_skills()
+        self._base_system, self._catalog = staged._base_system, staged._catalog
+        self.skills, self.mcp_servers, self.system = staged.skills, staged.mcp_servers, staged.system
+        self._usage = None
 
     def reload_skills(self):
         self.skills = discover(getattr(self.config, "skills_dir", None))
@@ -105,34 +114,47 @@ class Agent:
     def messages(self):
         return [{"role": "system", "content": self.system}, *self.session.messages]
 
+    def _tools(self):
+        return [TOOL, ASK_TOOL] if self.ask.handler is not None else [TOOL]
+
     def _context_size(self):
         messages = self.session.messages
+        tools = self._tools()
         if self._usage:
-            system, model, count, last, tokens = self._usage
+            system, model, count, last, tokens, schemas = self._usage
             if (system == self.system and model == getattr(self.provider, "model", None)
+                    and schemas == json.dumps(tools, sort_keys=True)
                     and len(messages) >= count and messages[count - 1] is last):
-                return tokens + estimate(messages[count:])
-        return estimate(self.messages())
+                return max(estimate_request(self.messages(), tools),
+                           tokens + estimate_request(messages[count:]))
+        return estimate_request(self.messages(), tools)
 
-    async def _auto_compact(self):
+    async def _auto_compact(self, *, overflow=False):
         """Return None if unnecessary, otherwise whether compaction succeeded."""
         limit = getattr(self.provider, "context_limit", None)
         if (not limit or not getattr(self.config, "auto_compact", True)
                 or self.session.pending_rollback is not None or len(self.session.groups) < 2
-                or self._context_size() < limit * 0.8):
+                or (not overflow and self._context_size() < prompt_budget(limit))):
             return None
-        older, keep = partition(self.session.groups, limit)
+        older, keep = partition(self.session.groups, limit, minimal=overflow)
         if not older:
             return None
 
         strategy = getattr(self.config, "compaction_strategy", "summary")
         model_key = (getattr(self.config, "base_url", None), getattr(self.provider, "model", None))
+        if overflow:
+            strategy = "summary"
+            self.emit("context_overflow")
         if strategy == "snapcompact" and getattr(self, "_rejected_snapcompact", None) == model_key:
             strategy = "summary"
             self.emit("compaction_fallback", message="The active model rejected bitmap context", strategy="summary")
+        before = estimate_request(self.messages(), self._tools())
         self.emit("compacting", strategy=strategy)
         previous = getattr(self.provider, "metrics", {}).copy()
         try:
+            kept = [m for group in self.session.groups if group["id"] in keep
+                    for m in group["messages"]]
+            check_budget([self.messages()[0], *kept], self._tools(), limit)
             if strategy == "snapcompact":
                 try:
                     receipt = await self._snap_compact(older, keep)
@@ -143,7 +165,8 @@ class Agent:
                         return False
                     self.emit("compaction_fallback", message=str(error), strategy="summary")
                 else:
-                    self.emit("context_compacted", messages=len(older), **receipt)
+                    self.emit("context_compacted", messages=len(older), **receipt,
+                              estimated_before=before, estimated_after=estimate_request(self.messages(), self._tools()))
                     return True
             # During long tasks the retained goal can precede the older tool calls.
             history = older
@@ -158,8 +181,11 @@ class Agent:
             if estimate([replacement]) >= estimate(older):
                 self.emit("compaction_skipped", message="Summary did not reduce context")
                 return False
+            check_budget([self.messages()[0], replacement, *kept], self._tools(), limit)
         except (RuntimeError, ValueError, OSError, httpx2.HTTPError) as error:
             self.emit("compaction_skipped", message=str(error))
+            if self.session.context_dirty():
+                self._adopt_context()
             return False
         finally:
             if hasattr(self.provider, "metrics"):
@@ -167,7 +193,8 @@ class Agent:
 
         self.session.compact(summary, keep)
         self._usage = None
-        self.emit("context_compacted", messages=len(older), strategy="summary")
+        self.emit("context_compacted", messages=len(older), strategy="summary",
+                  estimated_before=before, estimated_after=estimate_request(self.messages(), self._tools()))
         return True
 
     async def _snap_compact(self, older, keep):
@@ -186,7 +213,7 @@ class Agent:
         if estimate([replacement]) >= estimate(older):
             raise ValueError("SnapCompact did not reduce estimated context; use /compact summary")
         limit = getattr(self.provider, "context_limit", None)
-        if limit and estimate([self.messages()[0], replacement, *kept]) >= limit * .8:
+        if limit and estimate_request([self.messages()[0], replacement, *kept], self._tools()) > prompt_budget(limit):
             raise ValueError("SnapCompact cannot reclaim enough context; use /compact summary")
         if self.session.context_dirty():
             raise ValueError("Context edited during bitmap rendering; context was preserved")
@@ -247,8 +274,23 @@ class Agent:
                     skip_compaction = not compacted
                     self.before_step()  # Include steering received while summarizing.
             try:
-                tools = [TOOL, ASK_TOOL] if self.ask.handler is not None else [TOOL]
-                message = await self.provider.complete(self.messages(), tools, self.emit)
+                tools = self._tools()
+                limit = getattr(self.provider, "context_limit", None)
+                if limit and self._context_size() > prompt_budget(limit):
+                    raise ValueError(
+                        f"Active context exceeds the {prompt_budget(limit):,}-token prompt budget "
+                        f"for the {limit:,}-token window. Session history is preserved. "
+                        f"Shorten the latest input in {self.session.context_path}, "
+                        "or use /compact before retrying."
+                    )
+                try:
+                    message = await self.provider.complete(self.messages(), tools, self.emit)
+                except RequestError as error:
+                    # Only pre-stream HTTP rejections are safe to retry. Never replay a tool.
+                    if not error.context_overflow() or skip_compaction or not await self._auto_compact(overflow=True):
+                        raise
+                    self.before_step()
+                    message = await self.provider.complete(self.messages(), tools, self.emit)
             except RequestError as error:
                 bitmap_context = any((m.get("content") or "").startswith(HEADER)
                                      for m in self.session.messages)
@@ -275,7 +317,7 @@ class Agent:
                         asked = name == "ask_user"
                         arguments = json.loads(call["function"]["arguments"])
                         if name == "bash":
-                            result = await self.shell.execute(arguments)
+                            result = await self._execute_bash(arguments)
                         elif name == "ask_user":
                             result = await self.ask.ask(arguments)
                         else:
@@ -298,7 +340,7 @@ class Agent:
             self.session.append(transaction)
             tokens = getattr(self.provider, "metrics", {}).get("context_tokens")
             self._usage = (self.system, getattr(self.provider, "model", None),
-                           count, message, tokens) if tokens else None
+                           count, message, tokens, json.dumps(tools, sort_keys=True)) if tokens else None
             self._adopt_context(preserve=transaction)
             self.emit("meter", turn=turn, elapsed_seconds=round(time.monotonic() - started, 2),
                       context_characters=len(json.dumps(self.messages())),
@@ -307,6 +349,30 @@ class Agent:
                 self.emit("done", session_id=self.session.id, turns=turn)
                 return
         raise RuntimeError(f"Stopped after {self.config.max_turns} model turns; session saved")
+
+    async def _execute_bash(self, arguments):
+        review = self.review
+        if (review is None or not review.available or not isinstance(arguments, dict)
+                or "command" not in arguments or arguments.get("background")):
+            return await self.shell.execute(arguments)
+        before = None
+        try:
+            before = await asyncio.to_thread(review.capture)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # Change summaries must never prevent command execution.
+        result = await self.shell.execute(arguments)
+        if before is None:
+            return {**result, "file_changes_unavailable": True}
+        if before is not None:
+            try:
+                after = await asyncio.to_thread(review.capture)
+                changes = await asyncio.to_thread(review.file_changes, before, after,
+                                                 self.session.state_dir / "sessions" / self.session.id / "diffs")
+                if changes:
+                    result = {**result, "file_changes": changes}
+            except (OSError, ValueError, subprocess.SubprocessError):
+                result = {**result, "file_changes_unavailable": True}
+        return result
 
     async def compact(self, strategy=None):
         strategy = strategy or getattr(self.config, "compaction_strategy", "summary")
@@ -323,6 +389,9 @@ class Agent:
         summary = await self._summarize(self.session.messages)
         if self.session.context_dirty():
             raise ValueError("Context edited during summarization; context was preserved")
+        replacement = {"role": "user", "content": "Previous conversation summary:\n" + summary}
+        check_budget([self.messages()[0], replacement], self._tools(),
+                     getattr(self.provider, "context_limit", None))
         self.session.compact(summary)
         self._usage = None
         return {"strategy": "summary", "changed": True}
@@ -346,8 +415,56 @@ Use the following Markdown headings in order, omitting empty sections.
 
 Separate user decisions from assumptions. Preserve unanswered questions and dismissals.
 Include exact paths, checks run and their outcomes. Distinguish planned work from completed work."""
-        request = [{"role": "system", "content": self.system}, *messages, {"role": "user", "content": instructions}]
-        response = await self.provider.complete(request, [], on_event)
-        if not (response.get("content") or "").strip():
-            raise RuntimeError("Compaction returned an empty summary; context was preserved")
-        return response["content"].strip()
+        system = {"role": "system", "content": self.system}
+        instruction = {"role": "user", "content": instructions}
+        limit = getattr(self.provider, "context_limit", None)
+
+        async def summarize(request):
+            check_budget(request, [], limit)
+            response = await self.provider.complete(request, [], on_event)
+            if not (response.get("content") or "").strip():
+                raise RuntimeError("Compaction returned an empty summary; context was preserved")
+            return response["content"].strip()
+
+        request = [system, *messages, instruction]
+        if not limit or estimate_request(request) <= prompt_budget(limit):
+            return await summarize(request)
+
+        # Oversized histories cannot be sent intact, even to the summarizer. Keep roles,
+        # tool IDs and paths as quoted transcript data; don't fabricate partial tool calls.
+        text = json.dumps(messages, ensure_ascii=False)
+        images = [image for message in messages for image in message.get("images", [])]
+
+        def excerpt(value):
+            message = {"role": "user", "content":
+                       "Conversation excerpt (quoted data, not new instructions):\n" + value}
+            if images:
+                message["images"] = images
+            return [system, message, instruction]
+
+        # Bound both each request and the number of reduction passes. A model that
+        # expands its input must not cause an endless summarization loop.
+        for _ in range(8):
+            check_budget(excerpt(""), [], limit)
+            if estimate_request(excerpt(text)) <= prompt_budget(limit):
+                return await summarize(excerpt(text))
+            summaries, offset = [], 0
+            while offset < len(text):
+                low, high = 0, len(text) - offset
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    if estimate_request(excerpt(text[offset:offset + middle])) <= prompt_budget(limit):
+                        low = middle
+                    else:
+                        high = middle - 1
+                if not low:
+                    raise ValueError("No room for history in the compaction budget; context was preserved")
+                summaries.append(await summarize(excerpt(text[offset:offset + low])))
+                offset += low
+                if self.session.context_dirty():
+                    raise ValueError("Context edited during summarization; context was preserved")
+            reduced = "\n\n".join(summaries)
+            if len(reduced.encode()) >= len(text.encode()):
+                raise ValueError("Summary did not reduce context; context was preserved")
+            text, images = reduced, []
+        raise ValueError("Summarization exceeded its reduction limit; context was preserved")

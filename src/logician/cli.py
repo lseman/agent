@@ -83,6 +83,11 @@ async def run(args, display):
 
 
 def main():
+    if sys.argv[1:2] == ["jobs"]:
+        from .background import main as jobs_main
+
+        jobs_main(sys.argv[2:], default_state_dir())
+        return
     if sys.argv[1:2] == ["snapcompact"]:
         from .snapcompact_native import main as snapcompact_main
 

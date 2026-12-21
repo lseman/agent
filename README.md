@@ -34,9 +34,12 @@ Override with `--base-url` and `--model`, or `OPENAI_BASE_URL` and
 The system prompt guides the agent to inspect the workspace, preserve existing edits,
 verify changes, and report failed or missing checks. The model chooses the checks.
 Put project-specific instructions such as the preferred test command in the workspace
-root's `AGENTS.md`.
+root's `AGENTS.md`. Run `/refresh` to reload that file, the skills catalog and MCP
+servers together. During a task the command waits in the queue. A failed reload
+leaves the previous prompt intact.
 
-The agent runs commands through `bash`. In interactive sessions it can also call
+The agent runs commands through `bash`, with an explicit background option for
+servers, watchers, and long builds. In interactive sessions it can also call
 `ask_user` to collect decisions. Calls run in order. After a question, Logician
 skips all remaining calls from that response and returns the results to the model.
 This applies even if the question was dismissed or invalid. Earlier commands
@@ -127,8 +130,13 @@ disconnect after a stream starts closes it and reports an error; send another
 message to continue. Already completed tools remain in the session.
 
 When the server emits `reasoning_content` (or textual `reasoning`), its thinking
-streams in a muted section above the response. The response remains rendered as
-Markdown, and both stay visible above the pinned composer. Both are saved in the
+streams in a muted section above the response. Both sections render Markdown,
+including **bold**, *italic*, headings, lists, tables, and fenced code blocks.
+Hex color literals such as `#ffffff` or `#f0a` appear as color chips with readable
+contrasting text, including when the literal alone is in backticks. Code blocks,
+general inline code, and link labels remain unchanged. Styling survives streaming
+and resume; the saved text and headless/JSONL output retain the original Markdown.
+Both sections stay visible above the pinned composer. Both are saved in the
 session; resumed history preserves the separate `reasoning_content` field.
 Headless text sends thinking to stderr and the answer to stdout. JSONL emits
 separate `reasoning` and `text` events. Servers that do not expose reasoning
@@ -146,13 +154,44 @@ Enter again to send. Slash lookup also searches descriptions when no command
 prefix matches: `/reasoning` finds `/effort`. While a task runs, Enter delivers your message at the next model step,
 after the current response and complete tool batch. It also works when the model
 is finishing its answer. `/queue MESSAGE` instead waits for the task to finish.
+Pending messages appear above the input bar, labeled **Steer** or **Queued**.
+Click **Steer now** on the first pending message to interrupt current work and
+send that message next. This also works for an explicitly queued follow-up.
+Cleanup completes before the next task starts; stopping a command does not undo
+its partial edits. Earlier session/context commands remain ordering boundaries.
 The composer grows to eight rows and shows **Send**, **Steer**, or **Queue**
 for ordinary messages. **Alt+Q** adds or removes the `/queue ` prefix while
 you edit. File references and collapsed pastes are highlighted in place.
 The shortcut row adapts to your draft and hides on short terminals.
 Press **↑ on an empty input** to take back the last pending message and its images.
 A session or context command queued earlier acts as a boundary: later messages
-wait behind it. Steering shares the active task's file checkpoint and turn limit.
+wait behind it. Automatic steering shares the active task's file checkpoint and turn limit;
+**Steer now** interrupts that task and starts the follow-up after cleanup.
+
+Background commands return a job ID immediately. Active jobs appear above the
+input with **View logs** and **Stop** actions. `/jobs` lists the current session's
+jobs; `/jobs logs JOB_ID`, `/jobs status JOB_ID`, and `/jobs stop JOB_ID` inspect
+or stop one, including while the model works.
+
+The model starts one with `{"command":"python -m http.server 8000","background":true}`.
+It can manage jobs through the same Bash tool using `{"action":"list"}` or
+`{"action":"logs","job_id":"..."}` (also `status` and `stop`). Use an ordinary
+foreground server command; the supervisor handles detachment, so `nohup`, `&`,
+and daemon flags are unnecessary. Launch success is not a readiness check: verify
+the listening port or health endpoint before claiming a server is ready.
+
+Background jobs survive steering, Ctrl+C, session changes, and terminal exit.
+They belong to their original session and reappear when it is resumed; stop them
+explicitly. They have no default runtime limit; an explicit `timeout_s` applies a
+deadline. Stop sends TERM to the process group, then KILL after five seconds if
+needed. A session allows up to sixteen active jobs. Log views return the last
+16 KiB; complete output and exit status remain under the session's
+`outputs/jobs/JOB_ID/` directory. `gc` leaves job logs untouched.
+
+Outside the interactive terminal, use
+`logician jobs --session SESSION_ID list` (or `status`, `logs`, `stop` with a job ID);
+`--state-dir` selects another data directory. If the detached supervisor is
+unreachable, status is **unknown** and stop refuses to signal an unverified PID.
 
 Type **@** to complete workspace files and directories, including quoted paths
 with spaces; references stay as paths for the model to read. Long bracketed pastes
@@ -166,7 +205,11 @@ When the context window and token count are known, it also shows the percentage
 used as space allows, highlighted from 80% onward.
 During a task, it adds speed, token totals and elapsed time as space allows.
 Wide terminals also show cached tokens and retain details while idle.
-Use `/status` for the usage breakdown. The context count is the **last measured request** (prompt plus generated
+Use `/stats` for the latest task's completed turns, elapsed time, time to first
+response (including reasoning or a tool call), completed tool time, reported token
+totals and the last request's prompt cache ratio. Missing counts appear as `?`.
+Totals cover only reported usage. Use `/status` for connection and session details.
+The context count covers the latest request when measured (prompt plus generated
 tokens), including provider tool overhead. It refreshes on the next request after
 context edits. Before a measurement, the count is unknown; character counts are a
 fallback for servers with no context metadata. llama.cpp's `/props` or served
@@ -186,8 +229,16 @@ session journal retains the full conversation.
 Regenerate with `uv run python scripts/preview.py`.
 
 The interactive interface supports `/help`, `/context`, `/compact`,
-`/status`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
+`/status`, `/stats`, `/refresh`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
 Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
+With checkpoints enabled, foreground Bash commands also show **Edited**, **Added**,
+or **Deleted** file rows with added/removed line counts. These remain visible when
+tool output is folded; click a file row to inspect its saved diff. They survive
+session resume. Detection compares the actual workspace immediately before and
+after the command, including failed commands, and follows checkpoint ignore rules
+and size limits. Background writes and files outside the workspace are not watched;
+concurrent edits can be included in the observed delta. Diff previews show up to
+64 KiB, with the full diff retained in the session's `diffs` directory.
 Click the summary to reveal a list, then click any tool to expand or collapse its
 arguments and output independently. Each group remembers its own expanded tools.
 Active commands stay visible until they finish; successful commands then fold
@@ -302,21 +353,36 @@ journal preserves earlier messages and accepted edits; forks preserve that histo
 Runtime measurements stay in the terminal and JSONL events. Keeping them out of
 the system prompt lets llama.cpp reuse the unchanged conversation prefix. Cache
 reuse depends on the server, model template and available cache space.
+Missing cache counters are shown as unknown rather than zero cache hits.
 
 ### Automatic context management
 
 When context reaches roughly 80% of a known window, Logician asks the model to
 summarize older messages before the next turn. It uses reported token counts plus
 an estimate for new input. After a restart or an edit it estimates the full request.
-Estimates are approximate, especially for images. A single oversized request can
-still exceed the window.
+The budget includes tool schemas and estimated message framing. Requests reserve
+20% of the window for generation, with an explicit output-token limit. Token
+estimates remain approximate, especially for images; they are not a tokenizer.
 
 The latest user message and last exchange stay intact. Logician also keeps recent
 complete exchanges up to about a quarter of the window. Tool calls stay paired
 with their results. The full journal remains available even if a summary misses
-details. Summarization makes an extra model request with tools disabled. Empty,
-failed or larger summaries leave the active messages intact. Pending context
-edits awaiting server validation defer automatic compaction.
+details. Summarization uses tools-disabled requests, splitting oversized histories
+into bounded excerpts and combining their summaries. Empty, failed, larger, or
+insufficient summaries leave the active messages intact. Pending context edits
+awaiting server validation defer automatic compaction.
+
+Before sending, Logician checks the budget again, including any steering received
+during compaction. If the retained input still exceeds the budget, it stops with
+instructions to shorten or edit the active context. The full journal is preserved.
+This check also applies when automatic compaction is disabled.
+
+If the server explicitly rejects a prompt for context length before streaming,
+Logician can summarize older messages and retry the rejected request once.
+Recovery needs a known window, automatic compaction and enough older history
+to shorten. It preserves the newest user instruction and assistant exchange,
+including tool results. It never retries a partially streamed response.
+Automatic compaction reports estimated token counts before and after the change.
 
 Set `"auto_compact": false` in `config.json` to opt out. Without a known window,
 automatic compaction stays off. Use `/compact` to summarize the entire active

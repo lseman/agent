@@ -1,0 +1,44 @@
+{
+  "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+  "task": "fixture",
+  "variant": "hybrid",
+  "frames": 3,
+  "expected": {
+    "RECALL_PATH": "src/parser_deep.py",
+    "RECALL_SYMBOL": "read_field_v2",
+    "RECALL_TESTS": "146 passed; 2 skipped",
+    "RECALL_FLAG": "--empty=none"
+  },
+  "answer": "{\n  \"RECALL_PATH\": \"src/parser_deep.py\",\n  \"RECALL_SYMBOL\": \"read_field_v2\",\n  \"RECALL_TESTS\": \"146 passed; 2 skipped\",\n  \"RECALL_FLAG\": \"--empty=none\"\n}\n",
+  "correct": 4,
+  "total": 4,
+  "tool_commands": [
+    "{\"command\":\"ls -la /tmp/logician-port-continuation-g834_z63; cat > parser-case.json <<'EOF'\\n{\\n  \\\"RECALL_PATH\\\": \\\"src/parser_deep.py\\\",\\n  \\\"RECALL_SYMBOL\\\": \\\"read_field_v2\\\",\\n  \\\"RECALL_TESTS\\\": \\\"146 passed; 2 skipped\\\",\\n  \\\"RECALL_FLAG\\\": \\\"--empty=none\\\"\\n}\\nEOF\\ncat parser-case.json; python3 -c \\\"import json; json.load(open('parser-case.json')); print('valid JSON')\\\"\"}"
+  ],
+  "source_used": false,
+  "final_usage": {
+    "context_limit": 500224,
+    "cached_tokens": 11624,
+    "context_tokens": 12073,
+    "tokens_per_second": 135.59371193224666
+  },
+  "elapsed_seconds": 4.69,
+  "usage_reports": [
+    {
+      "completion_tokens": 163,
+      "prompt_tokens": 11462,
+      "total_tokens": 11625,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    {
+      "completion_tokens": 188,
+      "prompt_tokens": 11885,
+      "total_tokens": 12073,
+      "prompt_tokens_details": {
+        "cached_tokens": 11624
+      }
+    }
+  ]
+}

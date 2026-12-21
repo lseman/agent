@@ -313,6 +313,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx2" },
+    { name = "markdown-it-py" },
     { name = "pillow" },
     { name = "prompt-toolkit" },
     { name = "regex" },
@@ -330,6 +331,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx2", specifier = ">=2.18,<3" },
+    { name = "markdown-it-py", specifier = ">=3,<5" },
     { name = "mcp", marker = "extra == 'dev'", specifier = ">=2.3,<3" },
     { name = "pillow", specifier = ">=12,<13" },
     { name = "prompt-toolkit", specifier = ">=3,<4" },

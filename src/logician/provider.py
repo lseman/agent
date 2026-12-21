@@ -3,16 +3,27 @@
 import asyncio
 import json
 import math
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx2
 
+from .context import check_budget, prompt_budget
 from .images import ImageStore
 
 
 class RequestError(RuntimeError):
+    def context_overflow(self):
+        if self.status not in (400, 413, 422):
+            return False
+        body = str(self).lower()
+        return not re.search(r"rate limit|too many requests|throttl", body) and bool(re.search(
+            r"context_length_exceeded|prompt (?:is )?too long|maximum context length|"
+            r"context (?:length|window) (?:has been |is )?exceeded|"
+            r"exceeds (?:the )?(?:available |model's )?context (?:size|window|length)", body))
+
     def __init__(self, status, body):
         self.status = status
         super().__init__(f"Model HTTP {status}: {body}")
@@ -174,7 +185,8 @@ class Provider:
             await iterator.aclose()
 
     async def complete(self, messages, tools, emit):
-        self.metrics = {"context_limit": self.context_limit}
+        self.metrics = {"context_limit": self.context_limit, "cached_tokens": None}
+        check_budget(messages, tools, self.context_limit)
         if any(message.get("images") for message in messages):
             if self.image_store is None:
                 raise ValueError("Image requests require a configured state directory")
@@ -183,6 +195,8 @@ class Provider:
             "model": self.model, "messages": messages, "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if self.context_limit:
+            payload["max_tokens"] = self.context_limit - prompt_budget(self.context_limit)
         if self.reasoning_effort and self.reasoning_effort != "default":
             payload["reasoning_effort"] = self.reasoning_effort
         if tools:
@@ -201,10 +215,12 @@ class Provider:
                     if "error" in chunk:
                         raise RuntimeError(f"Model server error: {chunk['error']}")
                     if usage := chunk.get("usage"):
-                        self.metrics.update(
-                            context_tokens=usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0),
-                            cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
-                        )
+                        counts = [usage.get(key) for key in ("prompt_tokens", "completion_tokens")]
+                        if all(type(value) is int and value >= 0 for value in counts):
+                            self.metrics["context_tokens"] = sum(counts)
+                        details = usage.get("prompt_tokens_details")
+                        cached = details.get("cached_tokens") if isinstance(details, dict) else None
+                        self.metrics["cached_tokens"] = cached if type(cached) is int and cached >= 0 else None
                         emit("usage", **usage)
                     if timings := chunk.get("timings"):
                         rate = timings.get("predicted_per_second")

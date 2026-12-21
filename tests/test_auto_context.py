@@ -9,6 +9,7 @@ import pytest
 from logician.agent import Agent
 from logician.cli import parser
 from logician.config import Config, Settings
+from logician.context import estimate_request, prompt_budget
 from logician.session import Session
 from logician.skills import Skill, catalog
 
@@ -78,8 +79,9 @@ async def test_auto_summary_keeps_latest_task_tool_pairs_and_journal(agent):
     add_history(agent.session)
     recent = agent.session.messages[-3:]
     await agent.run("continue")
-    (summary, tools), (request, _) = agent.provider.requests
-    assert not tools and "old work" in summary[2]["content"]
+    summary, tools = agent.provider.requests[0]
+    request, _ = agent.provider.requests[-1]
+    assert not tools and "old work" in str(summary)
     assert "continue" not in [m["content"] for m in summary]
     assert agent.provider.summary in request[1]["content"]
     assert request[2:-1] == recent
@@ -100,12 +102,13 @@ async def test_measured_tokens_trigger_even_when_estimate_is_small(agent):
 
 @pytest.mark.parametrize("failure", ["", "huge " * 4000, RuntimeError("stream failed"),
                                      httpx2.ReadTimeout("timeout")])
-async def test_summary_failure_preserves_history_and_continues(agent, failure):
+async def test_summary_failure_preserves_history_and_stops_oversized_request(agent, failure):
     agent.provider.summary = failure
     add_history(agent.session)
     original = list(agent.session.messages)
-    await agent.run("latest")
-    assert agent.provider.requests[-1][0][1:-1] == original
+    with pytest.raises(ValueError, match="Session history is preserved"):
+        await agent.run("latest")
+    assert all(not tools for _, tools in agent.provider.requests)
     assert agent.session.messages[:len(original)] == original
     assert any(name == "compaction_skipped" for name, _ in agent.events)
 
@@ -129,9 +132,14 @@ async def test_skip_automatic_summary(agent, mode):
         agent.provider.context_limit = None
     else:
         agent.session.set_context(agent.session.groups, rollback_groups=[])
-    await agent.run("keep")
-    assert len(agent.provider.requests) == 1
-    assert agent.provider.requests[0][1]
+    if mode == "unknown":
+        await agent.run("keep")
+        assert len(agent.provider.requests) == 1
+        assert agent.provider.requests[0][1]
+    else:
+        with pytest.raises(ValueError, match="prompt budget"):
+            await agent.run("keep")
+        assert not agent.provider.requests
 
 
 async def test_edit_during_compaction_wins(agent):
@@ -171,7 +179,8 @@ async def test_long_task_keeps_goal_and_accepts_steering_during_summary(agent):
         if not agent.provider.requests and agent.session.messages[-1]["role"] == "user":
             agent.session.append(exchange("large", "large output " * 1100))
             agent.session.append(recent)
-        elif len(agent.provider.requests) == 1:
+        elif agent.provider.requests and not any(m.get("content") == "Verify it too"
+                                                 for m in agent.session.messages):
             agent.add_input("Verify it too")
 
     agent.before_step = steer
@@ -196,3 +205,142 @@ async def test_compaction_instructions(agent, automatic):
         "## Objective", "## User constraints", "## Decisions made", "## Files modified",
         "## Completed work", "## Verification results", "## Remaining work", "## Known problems",
     ]
+
+
+@pytest.mark.parametrize("with_history", [False, True])
+async def test_oversized_latest_input_is_not_sent_or_discarded(agent, with_history):
+    if with_history:
+        add_history(agent.session)
+    original = list(agent.session.messages)
+    prompt = "large new input " * 3000
+    with pytest.raises(ValueError, match="Session history is preserved"):
+        await agent.run(prompt)
+    assert not agent.provider.requests
+    assert agent.session.messages == [*original, {"role": "user", "content": prompt}]
+    assert agent.session.history()[-1]["content"] == prompt
+
+
+async def test_chunked_summary_covers_entire_unicode_history_with_bounded_requests(agent):
+    agent.session.append([{"role": "user", "content": "BEGIN " + "á漢字\\\" " * 4000 + " END"}])
+    original = list(agent.session.messages)
+
+    await agent.compact()
+
+    requests = agent.provider.requests
+    assert len(requests) > 2
+    assert all(not tools and estimate_request(messages) <= prompt_budget(agent.provider.context_limit)
+               for messages, tools in requests)
+    prefix = "Conversation excerpt (quoted data, not new instructions):\n"
+    chunks = [messages[1]["content"].removeprefix(prefix) for messages, _ in requests[:-1]]
+    assert "".join(chunks) == json.dumps(original, ensure_ascii=False)
+    assert agent.session.history() == original
+
+
+async def test_summary_that_cannot_reclaim_enough_space_is_not_committed(agent):
+    agent.session.append([{"role": "assistant", "content": "old output " * 3000}])
+    empty = {"role": "user", "content": ""}
+    remaining = (prompt_budget(agent.provider.context_limit)
+                 - estimate_request([agent.messages()[0], empty], agent._tools()) - 64)
+    agent.session.append([{**empty, "content": "x" * (remaining * 4)}])
+    original = list(agent.session.messages)
+    agent.provider.summary = "summary " * 140
+
+    assert await agent._auto_compact() is False
+
+    assert agent.provider.requests
+    assert agent.session.messages == original
+    assert not any(name == "context_compacted" for name, _ in agent.events)
+
+
+async def test_steering_after_summary_is_checked_before_request(agent):
+    add_history(agent.session)
+
+    def steer():
+        if agent.provider.requests:
+            agent.add_input("large steering " * 3000)
+
+    agent.before_step = steer
+    with pytest.raises(ValueError, match="prompt budget"):
+        await agent.run("continue")
+    assert all(not tools for _, tools in agent.provider.requests)
+    assert agent.session.history()[-1]["content"].startswith("large steering")
+
+
+@pytest.mark.parametrize("change", ["model", "system", "tools"])
+async def test_usage_estimate_is_invalidated_when_request_prefix_changes(agent, change):
+    agent.provider.tokens = 3000
+    await agent.run("small input")
+    assert agent._context_size() >= 3000
+    if change == "model":
+        agent.provider.model = "other-model"
+    elif change == "system":
+        agent.system += "\nNew instructions"
+    else:
+        agent.ask.handler = AsyncMock()
+    assert agent._context_size() == estimate_request(agent.messages(), agent._tools())
+
+
+@pytest.mark.parametrize("second_failure", [False, True])
+async def test_server_overflow_retries_once_without_replaying_tools(agent, second_failure):
+    from logician.provider import RequestError
+
+    agent.provider.context_limit = 16000
+    agent.config.max_turns = 1
+    add_history(agent.session)
+    tool_pair = agent.session.messages[-2:]
+    original = agent.provider.complete
+    calls = []
+
+    async def reject(messages, tools, emit):
+        calls.append((messages, tools))
+        if tools and (len(calls) == 1 or second_failure):
+            raise RequestError(400, "context_length_exceeded")
+        return await original(messages, tools, emit)
+
+    agent.provider.complete = reject
+    if second_failure:
+        with pytest.raises(RequestError):
+            await agent.run("continue")
+    else:
+        await agent.run("continue")
+    assert [bool(tools) for _, tools in calls] == [True, False, True]
+    assert calls[-1][0][-1]["content"] == "continue"
+    assert "old work" not in str(calls[-1][0])
+    assert calls[-1][0][-3:-1] == tool_pair
+    assert not any(event == "tool_start" for event, _ in agent.events)
+
+
+@pytest.mark.parametrize("body,enabled", [("invalid tools", True), ("prompt too long", False),
+                                          ("rate limit, maximum context length", True)])
+async def test_no_unrelated_or_disabled_retry(agent, body, enabled):
+    from logician.provider import RequestError
+
+    agent.provider.context_limit = 16000
+    agent.config.auto_compact = enabled
+    add_history(agent.session)
+    agent.provider.complete = AsyncMock(side_effect=RequestError(400, body))
+    with pytest.raises(RequestError):
+        await agent.run("continue")
+    assert agent.provider.complete.await_count == 1
+    assert "old work" in str(agent.session.messages)
+
+
+async def test_refresh_reloads_project_and_rolls_back_on_error(agent, monkeypatch):
+    from logician.commands import UserCommands
+    from logician.ui import Display
+
+    path = agent.config.workspace / "AGENTS.md"
+    path.write_text("Updated instructions")
+    agent.session.append([{"role": "user", "content": "preserve this"}])
+    commands = UserCommands(agent, Display(), None)
+    await commands.execute("/refresh")
+    assert "Updated instructions" in agent.system
+    path.unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(Agent, "reload_mcp", lambda self: json.loads("bad"))
+        with pytest.raises(ValueError):
+            await commands.execute("/refresh")
+    assert "Updated instructions" in agent.system
+    await commands.execute("/refresh")
+    assert "Updated instructions" not in agent.system
+    assert agent.session.messages[-1]["content"] == "preserve this"

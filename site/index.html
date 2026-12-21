@@ -1,37 +1,807 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Logician: a small Python terminal coding agent inspired by FreeHand.">
-  <title>Logician</title>
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101820; color: #dce7ef; }
-    body { max-width: 58rem; margin: 10vh auto; padding: 0 1.5rem; line-height: 1.7; }
-    img { width: 4rem; }
-    h1 { font-size: clamp(2.5rem, 8vw, 5rem); margin: .3rem 0; letter-spacing: -.04em; }
-    p { max-width: 44rem; color: #aabfce; font-size: 1.15rem; }
-    a { color: #78c9ad; }
-    pre { padding: 1.4rem; border-radius: .8rem; background: #1a2630; overflow-x: auto; }
-    code { font-size: 1rem; }
-    nav { display: flex; gap: 1.5rem; margin-top: 2rem; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logician — a small terminal coding agent</title>
+<meta name="description" content="Logician is a small Python coding harness: one agent loop, one bash tool, an editable context file, skills, MCP servers and an append-only journal. Runs local llama.cpp models or any OpenAI-compatible endpoint.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080b11">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="og.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Logician — a small terminal coding agent">
+<meta property="og:description" content="One agent loop, one bash tool, an editable context file. Skills, MCP, checkpoints and an append-only journal in a fast terminal harness.">
+<meta property="og:image" content="og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Logician — a small terminal coding agent">
+<meta name="twitter:description" content="One agent loop, one bash tool, an editable context file. Skills, MCP, checkpoints and an append-only journal.">
+<meta name="twitter:image" content="og.png">
+<style>
+/* ---------- tokens ---------- */
+:root{
+  --bg:#080b11;
+  --bg-soft:#0b1017;
+  --panel:#0e141d;
+  --panel-2:#111925;
+  --line:#1c2532;
+  --line-soft:#161d28;
+  --text:#e8eef6;
+  --muted:#93a3b6;
+  --dim:#6b7c91;
+  --blue:#58a6ff;
+  --blue-2:#79c0ff;
+  --green:#56d364;
+  --mint:#7ee2b8;
+  --amber:#e3b341;
+  --rose:#ff7b72;
+  --radius:16px;
+  --shadow:0 24px 60px -30px rgba(0,0,0,.9);
+  --sans:Inter,"Inter var",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --maxw:1120px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
+  font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+img,svg{display:block;max-width:100%}
+a{color:var(--blue-2);text-decoration:none}
+a:hover{color:#a9d6ff}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:6px}
+h1,h2,h3{line-height:1.15;letter-spacing:-.03em;margin:0;font-weight:650}
+p{margin:0}
+
+/* ---------- ambient background ---------- */
+.bg{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.bg::before{
+  content:"";position:absolute;inset:0;
+  background:
+    radial-gradient(60rem 40rem at 18% -10%,rgba(88,166,255,.16),transparent 60%),
+    radial-gradient(48rem 34rem at 92% 4%,rgba(126,226,184,.10),transparent 62%),
+    radial-gradient(70rem 50rem at 50% 108%,rgba(88,166,255,.07),transparent 65%);
+}
+.bg::after{
+  content:"";position:absolute;inset:0;opacity:.5;
+  background-image:linear-gradient(var(--line-soft) 1px,transparent 1px),
+                   linear-gradient(90deg,var(--line-soft) 1px,transparent 1px);
+  background-size:64px 64px;
+  mask-image:radial-gradient(90rem 60rem at 50% 0%,#000 10%,transparent 75%);
+  -webkit-mask-image:radial-gradient(90rem 60rem at 50% 0%,#000 10%,transparent 75%);
+}
+.aurora{
+  position:absolute;top:-22rem;left:50%;width:70rem;height:44rem;translate:-50% 0;
+  background:conic-gradient(from 200deg at 50% 50%,rgba(88,166,255,.22),rgba(126,226,184,.16),rgba(88,166,255,0) 70%);
+  filter:blur(90px);opacity:.55;animation:drift 22s ease-in-out infinite alternate;
+}
+@keyframes drift{to{transform:translate3d(6%,4%,0) scale(1.12) rotate(8deg)}}
+
+/* ---------- layout helpers ---------- */
+.wrap{width:min(100% - 2.5rem,var(--maxw));margin-inline:auto}
+.section{padding:clamp(4rem,9vw,7.5rem) 0;position:relative}
+.eyebrow{
+  font-family:var(--mono);font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--blue);display:inline-flex;align-items:center;gap:.6rem;margin-bottom:1.1rem;
+}
+.eyebrow::before{content:"";width:1.6rem;height:1px;background:linear-gradient(90deg,transparent,var(--blue))}
+.h2{font-size:clamp(1.8rem,3.6vw,2.7rem)}
+.lede{color:var(--muted);font-size:1.08rem;max-width:56ch;margin-top:1rem}
+.section-head{max-width:62ch}
+
+/* ---------- nav ---------- */
+.nav{
+  position:sticky;top:0;z-index:50;
+  backdrop-filter:blur(14px) saturate(150%);
+  background:color-mix(in srgb,var(--bg) 78%,transparent);
+  border-bottom:1px solid transparent;transition:border-color .3s,background .3s;
+}
+.nav.scrolled{border-bottom-color:var(--line);background:color-mix(in srgb,var(--bg) 92%,transparent)}
+.nav-in{display:flex;align-items:center;gap:1.25rem;height:4.25rem}
+.brand{display:flex;align-items:center;gap:.65rem;color:var(--text);font-weight:650;letter-spacing:-.02em;font-size:1.05rem}
+.brand svg{width:1.9rem;height:1.9rem}
+.brand:hover{color:#fff}
+.nav-links{display:flex;align-items:center;gap:.35rem;margin-left:auto}
+.nav-links a{
+  color:var(--muted);font-size:.92rem;padding:.45rem .8rem;border-radius:9px;
+}
+.nav-links a:hover{color:var(--text);background:#ffffff0d}
+.gh{
+  display:inline-flex;align-items:center;gap:.5rem;margin-left:.5rem;padding:.5rem .9rem;
+  border:1px solid var(--line);border-radius:10px;color:var(--text)!important;font-size:.9rem;
+  background:#ffffff08;transition:border-color .2s,background .2s,transform .2s;
+}
+.gh:hover{border-color:#3a4a5e;background:#ffffff12;transform:translateY(-1px)}
+.gh svg{width:1rem;height:1rem;fill:currentColor}
+@media (max-width:760px){.nav-links a:not(.gh){display:none}}
+
+/* ---------- buttons ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:.55rem;
+  padding:.8rem 1.25rem;border-radius:12px;font-size:.97rem;font-weight:550;
+  border:1px solid transparent;cursor:pointer;transition:transform .18s,box-shadow .25s,background .25s,border-color .25s;
+}
+.btn-primary{
+  background:linear-gradient(180deg,var(--blue-2),var(--blue));color:#04121f;
+  box-shadow:0 10px 30px -12px rgba(88,166,255,.7);
+}
+.btn-primary:hover{transform:translateY(-2px);box-shadow:0 16px 38px -14px rgba(88,166,255,.85);color:#04121f}
+.btn-ghost{border-color:var(--line);background:#ffffff08;color:var(--text)}
+.btn-ghost:hover{border-color:#3a4a5e;background:#ffffff12;color:#fff;transform:translateY(-2px)}
+
+/* ---------- hero ---------- */
+.hero{padding:clamp(3.5rem,8vw,6.5rem) 0 clamp(2.5rem,5vw,4rem);position:relative}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(2rem,5vw,4rem);align-items:center}
+@media (max-width:980px){.hero-grid{grid-template-columns:1fr;gap:3rem}}
+.pill{
+  display:inline-flex;align-items:center;gap:.55rem;padding:.35rem .8rem .35rem .55rem;
+  border:1px solid var(--line);border-radius:999px;background:#ffffff07;
+  font-size:.8rem;color:var(--muted);font-family:var(--mono);
+}
+.pill b{color:var(--mint);font-weight:600}
+.dot{width:.45rem;height:.45rem;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(86,211,100,.6);animation:pulse 2.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 .5rem rgba(86,211,100,0)}100%{box-shadow:0 0 0 0 rgba(86,211,100,0)}}
+h1{font-size:clamp(2.6rem,6.2vw,4.35rem);letter-spacing:-.045em;margin:1.4rem 0 0;font-weight:700}
+.grad{
+  background:linear-gradient(100deg,var(--blue-2) 0%,#b9e4ff 35%,var(--mint) 75%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.hero p.sub{color:var(--muted);font-size:clamp(1.05rem,1.6vw,1.2rem);margin-top:1.35rem;max-width:52ch}
+.hero-cta{display:flex;flex-wrap:wrap;gap:.8rem;margin-top:2rem}
+.facts{display:flex;flex-wrap:wrap;gap:.5rem 1.6rem;margin-top:2.4rem;padding-top:1.6rem;border-top:1px solid var(--line-soft)}
+.fact{display:flex;align-items:center;gap:.5rem;color:var(--dim);font-size:.87rem;font-family:var(--mono)}
+.fact svg{width:.95rem;height:.95rem;stroke:var(--blue);fill:none;stroke-width:1.7;flex:none}
+
+/* ---------- code / terminal ---------- */
+.term{
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);
+  box-shadow:var(--shadow);overflow:hidden;position:relative;
+}
+.term::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:inset 0 1px 0 #ffffff0f;
+}
+.term-bar{
+  display:flex;align-items:center;gap:.5rem;padding:.7rem .9rem;
+  border-bottom:1px solid var(--line);background:var(--panel-2);
+}
+.tl{width:.62rem;height:.62rem;border-radius:50%;background:#2b3644}
+.term-title{
+  margin-left:.5rem;font-family:var(--mono);font-size:.76rem;color:var(--dim);
+  display:flex;align-items:center;gap:.5rem;
+}
+.term-body{
+  padding:1.1rem 1.25rem;font-family:var(--mono);font-size:.83rem;line-height:1.75;
+  min-height:20.5rem;color:#cbd6e3;
+}
+.term-body .ln{white-space:pre-wrap;word-break:break-word}
+.c-dim{color:var(--dim)}
+.c-blue{color:var(--blue-2)}
+.c-green{color:var(--green)}
+.c-mint{color:var(--mint)}
+.c-amber{color:var(--amber)}
+.c-rose{color:var(--rose)}
+.c-think{color:#7d8ea3;font-style:italic}
+.prompt-mark{color:var(--mint);font-weight:700}
+.cursor{display:inline-block;width:.55rem;height:1.05em;background:var(--blue);vertical-align:-.18em;animation:blink 1.05s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.term-status{
+  display:flex;align-items:center;gap:.85rem;padding:.55rem 1rem;border-top:1px solid var(--line);
+  background:var(--panel-2);font-family:var(--mono);font-size:.73rem;color:var(--dim);flex-wrap:wrap;
+}
+.meter{width:5.5rem;height:.35rem;border-radius:99px;background:#1e2836;overflow:hidden;flex:none}
+.meter i{display:block;height:100%;width:26%;border-radius:99px;background:linear-gradient(90deg,var(--blue),var(--mint))}
+.spacer{margin-left:auto}
+
+/* install strip */
+.install{
+  display:flex;align-items:center;gap:.75rem;margin-top:2rem;padding:.55rem .55rem .55rem 1rem;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);font-family:var(--mono);font-size:.86rem;
+  box-shadow:var(--shadow);
+}
+.install code{color:#cbd6e3;white-space:nowrap;overflow:auto;scrollbar-width:none}
+.install code::-webkit-scrollbar{display:none}
+.copy{
+  margin-left:auto;flex:none;border:1px solid var(--line);background:#ffffff08;color:var(--muted);
+  font-family:var(--sans);font-size:.8rem;padding:.4rem .75rem;border-radius:8px;cursor:pointer;
+  transition:color .2s,border-color .2s,background .2s;
+}
+.copy:hover{color:var(--text);border-color:#3a4a5e;background:#ffffff14}
+.copy.done{color:var(--mint);border-color:#2c5a48}
+
+/* ---------- cards ---------- */
+.grid{display:grid;gap:1.1rem;margin-top:3rem}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:960px){.grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.grid-3,.grid-2{grid-template-columns:1fr}}
+.card{
+  position:relative;padding:1.5rem;border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,#ffffff06,#ffffff02),var(--panel);
+  transition:transform .25s,border-color .25s,box-shadow .3s;overflow:hidden;
+}
+.card::before{
+  content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;opacity:0;
+  background:radial-gradient(22rem 14rem at var(--mx,50%) var(--my,0%),rgba(88,166,255,.14),transparent 70%);
+  transition:opacity .3s;
+}
+.card:hover{transform:translateY(-4px);border-color:#2b3a4d;box-shadow:0 22px 50px -32px rgba(0,0,0,.95)}
+.card:hover::before{opacity:1}
+.ico{
+  width:2.4rem;height:2.4rem;border-radius:11px;display:grid;place-items:center;margin-bottom:1rem;
+  background:linear-gradient(180deg,#16202c,#111823);border:1px solid var(--line);
+}
+.ico svg{width:1.2rem;height:1.2rem;stroke:var(--blue-2);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.card h3{font-size:1.06rem;letter-spacing:-.02em}
+.card p{color:var(--muted);font-size:.94rem;margin-top:.55rem}
+.card code,.inline-code{
+  font-family:var(--mono);font-size:.85em;color:var(--blue-2);
+  background:#58a6ff14;border:1px solid #58a6ff26;border-radius:6px;padding:.1em .38em;
+}
+.tags{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:1rem}
+.tag{
+  font-family:var(--mono);font-size:.72rem;color:var(--dim);border:1px solid var(--line);
+  border-radius:7px;padding:.15rem .5rem;background:#ffffff05;
+}
+
+/* ---------- split section ---------- */
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(1.5rem,4vw,3.5rem);align-items:center}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.check-list{list-style:none;padding:0;margin:1.8rem 0 0;display:grid;gap:.9rem}
+.check-list li{display:flex;gap:.75rem;color:var(--muted);font-size:.97rem}
+.check-list svg{width:1.15rem;height:1.15rem;flex:none;margin-top:.28rem;stroke:var(--mint);fill:none;stroke-width:2}
+.check-list b{color:var(--text);font-weight:600}
+.snippet{
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);
+  box-shadow:var(--shadow);overflow:hidden;
+}
+.snippet .term-body{min-height:0;padding:1.15rem 1.25rem;font-size:.8rem}
+
+/* ---------- tabs ---------- */
+.tabs{margin-top:2.5rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);overflow:hidden;box-shadow:var(--shadow)}
+.tablist{display:flex;gap:.25rem;padding:.55rem .55rem 0;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);background:var(--panel-2)}
+.tablist::-webkit-scrollbar{display:none}
+.tab{
+  appearance:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);
+  font-family:var(--mono);font-size:.82rem;padding:.65rem .85rem;cursor:pointer;white-space:nowrap;
+  transition:color .2s,border-color .2s;
+}
+.tab:hover{color:var(--muted)}
+.tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--blue)}
+.tabpanel{padding:1.25rem}
+.tabpanel[hidden]{display:none}
+.tabpanel .term-body{padding:0;min-height:0}
+.hint{margin-top:1rem;color:var(--dim);font-size:.85rem;font-family:var(--mono)}
+
+/* ---------- command table ---------- */
+.cmds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.1rem 2.5rem;margin-top:2.5rem}
+@media (max-width:760px){.cmds{grid-template-columns:1fr}}
+.cmd{
+  display:flex;gap:1rem;align-items:baseline;padding:.7rem .25rem;border-bottom:1px solid var(--line-soft);
+  font-family:var(--mono);font-size:.86rem;
+}
+.cmd b{color:var(--blue-2);font-weight:500;min-width:8.5rem;flex:none}
+.cmd span{color:var(--dim);font-family:var(--sans);font-size:.88rem}
+
+/* ---------- cta band ---------- */
+.band{
+  border:1px solid var(--line);border-radius:22px;padding:clamp(2rem,5vw,3.5rem);text-align:center;
+  background:radial-gradient(40rem 18rem at 50% -20%,rgba(88,166,255,.16),transparent 70%),var(--panel);
+  box-shadow:var(--shadow);position:relative;overflow:hidden;
+}
+.band h2{font-size:clamp(1.7rem,3.4vw,2.4rem)}
+.band p{color:var(--muted);margin:1rem auto 0;max-width:48ch}
+.band .hero-cta{justify-content:center}
+
+/* ---------- footer ---------- */
+footer{border-top:1px solid var(--line);margin-top:clamp(3rem,7vw,6rem);padding:2.5rem 0 3.5rem}
+.foot{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:center;color:var(--dim);font-size:.87rem}
+.foot nav{display:flex;gap:1.25rem;margin-left:auto;flex-wrap:wrap}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--text)}
+.req{font-family:var(--mono);font-size:.8rem;color:var(--dim)}
+
+/* ---------- reveal ---------- */
+.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .7s cubic-bezier(.2,.7,.3,1),transform .7s cubic-bezier(.2,.7,.3,1)}
+.js .reveal.in,.no-anim .reveal{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+  .reveal{opacity:1;transform:none}
+}
+::selection{background:rgba(88,166,255,.3)}
+</style>
+<script>document.documentElement.className+=' js';</script>
 </head>
 <body>
-  <main>
-    <img src="logo.svg" alt="">
-    <h1>Logician</h1>
-    <p>A small Python coding agent inspired by FreeHand. A model, bash, and an editable conversation.</p>
-    <p>Stream thinking and answers above a pinned input. Use local llama.cpp models, skills, and MCP tools through the shell.</p>
-    <pre><code>git clone https://github.com/lseman/logician.git
-cd logician
-uv sync
-uv run logician</code></pre>
-    <p>Requires Python 3.12+ and bash on Linux or macOS. Install the command with <code>uv tool install .</code>.</p>
-    <nav aria-label="Project links">
-      <a href="https://github.com/lseman/logician#readme">Documentation</a>
-      <a href="https://github.com/lseman/logician">Source</a>
+<div class="bg" aria-hidden="true"><div class="aurora"></div></div>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="Logician home">
+      <svg viewBox="0 0 320 320" role="img" aria-hidden="true">
+        <defs><linearGradient id="lgNav" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#58A6FF"/><stop offset="100%" stop-color="#79C0FF"/>
+        </linearGradient></defs>
+        <g transform="translate(20 20)">
+          <path d="M30 238 V28 M30 238 H268" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round"/>
+          <path d="M22 40 L30 28 L38 40 M256 230 L268 238 L256 246" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <g stroke="#8C959F" stroke-width="4" stroke-linecap="round">
+            <path d="M24 178 H36"/><path d="M24 118 H36"/><path d="M24 58 H36"/>
+            <path d="M92 232 V244"/><path d="M154 232 V244"/><path d="M216 232 V244"/>
+          </g>
+          <path fill="#F0F6FC" d="M68 44 C68 34 76 26 86 26 H108 V188 C108 202 116 210 130 210 H232 C242 210 250 218 250 228 V234 H120 C88 234 68 214 68 184 Z"/>
+          <path d="M70 258 C77 220 90 190 108 168 C132 139 163 118 198 105 C224 96 248 91 276 88" fill="none" stroke="url(#lgNav)" stroke-width="11" stroke-linecap="round"/>
+        </g>
+      </svg>
+      Logician
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#demo">Terminal</a>
+      <a href="#features">Features</a>
+      <a href="#context">Design</a>
+      <a href="#install">Install</a>
+      <a href="#commands">Commands</a>
+      <a class="gh" href="https://github.com/lseman/logician">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        GitHub
+      </a>
     </nav>
-  </main>
+  </div>
+</header>
+
+<main id="top">
+  <!-- ============ hero ============ -->
+  <section class="hero wrap">
+    <div class="hero-grid">
+      <div>
+        <span class="pill"><span class="dot" aria-hidden="true"></span> <b>v0.1</b> · Python 3.12+ · Linux &amp; macOS</span>
+        <h1>A coding harness that <span class="grad">stays out of the way</span>.</h1>
+        <p class="sub">
+          Logician is a small terminal agent: one loop, one <code class="inline-code">bash</code> tool,
+          and a context file you — or the model — can edit. Streaming thinking and answers above a
+          pinned composer, with local llama.cpp models, skills, MCP servers and file checkpoints.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#install">Get started</a>
+          <a class="btn btn-ghost" href="https://github.com/lseman/logician#readme">Read the docs</a>
+        </div>
+        <div class="facts">
+          <span class="fact"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg> one tool: bash</span>
+          <span class="fact"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/></svg> no SDK, plain HTTP + SSE</span>
+          <span class="fact"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg> local or remote models</span>
+          <span class="fact"><svg viewBox="0 0 24 24"><path d="M5 4h9l5 5v11H5z"/><path d="M9 13h6M9 17h4"/></svg> append-only journal</span>
+        </div>
+        <div class="install">
+          <code id="install-cmd">uv tool install --force git+https://github.com/lseman/logician.git</code>
+          <button class="copy" type="button" data-copy="install-cmd">Copy</button>
+        </div>
+      </div>
+
+      <!-- ============ live-ish terminal ============ -->
+      <div class="term reveal" id="demo">
+        <div class="term-bar">
+          <span class="tl"></span><span class="tl"></span><span class="tl"></span>
+          <span class="term-title">logician — ~/code/parser</span>
+        </div>
+        <div class="term-body" id="demo-body">
+          <div class="ln"><span class="prompt-mark">❯</span> <span id="typed">Fix the failing parser tests and verify the change</span></div>
+          <div class="ln c-think">  thinking · checking the failing case before editing…</div>
+          <div class="ln c-dim">  ▸ Read src/parser.py</div>
+          <div class="ln c-dim">  ▸ Read tests/test_parser.py</div>
+          <div class="ln c-dim">  ▸ Ran 2 tools · 0 failed</div>
+          <div class="ln"><span class="prompt-mark">$</span> uv run pytest -q</div>
+          <div class="ln c-rose">  FAILED tests/test_parser.py::test_empty_fields — assert '' is None</div>
+          <div class="ln c-green">  ▸ Ran 1 tool · 0 failed  ·  18 passed in 0.24s</div>
+          <div class="ln">  Empty fields now return <span class="c-blue">None</span>; quoted whitespace is preserved.</div>
+          <div class="ln c-dim">  ✓ checkpoints saved · 2 files changed · +7 −1</div>
+          <div class="ln"><span class="cursor" aria-hidden="true"></span></div>
+        </div>
+        <div class="term-status">
+          <span class="c-mint">● ready</span>
+          <span>Qwen4-35B · UD-Q4_K_M</span>
+          <span>context 12.8k / 500k</span>
+          <span class="meter" aria-hidden="true"><i></i></span>
+          <span class="spacer"></span>
+          <span>⏎ send · ctrl+c interrupt</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ features ============ -->
+  <section class="section wrap" id="features">
+    <div class="section-head reveal">
+      <span class="eyebrow">What you get</span>
+      <h2 class="h2">Small surface, sharp edges.</h2>
+      <p class="lede">
+        No plugins, no subagents, no retrieval layer, no browser facade. A handful of ideas built
+        carefully, so you can read the whole thing.
+      </p>
+    </div>
+    <div class="grid grid-3">
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
+        <h3>One tool</h3>
+        <p>The model sees <code>bash(command, timeout_s)</code> and nothing else. Results carry an exit code,
+        a bounded preview and a path to the full log.</p>
+        <div class="tags"><span class="tag">process groups</span><span class="tag">16 KiB preview</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M5 4h9l5 5v11H5z"/><path d="M9 13h6M9 17h4"/></svg></div>
+        <h3>Editable context</h3>
+        <p>Every session has a JSON file of active messages. The model edits it with bash to summarize
+        or reorganize; your editor can too. Invalid edits are rejected, never silently applied.</p>
+        <div class="tags"><span class="tag">/context</span><span class="tag">auto-compact ~80%</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></div>
+        <h3>Skills</h3>
+        <p>Discovered from <code>~/.agents/skills</code>. The model gets a compact catalog and reads the
+        <code>SKILL.md</code> it needs. Invoke one with <code>/skill</code> or <code>$name</code>.</p>
+        <div class="tags"><span class="tag">symlinks</span><span class="tag">/skills reload</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></div>
+        <h3>MCP servers</h3>
+        <p>stdio and Streamable HTTP through a native client — no MCP SDK at runtime. Configure with
+        <code>logician mcp add</code>; the model still only calls bash.</p>
+        <div class="tags"><span class="tag">tools</span><span class="tag">env expansion</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></div>
+        <h3>Checkpoints &amp; undo</h3>
+        <p>Workspaces are snapshotted before and after every task, even outside Git. Review with
+        <code>/diff</code>, step back with <code>/undo</code>; conflicting files are refused.</p>
+        <div class="tags"><span class="tag">/diff</span><span class="tag">/undo</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 10h16M8 14h4"/></svg></div>
+        <h3>Sessions that persist</h3>
+        <p>An append-only journal with fork, rename, resume and trash. Torn final writes are discarded on
+        recovery; concurrent writers are rejected.</p>
+        <div class="tags"><span class="tag">/fork</span><span class="tag">/resume</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/></svg></div>
+        <h3>A real terminal UI</h3>
+        <p>Rich streaming Markdown, a composer that grows to eight rows, Ctrl+R history search,
+        <code>@</code> file completion, external editor handoff and a live context meter.</p>
+        <div class="tags"><span class="tag">rich</span><span class="tag">prompt_toolkit</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 12h4l3 7 3-14 3 7h3"/></svg></div>
+        <h3>Headless &amp; JSONL</h3>
+        <p><code>logician -p -</code> takes a prompt on stdin; <code>--jsonl</code> emits versioned events
+        for text, tools, usage, retries and completion. No invented cost estimates.</p>
+        <div class="tags"><span class="tag">pipe a diff</span><span class="tag">stderr for logs</span></div>
+      </article>
+      <article class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div>
+        <h3>Your model</h3>
+        <p>Any OpenAI-compatible endpoint: local llama.cpp by default, or a hosted provider with
+        <code>OPENAI_API_KEY</code>. Reasoning streams in a muted section above the answer.</p>
+        <div class="tags"><span class="tag">vision</span><span class="tag">image paste</span></div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============ design / context ============ -->
+  <section class="section wrap" id="context">
+    <div class="split">
+      <div class="reveal">
+        <span class="eyebrow">Design</span>
+        <h2 class="h2">Context you can open, edit and audit.</h2>
+        <p class="lede">
+          Context is not a hidden prompt builder. It is a JSON file next to the session journal, and
+          both the model and you can edit it.
+        </p>
+        <ul class="check-list">
+          <li><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg><span><b>Explicit compaction.</b> <code>/compact</code> summarizes on demand; automatic compaction kicks in near 80% of a known window.</span></li>
+          <li><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg><span><b>Validated edits.</b> Broken tool pairs or bad JSON are rejected and preserved as <code>.rejected.json</code>.</span></li>
+          <li><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg><span><b>Cache-friendly.</b> Runtime measurements stay in the terminal, so the conversation prefix stays unchanged.</span></li>
+          <li><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg><span><b>Nothing hidden.</b> No retrieval, no invisible rewriting of your files, no approval prompts to click through.</span></li>
+        </ul>
+      </div>
+      <div class="snippet reveal">
+        <div class="term-bar"><span class="tl"></span><span class="tl"></span><span class="tl"></span>
+          <span class="term-title">&lt;state-dir&gt;/sessions/9f2c….context.json</span></div>
+        <div class="term-body">
+<div class="ln c-dim">[</div>
+<div class="ln">  { <span class="c-blue">"role"</span>: <span class="c-mint">"user"</span>,</div>
+<div class="ln">    <span class="c-blue">"content"</span>: <span class="c-mint">"Inspect this screenshot"</span>,</div>
+<div class="ln">    <span class="c-blue">"images"</span>: [{ <span class="c-blue">"path"</span>: <span class="c-mint">"/tmp/run.png"</span> }],</div>
+<div class="ln">    <span class="c-blue">"__context_note__"</span>: <span class="c-mint">"edits adopted at the next boundary"</span> },</div>
+<div class="ln c-dim">  ...</div>
+<div class="ln">]</div>
+<div class="ln"> </div>
+<div class="ln c-dim">/context          <span class="c-amber"># open it in $VISUAL or $EDITOR</span></div>
+<div class="ln c-dim">/compact          <span class="c-amber"># summarize the active context</span></div>
+<div class="ln c-dim">/compact snapcompact   <span class="c-amber"># local archive pass (experimental)</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ install / usage tabs ============ -->
+  <section class="section wrap" id="install">
+    <div class="section-head reveal">
+      <span class="eyebrow">Install &amp; use</span>
+      <h2 class="h2">From clone to first task.</h2>
+      <p class="lede">Python 3.12+, bash, Linux or macOS. Settings live in <code>~/.config/logician/config.json</code>;
+      precedence is CLI → environment → config → defaults.</p>
+    </div>
+
+    <div class="tabs reveal" id="tabs">
+      <div class="tablist" role="tablist" aria-label="Usage examples">
+        <button class="tab" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="true">Install</button>
+        <button class="tab" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="false">Interactive</button>
+        <button class="tab" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false">One-shot</button>
+        <button class="tab" role="tab" id="tab-4" aria-controls="panel-4" aria-selected="false">Pipe a diff</button>
+        <button class="tab" role="tab" id="tab-5" aria-controls="panel-5" aria-selected="false">Resume</button>
+        <button class="tab" role="tab" id="tab-6" aria-controls="panel-6" aria-selected="false">MCP</button>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-1" aria-labelledby="tab-1">
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> git clone https://github.com/lseman/logician.git</div>
+<div class="ln"><span class="prompt-mark">$</span> cd logician</div>
+<div class="ln"><span class="prompt-mark">$</span> uv sync --extra dev</div>
+<div class="ln"><span class="prompt-mark">$</span> uv run logician --workspace .</div>
+<div class="ln c-dim">  # or install the command globally</div>
+<div class="ln"><span class="prompt-mark">$</span> uv tool install --force .</div>
+        </div>
+        <p class="hint">Requires Python 3.12+ and bash. No API key needed for the default local endpoint.</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-2" aria-labelledby="tab-2" hidden>
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> logician -c <span class="c-dim"># continue the latest conversation in this workspace</span></div>
+<div class="ln"><span class="prompt-mark">$</span> logician <span class="c-dim"># new session</span></div>
+<div class="ln c-dim">  ↑ take back the last pending message · ctrl+g edit in $EDITOR</div>
+<div class="ln c-dim">  @ complete files · ctrl+r search history · /skills /tools /status</div>
+        </div>
+        <p class="hint">Thinking and answers stream above a composer pinned to the bottom.</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-3" aria-labelledby="tab-3" hidden>
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> logician -p <span class="c-mint">"Fix the failing tests and verify the change"</span></div>
+<div class="ln"><span class="prompt-mark">$</span> logician --workspace . --jsonl <span class="c-mint">"Explain this repository"</span></div>
+<div class="ln c-dim">  text streams to stdout · activity and logs to stderr</div>
+        </div>
+        <p class="hint">JSONL emits versioned events for text, tools, usage, retries and completion.</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-4" aria-labelledby="tab-4" hidden>
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> { echo <span class="c-mint">'Review this diff for regressions'</span>; git diff; } | logician -p -</div>
+<div class="ln c-dim">  instructions travel with the data on stdin</div>
+        </div>
+        <p class="hint">Both <code>-p</code> and <code>-c</code> compose with <code>--jsonl</code>.</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-5" aria-labelledby="tab-5" hidden>
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> logician --resume 9f2c1ab</div>
+<div class="ln c-dim">  /sessions      browse, search and preview conversations</div>
+<div class="ln c-dim">  /fork          branch an approach, journal preserved</div>
+<div class="ln c-dim">  /diff /undo    review a task's snapshot, then step back</div>
+        </div>
+        <p class="hint">Sessions are bound to their workspace and survive restarts.</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="panel-6" aria-labelledby="tab-6" hidden>
+        <div class="term-body">
+<div class="ln"><span class="prompt-mark">$</span> logician mcp add local -- python /path/to/server.py</div>
+<div class="ln"><span class="prompt-mark">$</span> logician mcp add docs --url https://example.com/mcp --header <span class="c-mint">'Authorization=Bearer ${DOCS_TOKEN}'</span></div>
+<div class="ln"><span class="prompt-mark">$</span> logician mcp tools local</div>
+<div class="ln"><span class="prompt-mark">$</span> logician mcp call local add <span class="c-mint">'{"a": 4, "b": 5}'</span></div>
+        </div>
+        <p class="hint">Works without a model connection. Output is JSON; failures exit nonzero.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ commands ============ -->
+  <section class="section wrap" id="commands">
+    <div class="section-head reveal">
+      <span class="eyebrow">Reference</span>
+      <h2 class="h2">Commands worth memorizing.</h2>
+      <p class="lede">Full list with <code>/help</code>; details in the README.</p>
+    </div>
+    <div class="cmds reveal">
+      <div class="cmd"><b>/help</b><span>list slash commands</span></div>
+      <div class="cmd"><b>/model</b><span>pick or save a model by name</span></div>
+      <div class="cmd"><b>/effort</b><span>choose a saved reasoning effort</span></div>
+      <div class="cmd"><b>/theme</b><span>light, dark or auto</span></div>
+      <div class="cmd"><b>/thinking</b><span>toggle thinking visibility</span></div>
+      <div class="cmd"><b>/tools</b><span>fold or expand command groups</span></div>
+      <div class="cmd"><b>/context</b><span>edit the active-context file</span></div>
+      <div class="cmd"><b>/compact</b><span>summarize the active context</span></div>
+      <div class="cmd"><b>/sessions</b><span>browse, search, trash</span></div>
+      <div class="cmd"><b>/fork</b><span>branch the conversation</span></div>
+      <div class="cmd"><b>/diff</b><span>review a task's changes</span></div>
+      <div class="cmd"><b>/undo</b><span>restore a checkpointed task</span></div>
+      <div class="cmd"><b>/skills</b><span>list discovered skills</span></div>
+      <div class="cmd"><b>/skill</b><span>load a skill's instructions</span></div>
+      <div class="cmd"><b>/mcp</b><span>configured servers and syntax</span></div>
+      <div class="cmd"><b>/status</b><span>settings path and usage</span></div>
+      <div class="cmd"><b>/search</b><span>highlight matches in the transcript</span></div>
+      <div class="cmd"><b>/copy</b><span>copy the last answer or a block</span></div>
+      <div class="cmd"><b>!</b><span>run your own command in the workspace</span></div>
+      <div class="cmd"><b>!!</b><span>run a command without sharing output</span></div>
+    </div>
+  </section>
+
+  <!-- ============ closing band ============ -->
+  <section class="section wrap">
+    <div class="band reveal">
+      <h2>Read the harness, then trust it.</h2>
+      <p>One agent loop, one tool, an editable journal. Clone it, read <code>provider.py</code>, and change
+      the parts that matter to you.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="https://github.com/lseman/logician">View source</a>
+        <a class="btn btn-ghost" href="https://github.com/lseman/logician#readme">Documentation</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Logician · MIT licensed</span>
+    <span class="req">Python 3.12+ · bash · Linux / macOS</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/lseman/logician#readme">README</a>
+      <a href="https://github.com/lseman/logician/blob/main/docs/mcp-client.md">MCP client</a>
+      <a href="https://github.com/lseman/logician/blob/main/docs/snapcompact.md">SnapCompact port</a>
+      <a href="https://github.com/lseman/logician/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var hasIO = "IntersectionObserver" in window;
+  if (reduce) document.documentElement.className += " no-anim";
+
+  /* sticky nav border */
+  var nav = document.getElementById("nav");
+  if (nav) {
+    var onScroll = function () { nav.classList.toggle("scrolled", window.scrollY > 8); };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+  }
+
+  /* scroll reveal — content is never left hidden */
+  var revealables = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
+  var showAll = function () { revealables.forEach(function (el) { el.classList.add("in"); }); };
+  if (reduce || !hasIO) {
+    showAll();
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry, i) {
+        if (!entry.isIntersecting) return;
+        entry.target.style.transitionDelay = Math.min(i * 70, 350) + "ms";
+        entry.target.classList.add("in");
+        io.unobserve(entry.target);
+      });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.05 });
+    revealables.forEach(function (el) { io.observe(el); });
+    setTimeout(showAll, 2500);
+  }
+
+  /* pointer-tracked card glow */
+  if (!reduce && window.matchMedia("(hover: hover)").matches) {
+    Array.prototype.forEach.call(document.querySelectorAll(".card"), function (card) {
+      card.addEventListener("pointermove", function (e) {
+        var r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", ((e.clientX - r.left) / r.width * 100) + "%");
+        card.style.setProperty("--my", ((e.clientY - r.top) / r.height * 100) + "%");
+      });
+    });
+  }
+
+  /* copy buttons */
+  var fallbackCopy = function (text, done) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-100px;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { /* clipboard unavailable */ }
+    document.body.removeChild(ta);
+  };
+  Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var source = document.getElementById(btn.getAttribute("data-copy"));
+      if (!source) return;
+      var text = source.textContent.trim();
+      var done = function () {
+        btn.textContent = "Copied";
+        btn.classList.add("done");
+        setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+      } else {
+        fallbackCopy(text, done);
+      }
+    });
+  });
+
+  /* tabs */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".tab"));
+  var select = function (index) {
+    tabs.forEach(function (tab, i) {
+      var panel = document.getElementById(tab.getAttribute("aria-controls"));
+      var on = i === index;
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      if (panel) panel.hidden = !on;
+    });
+  };
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener("click", function () { select(i); });
+    tab.addEventListener("keydown", function (e) {
+      var next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : -1;
+      if (next < 0 || next >= tabs.length) return;
+      e.preventDefault();
+      select(next);
+      tabs[next].focus();
+    });
+  });
+
+  /* terminal replay: one shot, always ends fully visible */
+  var body = document.getElementById("demo-body");
+  var typed = document.getElementById("typed");
+  if (body && typed && !reduce) {
+    var lines = Array.prototype.slice.call(body.children);
+    var full = typed.textContent;
+    var timers = [];
+    var later = function (fn, ms) { timers.push(setTimeout(fn, ms)); };
+    var finish = function () {
+      timers.forEach(clearTimeout);
+      timers = [];
+      typed.textContent = full;
+      lines.forEach(function (ln) { ln.style.opacity = "1"; });
+    };
+    var run = function () {
+      typed.textContent = "";
+      for (var i = 1; i < lines.length; i++) lines[i].style.opacity = "0";
+      var step = function (n) {
+        if (n > full.length) {
+          var t = 0;
+          for (var j = 1; j < lines.length; j++) {
+            t += 430;
+            (function (ln, when) { later(function () { ln.style.opacity = "1"; }, when); })(lines[j], t);
+          }
+          later(finish, t + 500);
+          return;
+        }
+        typed.textContent = full.slice(0, n);
+        later(function () { step(n + 1); }, 24);
+      };
+      step(1);
+    };
+    if (hasIO) {
+      var seen = new IntersectionObserver(function (entries) {
+        if (!entries[0].isIntersecting) return;
+        seen.disconnect();
+        later(run, 350);
+      }, { threshold: 0.15 });
+      seen.observe(body);
+      later(finish, 3200); /* never sit on a half-typed frame */
+    }
+  }
+})();
+</script>
 </body>
 </html>

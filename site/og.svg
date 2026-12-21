@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Logician">
+  <defs>
+    <linearGradient id="curve" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#58A6FF"/><stop offset="100%" stop-color="#79C0FF"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#79C0FF"/><stop offset="55%" stop-color="#cfe9ff"/><stop offset="100%" stop-color="#7ee2b8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="18%" cy="0%" r="80%">
+      <stop offset="0%" stop-color="#58A6FF" stop-opacity=".22"/><stop offset="100%" stop-color="#58A6FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#080b11"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <g transform="translate(96 195) scale(0.75)">
+    <path d="M30 238 V28 M30 238 H268" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round"/>
+    <path d="M22 40 L30 28 L38 40 M256 230 L268 238 L256 246" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g stroke="#8C959F" stroke-width="4" stroke-linecap="round">
+      <path d="M24 178 H36"/><path d="M24 118 H36"/><path d="M24 58 H36"/>
+      <path d="M92 232 V244"/><path d="M154 232 V244"/><path d="M216 232 V244"/>
+    </g>
+    <path fill="#F0F6FC" d="M68 44 C68 34 76 26 86 26 H108 V188 C108 202 116 210 130 210 H232 C242 210 250 218 250 228 V234 H120 C88 234 68 214 68 184 Z"/>
+    <path d="M70 258 C77 220 90 190 108 168 C132 139 163 118 198 105 C224 96 248 91 276 88" fill="none" stroke="url(#curve)" stroke-width="11" stroke-linecap="round"/>
+  </g>
+  <text x="400" y="300" font-family="Inter, system-ui, sans-serif" font-size="104" font-weight="700" letter-spacing="-4" fill="url(#word)">Logician</text>
+  <text x="404" y="366" font-family="ui-monospace, monospace" font-size="30" fill="#93a3b6">A small terminal coding agent</text>
+  <text x="404" y="430" font-family="ui-monospace, monospace" font-size="25" fill="#6b7c91">one loop · one bash tool · editable context</text>
+  <rect x="404" y="466" width="330" height="46" rx="10" fill="#0e141d" stroke="#1c2532"/>
+  <text x="424" y="497" font-family="ui-monospace, monospace" font-size="23" fill="#79c0ff">uv tool install logician</text>
+</svg>

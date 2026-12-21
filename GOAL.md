@@ -141,6 +141,10 @@ implicit part of this goal.
   matched refusals. Three live Qwen seeds scored 6/9 for both the port and
   upstream. A source-recovery continuation recovered 4/4 exact values.
 
+The fixture continuation comparison in docs/snapcompact-port-results.md scored
+4/4 in each of two runs per variant. The experimental hybrid skipped retrieval
+once, with inconsistent token savings. Keep summary as the default.
+
 Next increment: expand live recall and coding-continuation checks, using the
 pinned upstream renderer as the comparison. The core port matches its tested
 pixels and outputs; both still misread some exact values on Qwen. Keep summaries
