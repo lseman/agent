@@ -23,7 +23,7 @@ from rich.text import Text
 from .background import ACTIVE
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, fit_label, status_bar
-from .config import Settings, default_config_path, settings_path
+from .config import Settings, context_mode, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .markdown import Markdown
@@ -31,6 +31,9 @@ from .shell import command_description
 from .themes import resolve as resolve_theme
 
 COMMANDS = {
+    "/connection": "Choose a saved model connection for this session",
+    "/context-mode": "Choose context handling: auto, model, or manual",
+    "/retry": "Retry the failed model request; preserve completed tool results and files",
     "/model": "Choose and save a model: /model [NAME]",
     "/effort": "Choose and save reasoning effort: /effort [LEVEL]",
     "/theme": "Choose and save a theme: /theme [auto|dark|light]",
@@ -199,6 +202,17 @@ class Display:
                 self._live.update(renderable)
             self._last_refresh = now
 
+    def _discard_failed_response(self):
+        if self.screen and self._mode:
+            self.screen.finish_live(transient=True)
+        if self._live:
+            self._live.update(Text(''))
+            self._live.stop()
+            self._live = None
+        self._mode = None
+        self._reply = []
+        self._thinking = []
+
     def _response_view(self):
         if not self.show_thinking and not self._reply:
             return Spinner("dots", text="Thinking… (hidden)", style="cyan")
@@ -333,6 +347,8 @@ class Display:
         incoming, outgoing = self.token_counts()
         table = Table.grid(padding=(0, 2))
         for label, value in (
+            ("Connection", getattr(agent.config, 'connection', None) or 'Flat settings'),
+            ("Context mode", context_mode(agent.config)),
             ("Model", agent.config.model), ("Endpoint", agent.config.base_url),
             ("Session", agent.session.id), ("Journal", str(agent.session.path)),
             ("Settings", str(getattr(agent.config, "config_path", None) or default_config_path())),
@@ -447,6 +463,11 @@ class Display:
                 self.state = "thinking"
                 self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
                             "thinking", transient=True)
+            return
+        if event == 'retry_available':
+            self._discard_failed_response()
+            action = '/retry' if self.interactive else f"logician --resume {data['session_id']} --retry"
+            self.console.print(Text('Request stopped. Use ' + action + ' to continue from saved progress.', style='yellow'))
             return
         if event == "trace_warning":
             self.console.print(Text(data["message"], style="yellow"))
@@ -718,7 +739,7 @@ async def interactive(agent, display):
         parts = []
         width = max(1, screen.app.output.get_size().columns - 1)
         for index, item in enumerate(list(queue)[:3]):
-            text, attached, steering = item
+            text, attached, steering, _follow_up = item
             label = "Steering now" if index == 0 and steer_requested else "Steer" if steering else "Queued"
             eligible = (index == 0 and running_task and active is not None and not active.done()
                         and not steer_requested and not text.startswith("!")
@@ -837,14 +858,20 @@ async def interactive(agent, display):
                 display.pending_images = 0
             steering = (can_steer() and not text.startswith("!") and not follow_up
                         and text.partition(" ")[0] != "/compact" and text.partition(" ")[0] not in QUEUED)
-            queue.append((text, attached, steering))
+            queue.append((text, attached, steering, follow_up))
             display.pending = len(queue)
             wake.set()
         screen.invalidate()
 
     async def execute(text, attached):
         nonlocal running_task
-        if text.startswith("!") or text.partition(" ")[0] in QUEUED:
+        if text == '/retry':
+            running_task = True
+            try:
+                await commands.execute(text)
+            finally:
+                running_task = False
+        elif text.startswith("!") or text.partition(" ")[0] in QUEUED:
             previous = agent.session.id
             await commands.execute(text)
             if agent.session.id != previous:
@@ -887,7 +914,7 @@ async def interactive(agent, display):
             while not queue:
                 wake.clear()
                 await wake.wait()
-            text, attached, _steering = queue.popleft()
+            text, attached, _steering, _follow_up = queue.popleft()
             display.pending = len(queue)
             active = asyncio.create_task(execute(text, attached))
             try:
@@ -911,7 +938,7 @@ async def interactive(agent, display):
     def consume_steering():
         consumed = False
         while queue and queue[0][2]:
-            text, attached, _steering = queue[0]
+            text, attached, _steering, _follow_up = queue[0]
             # Only remove input once it has been successfully journaled.
             commands.flush_shell()
             agent.add_input(text, images=attached)
@@ -926,7 +953,7 @@ async def interactive(agent, display):
     def take_back():
         if not queue:
             return False
-        text, attached, _steering = queue[-1]
+        text, attached, _steering, follow_up = queue[-1]
         if len(pending_images) + len(attached) > MAX_BATCH_IMAGES:
             display.console.print("Clear draft images with Alt+Backspace before taking this message back.", style="yellow")
             return True
@@ -934,8 +961,8 @@ async def interactive(agent, display):
         pending_images.extend(attached)
         display.pending_images = len(pending_images)
         display.pending = len(queue)
-        screen.input.text = text
-        screen.input.buffer.cursor_position = len(text)
+        screen.input.text = ("/queue " if follow_up else "") + text
+        screen.input.buffer.cursor_position = len(screen.input.text)
         screen.invalidate()
         return True
 
@@ -991,7 +1018,7 @@ async def interactive(agent, display):
                 title += f" ({index} of {total})"
             values = [(choice["value"],
                        [("", choice["label"])] +
-                       ([("class:status-muted", "  ·  " + choice["description"])]
+                       ([("class:choice-description", "  ·  " + choice["description"])]
                         if choice["description"] else []))
                       for choice in item["choices"]]
             answer = await screen.choose(

@@ -1,5 +1,79 @@
 # FreeHand review: useful improvements for Logician
 
+## Current implementation
+
+Items 1–6 below are implemented. Checkpointed tasks sharing a state directory
+record overlap and refuse ambiguous undo. Credentials follow endpoint bindings,
+empty responses offer manual retry, and taking back an explicit /queue message
+retains its delivery mode. Two subprocess tests cover real terminal cleanup.
+Doctor reuses the model catalog and explains missing credentials, unknown
+connections and malformed settings. The original findings below describe the
+behavior before these changes.
+
+## Review findings
+
+Reviewed [FreeHand at d9feaa6](https://github.com/microsoft/FreeHand/tree/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20)
+against the Logician working tree including named connections, context modes,
+retry and doctor. This review covered upstream source, documentation and tests.
+Three local reproductions used temporary data, synthetic credentials and a fake
+streaming server. No live model comparison or upstream suite was run.
+
+### Fix three observed failures first
+
+1. **Keep undo from deleting another session's work.** In a temporary workspace,
+   start A, start B, create b.txt, finish B, create a.txt, finish A. Calling
+   `Review.undo(A)` deleted both files. [Review](../src/logician/review.py)
+   compares against the end snapshot, so it catches edits made afterward but
+   cannot attribute edits made during the task. Follow FreeHand's
+   [overlap rule](https://github.com/microsoft/FreeHand/blob/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20/docs/workbench.md#undo-and-rewind-safety).
+   Record overlapping checkpoint intervals for the same workspace under a short
+   metadata lock. Refuse automatic restore for ambiguous tasks, keep /diff
+   available and explain why. Test both finish orders, interrupted checkpoints,
+   and ordinary sequential undo. Avoid locking the workspace throughout inference.
+   This only detects cooperating sessions sharing the same state directory.
+2. **Tie credentials to their endpoint.** With a dummy OPENAI_API_KEY and a
+   custom loopback --base-url, the [provider](../src/logician/provider.py)
+   constructed a Bearer header with that key. This was inspected in memory.
+   Adopt FreeHand's [key selection rule](https://github.com/microsoft/FreeHand/blob/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20/src/freehand/runtime/providers.py#L1914).
+   Use an implicit OpenAI key only for the official endpoint. Require an explicit
+   api_key_env for custom services and clear inherited credentials when overriding
+   a saved endpoint. Apply the same resolver to discovery, doctor, resume, switching
+   and evaluations. Test with two local servers. Older snapshots store the default
+   variable name even when implicit, so document migration and let doctor explain
+   how to rebind an authenticated proxy without printing the key.
+3. **Reject empty completions.** A reasoning-only SSE response ending in stop and
+   [DONE] produced exit 0 and a done event. FreeHand
+   [bounds empty retries](https://github.com/microsoft/FreeHand/blob/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20/src/freehand/runtime/agent.py#L2003).
+   In Logician, reject blank text with no tool calls before committing the
+   response and use [existing retry handling](../src/logician/agent.py).
+   Check null, whitespace and reasoning-only replies, valid tool-only replies,
+   and retry after completed tools. No additional automatic requests are needed.
+
+### Next small improvements
+
+| Priority | Change | Acceptance |
+| --- | --- | --- |
+| 4 | Preserve delivery mode on take-back. [The queue](../src/logician/ui.py) removes the /queue prefix and restores plain text. | Queue a separate follow-up, take it back, edit and resend during a running turn. It stays separate and keeps images. Test duplicate messages and ordinary steering too. |
+| 5 | Add two subprocess tests using a [real pseudo-terminal](https://github.com/microsoft/FreeHand/blob/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20/tests/pty_driver.py). | Check resize then exit, and interrupt a running command then exit. Verify terminal modes, cursor and child cleanup. Keep frame tests for layout. |
+| 6 | Make [doctor](../src/logician/doctor.py) more actionable. FreeHand [tests discovery separately](https://github.com/microsoft/FreeHand/blob/d9feaa6ac6102d75e39293385e6c9cf4fed4ab20/tests/test_connection_checks.py). | Reuse catalog data for context discovery when possible. Distinguish unknown connection, invalid JSON and an absent key with safe hints. Verify request counts and redaction. |
+
+### Keep the scope small
+
+- Keep /diff, /undo, /fork and /retry. A read-only undo preview can reuse
+  the same conflict checks if users need it. Avoid a second change browser.
+- Keep shell execution, ask_user, MCP pagination guards and compact tool groups.
+  Add persistent drafts only if restart loss is a recurring problem. A private
+  per-session file with attachment references would suffice.
+- Continue the [SnapCompact goal](../GOAL.md) with the existing continuation
+  case. Record whether compaction actually occurred, exact contract recovery,
+  retrieval calls, tokens and elapsed time on identical seeds. Keep summaries
+  as default pending evidence. Defer paid cache refreshes and model-facing
+  meter text until a measured benefit justifies them.
+- Defer desktop, daemon, editor protocol, additional provider stacks and a
+  runtime rewrite. None is required for the failures above.
+
+## Earlier comparison before implementation
+
 Reviewed 2026-12-21 against FreeHand's `main` branch and the current Logician
 workspace. Upstream links are moving references, not a pinned reproduction.
 This is a source review; no live model comparison or performance measurement
@@ -22,26 +96,6 @@ Logician's defaults would improve our supported models.
 | 4 | FreeHand has a [deduplicated request trace and reconstruction reader](https://github.com/microsoft/FreeHand/blob/main/src/freehand/runtime/calltrace.py), separate from editable context. | [Session](../src/logician/session.py) journals messages and context changes. It does not reconstruct every provider request, effective configuration, retry outcome, or usage event. | Add an optional local diagnostic trace and offline replay fixtures. Capture request shape and outcomes without authentication headers, with explicit handling of sensitive payloads and storage growth. Replaying a fixture must never execute shell commands. Verify reconstruction and resume continuity. |
 | 5 | FreeHand's [benchmark runner](https://github.com/microsoft/FreeHand/blob/main/docs/benchmarks.md) separates task evaluation from successful process exit and records trial settings. | Existing scripts primarily evaluate SnapCompact rendering, recall, and continuation. There is no comparable general coding-task evaluation runner. | Add a small reproducible task pack: bug fix, multi-file change, unfamiliar repository navigation, long-context continuation, and interruption/resume. Use fresh workspaces, the same model/settings, repeated trials, and independent outcome checks. Establish this before judging prompt or tool-schema changes. |
 | 6 | FreeHand's [context configuration](https://github.com/microsoft/FreeHand/blob/main/docs/config.md#optional-context-compaction) distinguishes model-managed context from optional automatic summaries and an overflow fallback. | [Configuration](../src/logician/config.py) defaults to automatic compaction; disabling it also disables `_auto_compact(overflow=True)`. Editable context and experimental bitmap compaction already exist. | Evaluate explicit model-managed, automatic-summary, and manual policies. Keep text summaries as the current default and bitmap compaction experimental. Check recovery after overflow, exact-value recall, source retrieval, tool pairing, and cancellation before changing a default. |
-
-## Recommended order
-
-Start with readable command descriptions and snapshot responsiveness. Both improve
-everyday use and can be checked offline. Establish diagnostic traces and task
-evaluations next, then measure the model-facing meter and context-policy options.
-Provider-native APIs and persistent per-session drafts are reasonable later
-projects; they need their own scope and compatibility design.
-
-Do not introduce a desktop app, another tool suite, or automatic planning merely
-for parity. Keep `ask_user`, local-model support, current retry guarantees, and
-workspace undo semantics. Dedicated file editing tools remain an experiment to
-compare with shell execution, rather than the assumed next architectural change.
-
-Our rendered-frame tests already go beyond checking only final output. FreeHand's
-[interactive test driver](https://github.com/microsoft/FreeHand/blob/main/tests/repl_driver.py)
-also uses pipe input and `DummyOutput`; it is not evidence of a real PTY test layer.
-A small subprocess/PTY smoke suite would be an additional Logician improvement,
-covering terminal restoration, signals, and escape sequences alongside the existing
-frame, color, resize, and draft-preservation tests.
 
 ## Implemented increment
 
@@ -66,3 +120,12 @@ records source identity and effective settings, checks completed code independen
 and preserves failures and partial runs. See [the evaluation guide](coding-evaluations.md).
 Offline regression tests validate the runner; live model task-quality results have
 not been claimed.
+
+## Connections and recovery increment
+
+Named OpenAI-compatible connections now retain per-session snapshots. Explicit
+context policies separate automatic summaries, model-managed overflow recovery,
+and manual compaction. Request retry resumes saved progress without automatically
+replaying completed tool calls. See [the feature guide](connections-context-retry.md).
+These changes have offline lifecycle coverage; live policy comparisons remain
+separate evaluation work.

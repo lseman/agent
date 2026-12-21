@@ -16,11 +16,21 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from .config import EFFORTS, Settings, settings_path
+from .config import (
+    CONNECTION_FIELDS,
+    CONTEXT_MODES,
+    EFFORTS,
+    Settings,
+    connection_data,
+    context_mode,
+    credential,
+    new_session_config,
+    settings_path,
+)
 from .picker import pick_session
 from .session import Session
 
-QUEUED = {"/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
+QUEUED = {"/connection", "/context-mode", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
 
 
 def code_blocks(text):
@@ -64,23 +74,36 @@ class UserCommands:
         self.agent, self.display, self.screen = agent, display, screen
         self.shared_shell = []
 
-    def _switch(self, session):
-        self.agent.change_session(session)
+    async def _switch(self, session):
+        await self.agent.switch_session(session, new_session_config(self.agent.config))
         self.shared_shell.clear()
         self.display.close()
         self.screen.clear()
         self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
         self.display.reset_stats()
+        self.display.model = self.agent.config.model
+        self.display.context_limit = getattr(self.agent.provider, 'context_limit', None)
         self.display.state = "ready"
         self.display.welcome(self.agent)
 
     def save(self, **changes):
-        path = self.agent.config.config_path or settings_path(state_dir=self.agent.config.state_dir)
-        Settings(path).update(changes)
-        self.agent.config = replace(self.agent.config, **changes)
+        config = self.agent.config
+        path = config.config_path or settings_path(state_dir=config.state_dir)
+        if config.connection and set(changes) <= CONNECTION_FIELDS:
+            def update(data):
+                profiles = dict(data.get('connections', {}))
+                if data.get('active_connection') == config.connection and config.connection in profiles:
+                    profiles[config.connection] = {**profiles[config.connection], **changes}
+                    return {'connections': profiles}
+                return {}
+            Settings(path).update(update)
+        else:
+            Settings(path).update(changes)
+        self.agent.config = replace(config, **changes)
+        self.agent._bind_session_config()
 
-    async def choose(self, title, values, current):
-        return await self.screen.choose(title=title, text="Choose a value; it will be saved in config.json.",
+    async def choose(self, title, values, current, *, text="Choose a value; it will be saved in config.json."):
+        return await self.screen.choose(title=title, text=text,
                                         values=[(value, value) for value in values], default=current)
 
     def flush_shell(self):
@@ -116,7 +139,36 @@ class UserCommands:
         command, _, argument = text.partition(" ")
         argument = argument.strip()
         agent, console = self.agent, self.display.console
-        if command == "/refresh":
+        if command == '/retry':
+            if argument:
+                raise ValueError('Usage: /retry')
+            await agent.retry()
+        elif command == '/connection':
+            path = agent.config.config_path or settings_path(state_dir=agent.config.state_dir)
+            data = Settings(path).read()
+            names = sorted(data.get('connections', {}))
+            if not names:
+                raise ValueError('No saved connections. Use logician connection add NAME --model MODEL --base-url URL')
+            value = argument or await self.choose('Connection (this session)', names, agent.config.connection,
+                                                    text='Choose a connection for this session; new-session defaults stay unchanged.')
+            if value:
+                values = connection_data(data, value)
+                fields = {key: values[key] for key in CONNECTION_FIELDS}
+                config = replace(agent.config, **fields, connection=value,
+                                 api_key=credential(fields['base_url'], fields['api_key_env']))
+                await agent.change_config(config)
+                self.display.model = agent.config.model
+                self.display.context_limit = agent.provider.context_limit
+                self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
+                console.print(Text('Connection: ' + value + ' (this session)', style='dim'))
+        elif command == '/context-mode':
+            value = argument or await self.choose('Context mode', CONTEXT_MODES, context_mode(agent.config))
+            if value is not None:
+                if value not in CONTEXT_MODES:
+                    raise ValueError('Usage: /context-mode [auto|model|manual]')
+                self.save(context_mode=value)
+                console.print(Text('Context mode: ' + value + ' (this session and new sessions)', style='dim'))
+        elif command == "/refresh":
             if argument:
                 raise ValueError("Usage: /refresh")
             agent.refresh()
@@ -153,7 +205,7 @@ class UserCommands:
         elif command in {"/sessions", "/resume"} and not (command == "/resume" and argument):
             selected = await pick_session(agent.session, agent.config.theme, argument)
             if selected and selected != agent.session.id:
-                self._switch(Session(agent.config.state_dir, agent.config.workspace, selected))
+                await self._switch(Session(agent.config.state_dir, agent.config.workspace, selected))
         elif command == "/resume":
             matches = [item for item in Session.list(agent.config.state_dir, agent.config.workspace)
                        if item["id"].startswith(argument) or item["name"].casefold() == argument.casefold()]
@@ -162,7 +214,7 @@ class UserCommands:
             elif len(matches) > 1:
                 raise ValueError("Session name or ID prefix is ambiguous; use the full ID")
             if argument != agent.session.id:
-                self._switch(Session(agent.config.state_dir, agent.config.workspace, argument))
+                await self._switch(Session(agent.config.state_dir, agent.config.workspace, argument))
         elif command == "/new":
             session = Session(agent.config.state_dir, agent.config.workspace)
             try:
@@ -171,13 +223,13 @@ class UserCommands:
             except BaseException:
                 session.close()
                 raise
-            self._switch(session)
+            await self._switch(session)
         elif command == "/rename":
             agent.session.rename(argument)
             console.print(Text("Session renamed: " + agent.session.name))
         elif command == "/fork":
             agent._adopt_context()
-            self._switch(agent.session.fork(argument or None))
+            await self._switch(agent.session.fork(argument or None))
         elif command in {"/diff", "/undo"}:
             if not agent.review:
                 raise ValueError("Checkpoints are disabled")

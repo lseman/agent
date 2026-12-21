@@ -9,6 +9,9 @@ from prompt_toolkit.widgets import TextArea
 from .session import Session
 from .themes import style
 
+# Allow split terminal escape sequences without delaying a standalone Esc by 500 ms.
+PICKER_ESCAPE_TIMEOUT = 0.035
+
 
 def session_picker(current, theme, query=""):
     state, workspace = current.state_dir, current.workspace
@@ -152,6 +155,7 @@ def session_picker(current, theme, query=""):
     ])
     app = Application(layout=Layout(layout, focused_element=field), key_bindings=keys,
                       style=style(theme), full_screen=True)
+    app.ttimeoutlen = PICKER_ESCAPE_TIMEOUT
     return app
 
 

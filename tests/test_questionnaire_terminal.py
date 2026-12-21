@@ -54,6 +54,20 @@ async def test_questionnaire_renders_and_returns_choice_or_dismissal(tmp_path, m
             assert "Interface <polish>" in "\n".join(rows(screen))
             if description:
                 assert description in "\n".join(rows(screen))
+            def attrs(label):
+                y, line = next((y, line) for y, line in enumerate(rows(screen)) if label in line)
+                renderer = screen.app.renderer
+                cell = renderer._last_screen.data_buffer[y][line.index(label)]
+                return renderer._attrs_for_style[cell.style]
+
+            assert not screen.app.renderer._last_screen.show_cursor
+            marker = attrs("›")
+            assert marker.bold and not marker.bgcolor and not marker.reverse
+            assert attrs("SnapCompact quality").bold
+            assert attrs("SnapCompact quality").color == marker.color
+            assert not attrs("Interface <polish>").bold
+            if description:
+                assert not attrs(description).bold
             rendered_rows = rows(screen)
             hint_row = next(y for y, line in enumerate(rendered_rows) if "↑/↓ choose" in line)
             assert rendered_rows[hint_row + 1].startswith("── Steer ")
@@ -69,7 +83,10 @@ async def test_questionnaire_renders_and_returns_choice_or_dismissal(tmp_path, m
             if dismiss:
                 pipe.send_text("\x1b")
             else:
-                pipe.send_text("\x1b[B\r")
+                pipe.send_text("\x1b[B")
+                await until(lambda: attrs("Interface <polish>").bold)
+                assert not attrs("SnapCompact quality").bold
+                pipe.send_text("\r")
                 await until(lambda: "Apply this choice?" in "\n".join(rows(screen)))
                 pipe.send_text("\r")
             await until(lambda: len(provider.requests) == 2)

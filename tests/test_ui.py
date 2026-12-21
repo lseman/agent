@@ -134,7 +134,7 @@ def test_headless_text_stays_on_stdout(capsys):
 def test_slash_completion_only_activates_for_commands():
     completer = CommandCompleter(COMMANDS)
     assert {c.text for c in completer.get_completions(Document("/co"), None)} == {
-        "/copy", "/context", "/compact",
+        "/copy", "/context", "/compact", "/connection", "/context-mode",
     }
     assert not list(completer.get_completions(Document("ordinary text"), None))
     assert not list(completer.get_completions(Document("/context extra"), None))

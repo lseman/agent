@@ -10,11 +10,11 @@ from contextlib import asynccontextmanager
 import httpx2
 
 from .ask import ASK_TOOL, AskUser
-from .config import Settings
+from .config import Config, Settings, connection_snapshot, context_mode, restore_session_config
 from .context import check_budget, estimate, estimate_request, partition, prompt_budget
 from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
-from .provider import RequestError
+from .provider import Provider, RequestError
 from .review import Review
 from .shell import tool_schema
 from .skills import catalog, discover, prepare_prompt
@@ -51,12 +51,18 @@ class Agent:
         self.ask = AskUser()
         self.review = None
         self._checkpoint_task = None
+        self._running = False
         self.before_step = lambda: False
         self._configure_session()
+        self._bind_session_config()
+
+    def _bind_session_config(self):
+        if isinstance(self.config, Config):
+            self.session.bind_config(connection_snapshot(self.config), context_mode(self.config))
 
     def emit(self, event, **data):
         if self.trace and event in {"tool_start", "tool_result", "context_changed", "context_compacted",
-                                     "context_rejected", "turn", "done"}:
+                                     "context_rejected", "turn", "done", "retry_available"}:
             details = dict(data)
             if event in {"context_changed", "context_compacted", "context_rejected"}:
                 details["active_context"] = self.messages()
@@ -71,10 +77,11 @@ class Agent:
                       if getattr(self.config, "trace_requests", False) else None)
         self.provider.trace = self.trace
         if self.trace:
-            fields = ("model", "reasoning_effort", "context_window", "max_turns", "checkpoints",
+            fields = ("model", "connection", "reasoning_effort", "context_window", "max_turns", "checkpoints",
                       "bash_timeout_s", "auto_compact", "compaction_strategy")
             settings = {field: getattr(self.config, field, None) for field in fields}
             settings["base_url"] = endpoint_url(getattr(self.config, "base_url", ""))
+            settings['context_mode'] = context_mode(self.config)
             self.trace.record("session", session_id=self.session.id, settings=settings)
         if hasattr(self.shell, "output_dir") and getattr(self.config, "state_dir", None):
             self.shell.output_dir = self.config.state_dir / "sessions" / self.session.id / "outputs"
@@ -94,12 +101,57 @@ class Agent:
         self.session = session
         try:
             self._configure_session()
+            self._bind_session_config()
         except BaseException:
             self.session = previous
             session.close()
             self._configure_session()
             raise
         previous.close()
+
+    async def change_config(self, config):
+        """Initialize a replacement before committing any session/connection change."""
+        if self._running or self._checkpoint_task is not None:
+            raise ValueError('Wait for the active task before changing its connection')
+        candidate = Provider(config)
+        previous_config, previous_provider = self.config, self.provider
+        try:
+            await candidate.initialize()
+            self.config, self.provider = config, candidate
+            self._configure_session()
+            self._bind_session_config()
+        except BaseException:
+            self.config, self.provider = previous_config, previous_provider
+            await candidate.close()
+            self._configure_session()
+            raise
+        if hasattr(previous_provider, 'close'):
+            await previous_provider.close()
+
+    async def switch_session(self, session, config=None):
+        if self._running or self._checkpoint_task is not None:
+            session.close()
+            raise ValueError('Wait for the active task before switching sessions')
+        selected = restore_session_config(config or self.config, session)
+        previous_config, previous_provider = self.config, self.provider
+        candidate = None
+        try:
+            if connection_snapshot(selected) != connection_snapshot(self.config) or selected.api_key != self.config.api_key:
+                candidate = Provider(selected)
+                await candidate.initialize()
+                self.provider = candidate
+            self.config = selected
+            self.change_session(session)
+        except BaseException:
+            self.config, self.provider = previous_config, previous_provider
+            if not session._file.closed:
+                session.close()
+            if candidate:
+                await candidate.close()
+            self._configure_session()
+            raise
+        if candidate and hasattr(previous_provider, 'close'):
+            await previous_provider.close()
 
     def refresh(self):
         # Stage all three reads so a bad MCP configuration cannot leave a mixed prompt.
@@ -159,7 +211,10 @@ class Agent:
     async def _auto_compact(self, *, overflow=False):
         """Return None if unnecessary, otherwise whether compaction succeeded."""
         limit = getattr(self.provider, "context_limit", None)
-        if (not limit or not getattr(self.config, "auto_compact", True)
+        mode = context_mode(self.config)
+        if overflow and not limit:
+            limit = max(2048, self._context_size())
+        if (not limit or mode == 'manual' or (mode == 'model' and not overflow)
                 or self.session.pending_rollback is not None or len(self.session.groups) < 2
                 or (not overflow and self._context_size() < prompt_budget(limit))):
             return None
@@ -218,7 +273,7 @@ class Agent:
             if hasattr(self.provider, "metrics"):
                 self.provider.metrics = previous
 
-        self.session.compact(summary, keep)
+        self.session.compact(summary, keep, rollback=True)
         self._usage = None
         self.emit("context_compacted", messages=len(older), strategy="summary",
                   estimated_before=before, estimated_after=estimate_request(self.messages(), self._tools()))
@@ -274,6 +329,7 @@ class Agent:
             message["images"] = store.normalize(list(images), self.config.workspace)
             for image in message["images"]:
                 self.emit("image_attached", **image)
+        self.session.set_retry_available(False)
         self.session.append([message])
 
     @asynccontextmanager
@@ -324,15 +380,32 @@ class Agent:
             await asyncio.shield(self._checkpoint_task)
 
     async def run(self, prompt, *, images=()):
+        if self._running:
+            raise ValueError('A task is already running; queue a message or interrupt it first')
         self._adopt_context()
         self.add_input(prompt, images=images)
-        async with self.checkpoint(prompt.rsplit("User request:\n", 1)[-1]):
-            try:
-                turns = await self._run()
-            except asyncio.CancelledError:
-                await self.shell.close()
-                raise
-        self.emit("done", session_id=self.session.id, turns=turns)
+        await self._run_task(prompt.rsplit("User request:\n", 1)[-1])
+
+    async def retry(self):
+        if self._running:
+            raise ValueError('Wait for the active task before retrying')
+        if not self.session.retry_available:
+            raise ValueError('No failed model request to retry. Send a follow-up to continue instead.')
+        self._adopt_context()
+        await self._run_task('Retry failed model request')
+
+    async def _run_task(self, title):
+        self._running = True
+        try:
+            async with self.checkpoint(title):
+                try:
+                    turns = await self._run()
+                except asyncio.CancelledError:
+                    await self.shell.close()
+                    raise
+            self.emit("done", session_id=self.session.id, turns=turns)
+        finally:
+            self._running = False
 
     async def _run(self):
         started = time.monotonic()
@@ -348,8 +421,14 @@ class Agent:
                     skip_compaction = not compacted
                     self.before_step()  # Include steering received while summarizing.
             try:
+                overflow_attempted = False
                 tools = self._tools()
                 limit = getattr(self.provider, "context_limit", None)
+                if (limit and self._context_size() > prompt_budget(limit) and not skip_compaction
+                        and context_mode(self.config) == 'model'):
+                    overflow_attempted = True
+                    await self._auto_compact(overflow=True)
+                    self.before_step()
                 if limit and self._context_size() > prompt_budget(limit):
                     raise ValueError(
                         f"Active context exceeds the {prompt_budget(limit):,}-token prompt budget "
@@ -361,22 +440,35 @@ class Agent:
                     message = await self.provider.complete(self.messages(), tools, self.emit)
                 except RequestError as error:
                     # Only pre-stream HTTP rejections are safe to retry. Never replay a tool.
-                    if not error.context_overflow() or skip_compaction or not await self._auto_compact(overflow=True):
+                    if (not error.context_overflow() or skip_compaction or overflow_attempted
+                            or not await self._auto_compact(overflow=True)):
                         raise
                     self.before_step()
                     message = await self.provider.complete(self.messages(), tools, self.emit)
             except RequestError as error:
                 bitmap_context = any((m.get("content") or "").startswith(HEADER)
                                      for m in self.session.messages)
+                origin = self.session.pending_origin
                 if error.status in {400, 413, 422} and self.session.rollback_context():
                     if bitmap_context:
                         self._rejected_snapcompact = (getattr(self.config, "base_url", None),
                                                      getattr(self.provider, "model", None))
                     self.emit("context_rejected", message=str(error))
+                    if origin == 'summary':
+                        self.session.set_retry_available(True)
+                        self.emit('retry_available', session_id=self.session.id)
+                        raise
                     self.session.append([{"role": "user", "content":
                         "The server rejected the active context; its prior version has been restored. " + str(error)}])
                     continue
+                self.session.set_retry_available(True)
+                self.emit('retry_available', session_id=self.session.id)
                 raise
+            except (Exception, asyncio.CancelledError):
+                self.session.set_retry_available(True)
+                self.emit('retry_available', session_id=self.session.id)
+                raise
+            self.session.set_retry_available(False)
             self.session.accept_context()
             calls = message.get("tool_calls", [])
             transaction = [message]

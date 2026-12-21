@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .agent import Agent
-from .config import EFFORTS, Config
+from .config import CONTEXT_MODES, EFFORTS, Config, restore_session_config
 from .provider import Provider
 from .session import Session
 from .shell import Shell
@@ -20,7 +20,7 @@ def default_state_dir():
 
 def parser():
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
-        epilog="Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
+        epilog="Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
     prompts = result.add_mutually_exclusive_group()
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
@@ -31,6 +31,9 @@ def parser():
     result.add_argument("--config", help="Settings JSON (default: ~/.config/logician/config.json)")
     result.add_argument("--theme", choices=["auto", "dark", "light"])
     result.add_argument("--effort", choices=EFFORTS)
+    result.add_argument("--connection", help="Use a saved named model connection")
+    result.add_argument("--context-mode", choices=CONTEXT_MODES, help="auto summaries, model-managed with overflow recovery, or manual")
+    result.add_argument("--retry", action="store_true", help="Retry the failed model request in --resume ID or -c")
     result.add_argument("--bash-timeout", type=int, help="Default command timeout in seconds")
     sessions = result.add_mutually_exclusive_group()
     sessions.add_argument("--resume", metavar="SESSION_ID")
@@ -55,6 +58,11 @@ async def run(args, display):
     if args.latest:
         session_id = Session.latest(config.state_dir, config.workspace)
     session = Session(config.state_dir, config.workspace, session_id)
+    try:
+        config = restore_session_config(config, session, args)
+    except BaseException:
+        session.close()
+        raise
     display.show_thinking = config.show_thinking
     display.theme = config.theme
     provider = Provider(config)
@@ -70,19 +78,30 @@ async def run(args, display):
     try:
         await provider.initialize()
         agent = Agent(config, session, provider, shell, display.emit)
-        if args.prompt:
+        if args.prompt or args.retry:
             display.emit("session", session_id=session.id, path=str(session.path))
-            await agent.run(args.prompt)
+            if args.retry:
+                await agent.retry()
+            else:
+                await agent.run(args.prompt)
         else:
             await interactive(agent, display)
     finally:
         display.close()
         await shell.close()
-        await provider.close()
+        await (agent.provider if agent else provider).close()
         (agent.session if agent else session).close()
 
 
 def main():
+    if sys.argv[1:2] == ["doctor"]:
+        from .doctor import main as doctor_main
+
+        raise SystemExit(doctor_main(sys.argv[2:], default_state_dir()))
+    if sys.argv[1:2] == ["connection"]:
+        from .connections import main as connection_main
+
+        raise SystemExit(connection_main(sys.argv[2:], default_state_dir()))
     if sys.argv[1:2] == ["eval"]:
         from .evaluate import main as eval_main
 
@@ -114,17 +133,19 @@ def main():
     args = arg_parser.parse_args()
     if args.task is not None:
         args.prompt = args.task
+    if args.retry and (args.prompt is not None or not (args.resume or args.latest)):
+        arg_parser.error("Use --retry with --resume ID or -c and without a new prompt")
     if args.prompt == "-":
         if sys.stdin.isatty():
             arg_parser.error("Pipe a prompt into logician -p -")
         args.prompt = sys.stdin.read()
     if args.prompt is not None and not args.prompt.strip():
         arg_parser.error("Prompt is empty")
-    if args.jsonl and not args.prompt:
+    if args.jsonl and not args.prompt and not args.retry:
         arg_parser.error("--jsonl requires a prompt")
-    if not args.prompt and not sys.stdin.isatty():
+    if not args.prompt and not args.retry and not sys.stdin.isatty():
         arg_parser.error("Pass a prompt for noninteractive execution")
-    display = Display(args.jsonl, interactive=not args.prompt)
+    display = Display(args.jsonl, interactive=not (args.prompt or args.retry))
     try:
         asyncio.run(run(args, display))
     except KeyboardInterrupt:

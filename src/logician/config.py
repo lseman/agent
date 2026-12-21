@@ -5,8 +5,9 @@ import json
 import math
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULTS = {
     "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
@@ -18,14 +19,31 @@ DEFAULTS = {
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
     "request_max_retries": 2, "retry_budget_s": 30, "stream_idle_timeout_s": 120,
 }
+CONTEXT_MODES = ("auto", "model", "manual")
+CONNECTION_FIELDS = {"model", "base_url", "api_key_env", "reasoning_effort", "context_window"}
+
+
 EFFORTS = ("default", "none", "low", "medium", "high", "xhigh", "max")
 
 
 def validate(data):
     allowed = {*DEFAULTS, "api_key_env", "skills_dir", "no_skills", "context_window",
-               "reasoning_effort", "mcp_servers"}
+               "reasoning_effort", "mcp_servers", "connections", "active_connection", "context_mode"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("config.json must be an object containing supported settings only")
+    if data.get("context_mode") not in (None, *CONTEXT_MODES):
+        raise ValueError("context_mode must be auto, model, or manual")
+    connections = data.get("connections", {})
+    if not isinstance(connections, dict):
+        raise ValueError("connections must be an object of named connections")  # noqa: TRY004 -- settings errors use ValueError.
+    for name, profile in connections.items():
+        if (not isinstance(name, str) or not name.strip() or name != name.strip()
+                or not name.isprintable() or len(name) > 80):
+            raise ValueError("Connection names must contain 1–80 printable characters")
+        validate_connection(profile)
+    selected = data.get("active_connection")
+    if selected is not None and (not isinstance(selected, str) or selected not in connections):
+        raise ValueError("active_connection must name a saved connection")
     for key in ("model", "base_url", "api_key_env", "skills_dir"):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             raise ValueError(f"{key} must be a nonempty string")
@@ -64,6 +82,106 @@ def validate(data):
     if "mcp_servers" in data and not isinstance(data["mcp_servers"], dict):
         raise ValueError("mcp_servers must be an object")
     return data
+
+
+def validate_connection(profile):
+    if not isinstance(profile, dict) or set(profile) - CONNECTION_FIELDS:
+        raise ValueError("Connections accept model, base_url, api_key_env, reasoning_effort, and context_window")
+    if not {'model', 'base_url'} <= profile.keys():
+        raise ValueError("Each connection needs a model and base_url")
+    validate(profile)
+    url = urlsplit(profile['base_url'])
+    if not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise ValueError("Connection endpoints must not embed credentials, a query, or a fragment; use api_key_env")
+    return profile
+
+
+def credential_env(base_url, explicit=None):
+    if explicit:
+        return explicit
+    if base_url.rstrip("/") == "https://api.openai.com/v1":
+        return "OPENAI_API_KEY"
+    return None
+
+
+def credential(base_url, explicit=None):
+    name = credential_env(base_url, explicit)
+    return os.getenv(name, "").strip() if name else ""
+
+
+def connection_data(data, name):
+    if name is None:
+        return dict(data)
+    try:
+        profile = data.get('connections', {})[name]
+    except KeyError as error:
+        raise ValueError(f"Unknown connection: {name}") from error
+    base = {key: value for key, value in data.items() if key not in CONNECTION_FIELDS}
+    return {**base, 'api_key_env': None, 'context_window': None,
+            'reasoning_effort': None, **profile}
+
+
+def context_mode(config):
+    return getattr(config, 'context_mode', None) or ('auto' if getattr(config, 'auto_compact', True) else 'manual')
+
+
+def connection_snapshot(config):
+    if not isinstance(config, Config):
+        return None
+    values = {key: getattr(config, key) for key in CONNECTION_FIELDS}
+    if values["api_key_env"] is None:
+        del values["api_key_env"]
+    try:
+        validate_connection(values)
+    except ValueError:
+        if config.connection:
+            raise
+        return None  # Preserve legacy flat endpoints that cannot safely be saved in a snapshot.
+    return {'name': config.connection, 'config': values}
+
+
+def restore_session_config(config, session, args=None):
+    snapshot = getattr(session, 'connection', None)
+    updates = {}
+    if snapshot and not getattr(args, 'connection', None):
+        saved = snapshot['config']
+        updates.update(saved)
+        updates['connection'] = snapshot['name']
+        url = getattr(args, 'base_url', None) or saved['base_url']
+        env = saved.get('api_key_env') if url.rstrip('/') == saved['base_url'].rstrip('/') else None
+        updates.update(api_key_env=env, api_key=credential(url, env))
+        for field, flag in (('model', 'model'), ('base_url', 'base_url'),
+                            ('reasoning_effort', 'effort'), ('context_window', 'context_window')):
+            value = getattr(args, flag, None)
+            if value is not None:
+                updates[field] = value
+    saved_mode = getattr(session, 'context_mode', None)
+    mode = getattr(args, 'context_mode', None) or saved_mode
+    if mode is not None:
+        updates['context_mode'] = mode
+    return replace(config, **updates) if updates else config
+
+
+def new_session_config(config):
+    if not isinstance(config, Config):
+        return config
+    path = config.config_path or settings_path(state_dir=config.state_dir)
+    data = Settings(path).read()
+    if not data:
+        return config
+    name = data.get('active_connection')
+    values = connection_data(data, name)
+    fallback = ({'model': DEFAULTS['model'], 'base_url': DEFAULTS['base_url'],
+                 'api_key_env': None, 'reasoning_effort': None, 'context_window': None}
+                if config.connection else {field: getattr(config, field) for field in CONNECTION_FIELDS})
+    fields = {field: values.get(field, fallback[field]) for field in CONNECTION_FIELDS}
+    # A resumed flat session may point somewhere other than the settings file.
+    configured_url = values.get('base_url', DEFAULTS['base_url'])
+    fields['api_key_env'] = (values.get('api_key_env')
+                             if fields['base_url'].rstrip('/') == configured_url.rstrip('/') else None)
+    return replace(config, **fields, connection=name,
+                   api_key=credential(fields['base_url'], fields['api_key_env']),
+                   context_mode=data.get('context_mode'), auto_compact=data.get('auto_compact', config.auto_compact))
 
 
 class Settings:
@@ -151,6 +269,9 @@ class Config:
     stream_idle_timeout_s: float = 120
     trace_requests: bool = False
     trace_max_bytes: int = 32 * 1024 * 1024
+    connection: str | None = None
+    api_key_env: str | None = None
+    context_mode: str | None = None
 
     @classmethod
     def load(cls, args):
@@ -163,8 +284,10 @@ class Config:
         data = settings.read()
         if not config_path.exists():
             data = settings.update(DEFAULTS, initialize=True)
-        model = args.model or os.getenv("LOGICIAN_MODEL") or data.get("model", DEFAULTS["model"])
-        base_url = args.base_url or os.getenv("OPENAI_BASE_URL") or data.get("base_url", DEFAULTS["base_url"])
+        connection = getattr(args, 'connection', None) or data.get('active_connection')
+        data = connection_data(data, connection)
+        model = args.model or (os.getenv("LOGICIAN_MODEL") if not connection else None) or data.get("model", DEFAULTS["model"])
+        base_url = args.base_url or (os.getenv("OPENAI_BASE_URL") if not connection else None) or data.get("base_url", DEFAULTS["base_url"])
         max_turns = args.max_turns if args.max_turns is not None else data.get("max_turns", 100)
         context_window = args.context_window if args.context_window is not None else data.get("context_window")
         theme = getattr(args, "theme", None) or data.get("theme", "auto")
@@ -187,7 +310,10 @@ class Config:
             no_skills = False
         skills_dir = args.skills_dir or data.get("skills_dir") or str(Path.home() / ".agents/skills")
         checkpoints = (not args.no_checkpoints) if args.no_checkpoints is not None else data.get("checkpoints", True)
-        return cls(model, base_url, os.getenv(data.get("api_key_env", "OPENAI_API_KEY"), "local"),
+        env = data.get("api_key_env")
+        if base_url.rstrip("/") != data.get("base_url", DEFAULTS["base_url"]).rstrip("/"):
+            env = None
+        return cls(model, base_url, credential(base_url, env),
                    workspace, state_dir, max_turns, mcp_config,
                    None if no_skills else Path(skills_dir).expanduser().resolve(), context_window,
                    checkpoints, config_path, theme, timeout, effort, data.get("show_thinking", True),
@@ -199,4 +325,6 @@ class Config:
                    retry_budget_s=data.get("retry_budget_s", 30),
                    stream_idle_timeout_s=data.get("stream_idle_timeout_s", 120),
                    trace_requests=data.get("trace_requests", False),
-                   trace_max_bytes=data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"]))
+                   trace_max_bytes=data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"]),
+                   connection=connection, api_key_env=env,
+                   context_mode=getattr(args, 'context_mode', None) or data.get('context_mode'))

@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import editable
+from .config import CONTEXT_MODES, validate_connection
 
 
 def records(path):
@@ -32,6 +33,9 @@ class Session:
         self.context_path = directory / f"{self.id}.context.json"
         self._context_hash = None
         self.pending_rollback = None
+        self.pending_origin = None
+        self.connection = self.context_mode = None
+        self.retry_available = False
         if session_id and not self.path.exists():
             raise ValueError(f"Session not found: {session_id}")
         self._file = self.path.open("a+b")
@@ -73,11 +77,35 @@ class Session:
         kind = record["type"]
         if kind == "metadata":
             self.name = record.get("name", self.name)
+            if 'connection' in record:
+                value = record['connection']
+                if value is not None:
+                    if not isinstance(value, dict) or set(value) != {'name', 'config'}:
+                        raise ValueError('Invalid session connection snapshot')
+                    if value['name'] is not None and not isinstance(value['name'], str):
+                        raise ValueError('Invalid session connection name')
+                    validate_connection(value['config'])
+                self.connection = copy.deepcopy(value)
+                # Old journals filled in OPENAI_API_KEY even for unauthenticated servers.
+                if self.connection and not record.get("endpoint_credentials"):
+                    saved = self.connection["config"]
+                    if saved.get("api_key_env") == "OPENAI_API_KEY":
+                        del saved["api_key_env"]
+            if 'context_mode' in record:
+                if record['context_mode'] not in CONTEXT_MODES:
+                    raise ValueError('Invalid session context mode')
+                self.context_mode = record['context_mode']
+            if 'retry_available' in record:
+                if type(record['retry_available']) is not bool:
+                    raise ValueError('Invalid session retry state')
+                self.retry_available = record['retry_available']
         elif kind == "context":
             self.groups = record["groups"]
             self.pending_rollback = copy.deepcopy(record.get("rollback_groups"))
+            self.pending_origin = record.get('origin') if self.pending_rollback is not None else None
         elif kind == "context_accepted":
             self.pending_rollback = None
+            self.pending_origin = None
         elif kind in {"messages", "reset"}:
             group = {"id": record.get("group_id", self._next_id), "messages": record["messages"]}
             if kind == "reset":
@@ -108,20 +136,21 @@ class Session:
                 self.rename(" ".join(str(user.get("content") or "Image observation").rsplit("User request:\n", 1)[-1].split())[:80])
         self.publish_context()
 
-    def set_context(self, groups, *, rollback_groups=None, introduced=()):
+    def set_context(self, groups, *, rollback_groups=None, introduced=(), origin='edit'):
         record = self._write({"type": "context", "groups": copy.deepcopy(groups),
-                              "rollback_groups": rollback_groups, "introduced": list(introduced)})
+                              "rollback_groups": rollback_groups, "introduced": list(introduced), 'origin': origin})
         self._apply(record)
         self.publish_context(force=True)
 
-    def compact(self, summary, keep_ids=()):
+    def compact(self, summary, keep_ids=(), *, rollback=False):
         if not isinstance(summary, str) or not summary.strip():
             raise ValueError("A nonempty context summary is required")
         kept = [group for group in self.groups if group["id"] in keep_ids]
         summary_group = {"id": self._next_id, "messages": [
             {"role": "user", "content": "Previous conversation summary:\n" + summary},
         ]}
-        self.set_context([summary_group, *kept])
+        self.set_context([summary_group, *kept], origin='summary',
+                         rollback_groups=copy.deepcopy(self.groups) if rollback else None)
 
     def compact_message(self, message, keep_ids=()):
         """Commit a validated archive; retain rollback until a provider accepts it."""
@@ -130,7 +159,27 @@ class Session:
         messages = editable.parse(json.dumps([message]).encode(), self.state_dir, self.workspace)
         kept = [group for group in self.groups if group["id"] in keep_ids]
         group = {"id": self._next_id, "messages": messages}
-        self.set_context([group, *kept], rollback_groups=copy.deepcopy(self.groups))
+        self.set_context([group, *kept], rollback_groups=copy.deepcopy(self.groups), origin='bitmap')
+
+    def bind_config(self, connection, mode):
+        # Validate before journaling: an invalid caller must not persist a credential
+        # or leave an unreadable metadata record behind.
+        if connection is not None:
+            if (not isinstance(connection, dict) or set(connection) != {'name', 'config'}
+                    or connection['name'] is not None and not isinstance(connection['name'], str)):
+                raise ValueError('Invalid session connection snapshot')
+            validate_connection(connection['config'])
+        if mode not in CONTEXT_MODES:
+            raise ValueError('Invalid session context mode')
+        if connection != self.connection or mode != self.context_mode:
+            self._apply(self._write({'type': 'metadata', 'connection': connection,
+                                     'endpoint_credentials': True, 'context_mode': mode}))
+
+    def set_retry_available(self, value):
+        if type(value) is not bool:
+            raise ValueError('Invalid session retry state')
+        if value != self.retry_available:
+            self._apply(self._write({'type': 'metadata', 'retry_available': value}))
 
     def rename(self, name):
         name = " ".join(name.split())

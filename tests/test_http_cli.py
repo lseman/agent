@@ -14,7 +14,7 @@ import pytest
 
 
 @contextmanager
-def endpoint(responses):
+def endpoint(responses, *, headers=None):
     requests = []
     pending = iter(responses)
 
@@ -23,6 +23,8 @@ def endpoint(responses):
             pass
 
         def do_POST(self):
+            if headers is not None:
+                headers.append(self.headers.get("Authorization"))
             requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -234,3 +236,52 @@ def test_cli_trace_records_requests_and_replays_without_contacting_server(tmp_pa
                                    capture_output=True, text=True, timeout=5, check=False)
         assert inspected.returncode == 0, inspected.stderr
         assert inspected.stdout
+
+
+@pytest.mark.parametrize("failed", [
+    ({"content": "unfinished"}, None), ({"content": None}, "stop"),
+    ({"content": "  "}, "stop"), ({"reasoning": "thinking"}, "stop"),
+])
+def test_cli_retry_continues_after_completed_tool_without_replaying_it(tmp_path, failed):
+    command = json.dumps({'command': 'printf once >> count.txt'})
+    responses = [[({'tool_calls': [{'index': 0, 'id': 'once', 'type': 'function',
+                                    'function': {'name': 'bash', 'arguments': command}}]}, 'tool_calls')],
+                 [failed], [({'content': 'Recovered.'}, 'stop')]]
+    with endpoint(responses) as (url, requests):
+        first = invoke(tmp_path, url)
+        assert first.returncode == 1
+        events = [json.loads(line) for line in first.stdout.splitlines()]
+        session_id = events[0]['session_id']
+        assert any(event['type'] == 'retry_available' for event in events)
+        second = subprocess.run([sys.executable, '-m', 'logician', '--workspace', str(tmp_path),
+            '--state-dir', str(tmp_path / 'state'), '--resume', session_id, '--retry', '--jsonl',
+            '--base-url', url, '--model', 'test-model'],
+            cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, timeout=15, check=False)
+    assert second.returncode == 0, second.stderr + second.stdout
+    assert json.loads(second.stdout.splitlines()[-1])['type'] == 'done'
+    assert requests[2]['messages'] == requests[1]['messages']
+    assert (tmp_path / 'count.txt').read_text() == 'once'
+    assert sum(message['role'] == 'user' for message in requests[2]['messages']) == 1
+
+
+def test_cli_retry_requires_a_saved_session_and_no_new_prompt(tmp_path):
+    for args in (['--retry'], ['--retry', '--resume', 'id', 'new prompt']):
+        result = subprocess.run([sys.executable, '-m', 'logician', *args], cwd=tmp_path,
+                                capture_output=True, text=True, timeout=5, check=False)
+        assert result.returncode == 2
+        assert 'Use --retry' in result.stderr
+
+
+def test_key_stays_with_endpoint_across_resume_and_overrides(tmp_path):
+    first, second = [], []
+    reply = [({"content": "OK"}, "stop")]
+    path = tmp_path / "config.json"
+    with endpoint([reply, reply], headers=first) as (a, _), endpoint([reply], headers=second) as (b, _):
+        path.write_text(json.dumps({"base_url": a, "api_key_env": "OPENAI_API_KEY"}))
+        result = invoke(tmp_path, a, "--config", str(path))
+        assert result.returncode == 0
+        sid = json.loads(result.stdout.splitlines()[0])["session_id"]
+        assert invoke(tmp_path, a, "--config", str(path), "--resume", sid).returncode == 0
+        assert invoke(tmp_path, b, "--config", str(path), "--resume", sid).returncode == 0
+    assert first == ["Bearer test-key", "Bearer test-key"]
+    assert second == [None]

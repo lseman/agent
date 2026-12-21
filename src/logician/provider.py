@@ -54,8 +54,11 @@ class Provider:
         self.request_max_retries = getattr(config, "request_max_retries", 2)
         self.retry_budget_s = getattr(config, "retry_budget_s", 30)
         self.stream_idle_timeout_s = getattr(config, "stream_idle_timeout_s", 120)
+        headers = {"Accept": "text/event-stream"}
+        if config.api_key:
+            headers["Authorization"] = f"Bearer {config.api_key}"
         self.client = httpx2.AsyncClient(
-            headers={"Authorization": f"Bearer {config.api_key}", "Accept": "text/event-stream"},
+            headers=headers,
             timeout=httpx2.Timeout(self.stream_idle_timeout_s, connect=10),
         )
         self.model = config.model
@@ -67,13 +70,18 @@ class Provider:
         self._trace_started = 0
         self.image_store = ImageStore(config.state_dir) if getattr(config, "state_dir", None) else None
 
-    async def models(self):
-        response = await self.client.get(self.base_url + "/models", timeout=10)
+    async def catalog(self, timeout=10):
+        response = await self.client.get(self.base_url + "/models", timeout=timeout)
         response.raise_for_status()
-        return sorted({item["id"] for item in response.json().get("data", [])
-                       if isinstance(item, dict) and isinstance(item.get("id"), str)})
+        data = response.json()["data"]
+        if not isinstance(data, list):
+            raise TypeError("Invalid model catalog")
+        return [item for item in data if isinstance(item, dict) and isinstance(item.get("id"), str)]
 
-    async def initialize(self):
+    async def models(self):
+        return sorted({item["id"] for item in await self.catalog()})
+
+    async def initialize(self, *, catalog=None):
         """Discover the served context limit, never the model's training-window limit."""
         self.supports_vision = None
         if self.context_limit:
@@ -91,14 +99,18 @@ class Provider:
                 if type(limit) is int and limit > 0:
                     self.context_limit = limit
                     return
-            response = await self.client.get(self.base_url + "/models", timeout=3)
-            if response.status_code == 200:
-                for model in response.json().get("data", []):
-                    if model.get("id") == self.model:
-                        limit = model.get("meta", {}).get("n_ctx")
-                        if type(limit) is int and limit > 0:
-                            self.context_limit = limit
         except (httpx2.HTTPError, ValueError, TypeError, AttributeError):
+            pass
+        try:
+            if catalog is None:
+                catalog = await self.catalog(timeout=3)
+            for model in catalog:
+                if model["id"] == self.model:
+                    limit = model.get("meta", {}).get("n_ctx")
+                    if type(limit) is int and limit > 0:
+                        self.context_limit = limit
+                        return
+        except (httpx2.HTTPError, ValueError, TypeError, AttributeError, KeyError):
             pass
 
     @asynccontextmanager
@@ -303,6 +315,8 @@ class Provider:
                 raise RuntimeError("Provider returned a tool call without a name")
         elif finish == "tool_calls":
             raise RuntimeError("Provider finished with tool_calls but returned no tools")
+        elif not (message["content"] or "").strip():
+            raise RuntimeError("Model returned no answer or tool calls. Retry the request.")
         return message
 
     @staticmethod

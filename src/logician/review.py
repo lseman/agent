@@ -1,6 +1,7 @@
 """Shared per-workspace snapshots; undo restores only files unchanged since task completion."""
 
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +26,7 @@ class Review:
     def __init__(self, workspace, state_dir, session_id, *, exclude=()):
         self.workspace = workspace.resolve()
         self.session_id = session_id
+        self._leases = {}
         key = hashlib.sha256(os.fsencode(self.workspace)).hexdigest()[:24]
         self.directory = state_dir / "checkpoints" / "workspaces" / key
         self.legacy_directory = state_dir / "checkpoints" / session_id
@@ -187,21 +190,59 @@ class Review:
             temporary = output.name
         os.replace(temporary, path)
 
+    @contextmanager
+    def _workspace_lock(self):
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (self.directory / "workspace.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _active(self, *, mark=False):
+        # Each live task holds its own file lock. A crash releases it automatically.
+        active = False
+        for path in self.directory.glob("*.active"):
+            with path.open("r+b") as lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    active = True
+                    if mark:
+                        lease.write(b"1")
+                else:
+                    path.unlink()
+        return active
+
     def start(self, title=""):
         if not self.available:
             return None
-        checkpoint = {"id": uuid4().hex, "started": time.time_ns(), "title": title[:100],
-                      "before": self.capture(), "after": None, "undone": False,
-                      "workspace": str(self.workspace), "session_id": self.session_id}
-        self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
-        self._save(self.directory / "current.json", checkpoint)
-        return checkpoint
+        task = uuid4().hex
+        with self._workspace_lock():
+            overlap = self._active(mark=True)
+            lease = (self.directory / (task + ".active")).open("x+b")
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            self._leases[task] = lease
+        try:
+            checkpoint = {"id": task, "started": time.time_ns(), "title": title[:100],
+                          "before": self.capture(), "after": None, "undone": False,
+                          "overlap": overlap, "workspace": str(self.workspace), "session_id": self.session_id}
+            self._save(self.directory / (task + ".json"), checkpoint)
+            self._save(self.directory / "current.json", checkpoint)
+            return checkpoint
+        except BaseException:
+            self._leases.pop(task).close()
+            raise
 
     def finish(self, checkpoint):
-        if checkpoint is not None:
+        if checkpoint is None:
+            return
+        task = checkpoint["id"]
+        with self._leases.pop(task) as lease:
             checkpoint["after"] = self.capture()
-            self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
-            self._save(self.directory / "current.json", checkpoint)
+            with self._workspace_lock():
+                checkpoint["overlap"] |= bool(lease.read(1))
+                self._save(self.directory / (task + ".json"), checkpoint)
+                self._save(self.directory / "current.json", checkpoint)
+                Path(lease.name).unlink()
 
     def history(self):
         saved = {}
@@ -303,7 +344,15 @@ class Review:
         return "\n".join(parts) or "No file changes in the last task."
 
     def undo(self, task_id=None):
+        with self._workspace_lock():
+            if self._active():
+                raise ValueError("Undo refused while another task is active in this workspace")
+            return self._restore(task_id)
+
+    def _restore(self, task_id):
         checkpoint = self.latest(task_id)
+        if checkpoint.get("overlap"):
+            raise ValueError("Undo refused: overlapping tasks in this workspace. Review /diff " + checkpoint["id"])
         if checkpoint["undone"]:
             raise ValueError("The last task was already undone")
         names = self.changed(checkpoint)

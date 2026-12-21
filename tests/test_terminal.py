@@ -311,12 +311,17 @@ async def test_steering_and_take_back_wait_for_complete_tool_batch(tmp_path, mon
             assert [m["role"] for m in session.messages] == ["user"]
             pipe.send_text("/queue separate follow-up\n")
             await until(lambda: display.pending == 3)
+            pipe.send_text("\x1b[A")
+            await until(lambda: display.pending == 2)
+            assert screens[0].input.text == "/queue separate follow-up"
+            pipe.send_text(" revised\n")
+            await until(lambda: display.pending == 3)
             tool_release.set()
             await until(lambda: len(requests) == 3 and display.state == "ready")
             assert [m["role"] for m in requests[1][1:]] == ["user", "assistant", "tool", "tool", "user", "user"]
             assert [m["content"] for m in requests[1][-2:]] == ["correction revised", "also check tests"]
             assert requests[1][-2]["images"][0]["name"] == "image.png"
-            assert requests[2][-1]["content"] == "separate follow-up"
+            assert requests[2][-1]["content"] == "separate follow-up revised"
             assert display.pending == 0
             pipe.send_text("/exit\n")
             await running

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .agent import Agent
 from .background import ACTIVE
-from .config import EFFORTS, Config, validate
+from .config import CONTEXT_MODES, EFFORTS, Config, credential, validate
 from .eval_tasks import PACK_VERSION, TASKS
 from .provider import Provider
 from .session import Session
@@ -42,14 +42,15 @@ class Options:
     bash_timeout_s: int = 30
     context_window: int | None = None
     auto_compact: bool = True
+    context_mode: str | None = None
     compaction_strategy: str = 'summary'
     checkpoints: bool = True
     trace_requests: bool = False
-    api_key_env: str = 'OPENAI_API_KEY'
+    api_key_env: str | None = None
 
     def validate(self):
         validate({key: value for key, value in asdict(self).items()
-                  if key not in {'trials', 'seed', 'timeout_s'}})
+                  if key not in {'trials', 'seed', 'timeout_s'} and not (key == 'api_key_env' and value is None)})
         for key, minimum, maximum in (('trials', 1, 100), ('seed', 0, 2 ** 31 - 101)):
             value = getattr(self, key)
             if type(value) is not int or not minimum <= value <= maximum:
@@ -278,7 +279,8 @@ def make_config(options, workspace, state, key='local'):
                   max_turns=options.max_turns, reasoning_effort=options.reasoning_effort,
                   context_window=options.context_window, checkpoints=options.checkpoints,
                   bash_timeout_s=options.bash_timeout_s, auto_compact=options.auto_compact,
-                  compaction_strategy=options.compaction_strategy, trace_requests=options.trace_requests)
+                  compaction_strategy=options.compaction_strategy, trace_requests=options.trace_requests,
+                  context_mode=options.context_mode, api_key_env=options.api_key_env)
 
 
 async def run_trial(options, case, seed, folder, *, provider_factory=Provider):
@@ -302,7 +304,7 @@ async def run_trial(options, case, seed, folder, *, provider_factory=Provider):
     save(folder / 'task.json', {'schema_version': SCHEMA, 'task': case.name, 'seed': seed,
                               'prompt': case.prompt, 'input_sha256': digest([case.files, case.prompt, case.history]),
                               'grader_sha256': digest([case.grader, case.protected])})
-    key = os.getenv(options.api_key_env, 'local')
+    key = credential(options.base_url, options.api_key_env)
     events = Trace(folder / 'events.jsonl', secrets=(key,))
     stats = Measurements(events, case.ready_marker)
     config = make_config(options, workspace, state, key)
@@ -517,10 +519,11 @@ def main(argv=None):
     run.add_argument('--bash-timeout', type=int, default=30, dest='bash_timeout_s')
     run.add_argument('--context-window', type=int)
     run.add_argument('--no-auto-compact', action='store_false', dest='auto_compact')
+    run.add_argument('--context-mode', choices=CONTEXT_MODES)
     run.add_argument('--compaction-strategy', choices=('summary', 'snapcompact'), default='summary')
     run.add_argument('--no-checkpoints', action='store_false', dest='checkpoints')
     run.add_argument('--trace-requests', action='store_true')
-    run.add_argument('--api-key-env', default='OPENAI_API_KEY')
+    run.add_argument('--api-key-env')
     diff = commands.add_parser('compare', help='Compare runs with identical task inputs and graders')
     diff.add_argument('baseline', type=Path)
     diff.add_argument('candidate', type=Path)

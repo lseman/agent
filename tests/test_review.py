@@ -225,3 +225,35 @@ def test_custom_runtime_settings_and_lock_are_excluded(tmp_path):
     checkpoint = review.start()
     assert "settings.json" not in checkpoint["before"]["files"]
     assert "settings.json.lock" not in checkpoint["before"]["files"]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_overlapping_tasks_remain_reviewable_but_neither_can_undo(review, tmp_path, reverse):
+    other = Review(review.workspace, tmp_path / "state", "second")
+    first = review.start()
+    second = other.start()
+    (review.workspace / "user.txt").write_text("keep")
+    tasks = [(review, first), (other, second)]
+    for owner, task in reversed(tasks) if reverse else tasks:
+        owner.finish(task)
+    for _, task in tasks:
+        assert "user.txt" in review.diff(task["id"])
+        with pytest.raises(ValueError, match="overlapping"):
+            review.undo(task["id"])
+    assert (review.workspace / "user.txt").read_text() == "keep"
+    later = review.start()
+    (review.workspace / "later").write_text("new")
+    review.finish(later)
+    assert review.undo() == ["later"]
+
+
+def test_undo_waits_for_live_tasks_but_recovers_from_abandoned_lease(review, tmp_path):
+    first = review.start()
+    (review.workspace / "a").write_text("a")
+    review.finish(first)
+    other = Review(review.workspace, tmp_path / "state", "second")
+    task = other.start()
+    with pytest.raises(ValueError, match="active"):
+        review.undo(first["id"])
+    other._leases.pop(task["id"]).close()  # Simulate a crashed process.
+    assert review.undo(first["id"]) == ["a"]

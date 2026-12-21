@@ -24,7 +24,6 @@ from prompt_toolkit.layout import (
     FloatContainer,
     HSplit,
     Layout,
-    VSplit,
     Window,
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -34,12 +33,13 @@ from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
 from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from prompt_toolkit.utils import get_cwidth
-from prompt_toolkit.widgets import Button, Label, RadioList, SearchToolbar, TextArea
+from prompt_toolkit.widgets import Label, RadioList, SearchToolbar, TextArea
 from rich.console import Console
 from rich.text import Text
 
 from .draft import edit_draft
 from .file_diff import diff_preview, edit_label
+from .picker import PICKER_ESCAPE_TIMEOUT
 from .themes import style as theme_style
 
 
@@ -502,8 +502,12 @@ class TerminalScreen:
             raise RuntimeError("Another picker is already open")
         answer = asyncio.get_running_loop().create_future()
         previous_focus = self.app.layout.current_control
-        choices = RadioList(values=values, default=default, select_on_focus=True, show_scrollbar=False,
-                            show_numbers=True, open_character="", select_character="›", close_character="")
+        choices = RadioList(
+            values=values, default=default, select_on_focus=True, show_scrollbar=False,
+            show_numbers=True, show_cursor=False, open_character="", select_character="›",
+            close_character="", container_style="class:choice-list", default_style="class:choice",
+            selected_style="class:choice-selected", checked_style="", number_style="class:choice-number",
+        )
         choices.window.wrap_lines = to_filter(True)
 
         def finish(value):
@@ -524,21 +528,33 @@ class TerminalScreen:
         def accept(event):
             finish(choices.current_value)
 
+        def action(confirm):
+            def click(event):
+                if event.event_type == MouseEventType.MOUSE_UP and event.button == MouseButton.LEFT:
+                    finish(choices.current_value if confirm else None)
+            return click
+
+        shortcuts = FormattedTextControl([
+            ("class:status-muted", "↑/↓ choose  ·  "),
+            ("class:choice-action", "Enter Confirm", action(True)),
+            ("class:status-muted", "  ·  "),
+            ("class:status-muted", "Esc Cancel", action(False)),
+        ])
         panel = HSplit(
             [Label(title, style="class:composer-mode", dont_extend_height=True),
              Label(text, dont_extend_height=True), Window(height=1), choices, Window(height=1),
-             VSplit([Button("Confirm", handler=lambda: finish(choices.current_value)),
-                     Button("Cancel", handler=lambda: finish(None)), Window()], padding=1, height=1),
-             Label("↑/↓ choose · Enter confirm · Esc dismiss", style="class:status-muted",
-                   dont_extend_height=True)],
+             Window(shortcuts, wrap_lines=True, dont_extend_height=True)],
             key_bindings=bindings, modal=True, style="class:composer",
         )
         self._modal = panel
         self.app.layout.focus(choices)
+        previous_timeout = self.app.ttimeoutlen
+        self.app.ttimeoutlen = PICKER_ESCAPE_TIMEOUT
         self.invalidate()
         try:
             return await answer
         finally:
+            self.app.ttimeoutlen = previous_timeout
             self._modal = None
             self.app.layout.focus(previous_focus)
             self.invalidate()

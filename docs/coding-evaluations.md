@@ -14,9 +14,9 @@ logician eval list
 ## Run a small trial
 
 Supply an exact model ID and endpoint explicitly. Personal Logician configuration,
-home skills, and MCP servers are not loaded. Authentication is read from
-`OPENAI_API_KEY`, or the variable named by `--api-key-env`; an unset variable uses
-`local` for unauthenticated local endpoints. Credentials are not written into the
+home skills, and MCP servers are not loaded. Use `--api-key-env NAME` for authenticated
+custom endpoints. Only `https://api.openai.com/v1` implicitly uses
+`OPENAI_API_KEY`. Missing keys omit the Authorization header. Credentials are not written into the
 manifest or forwarded to task shell commands.
 
 ```bash
@@ -68,7 +68,8 @@ Use identical settings for comparisons unless a setting is the experimental vari
 - `--timeout`: 300 seconds per trial across provider initialization and both phases.
 - `--bash-timeout`: 30 seconds per foreground command.
 - `--context-window`: explicit override; otherwise discover the served limit.
-- `--no-auto-compact`: disable automatic compaction; default remains enabled.
+- `--no-auto-compact`: legacy automatic-compaction switch; default remains enabled.
+- `--context-mode auto|model|manual`: explicit policy, taking precedence over that legacy switch.
 - `--compaction-strategy`: `summary` by default; `snapcompact` is experimental.
 - `--no-checkpoints`: disable task/file snapshots; default remains enabled.
 - `--trace-requests`: additionally save the existing opt-in request diagnostics.

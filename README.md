@@ -27,7 +27,9 @@ and `--jsonl`. Include instructions with the data when piping a diff, for exampl
 By default, connects to llama.cpp at `http://100.102.123.74:8080/v1` using
 `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`. No API key is needed for this server.
 Override with `--base-url` and `--model`, or `OPENAI_BASE_URL` and
-`LOGICIAN_MODEL`. For authenticated providers, set `OPENAI_API_KEY`.
+`LOGICIAN_MODEL`. Only `https://api.openai.com/v1` uses `OPENAI_API_KEY` automatically.
+For an authenticated custom endpoint, save its URL and `api_key_env` together
+in [connection settings](docs/connections-context-retry.md).
 
 ## How the agent works
 
@@ -77,7 +79,9 @@ See [config.example.json](config.example.json).
 }
 ```
 
-Precedence is **CLI → environment → config.json → defaults**. Connection environment
+For new sessions using flat settings, precedence is **CLI → environment → config.json → defaults**.
+Named connections and resumed session snapshots follow the explicit selection rules
+in [the connection guide](docs/connections-context-retry.md). Connection environment
 variables are `LOGICIAN_MODEL` and `OPENAI_BASE_URL`. Credentials stay in the
 environment; set `api_key_env` to the variable holding your API key. Settings never
 write API key values. Invalid JSON reports its filename, line and column; invalid
@@ -228,7 +232,7 @@ session journal retains the full conversation.
 [Terminal preview](docs/terminal-preview.svg) (sample conversation).
 Regenerate with `uv run python scripts/preview.py`.
 
-The interactive interface supports `/help`, `/context`, `/compact`,
+The interactive interface supports `/help`, `/connection`, `/context-mode`, `/retry`, `/context`, `/compact`,
 `/status`, `/stats`, `/refresh`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
 Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
 With checkpoints enabled, foreground Bash commands also show **Edited**, **Added**,
@@ -493,6 +497,46 @@ actual bytes. Remote URLs are not fetched automatically. The server must support
 vision with its multimodal projector loaded; the configured llama.cpp endpoint
 has been verified with real image input.
 
+## Connection diagnostics
+
+Run `logician doctor` to check connection settings, credential availability, the model
+catalog, and the configured or discovered context limit. It does not run inference.
+Use `logician doctor --connection NAME` to check a saved connection.
+
+`logician doctor --probe` also makes two small inference requests to check streaming
+and tool calls. These requests may incur provider charges. Returned tools are never
+executed, and no conversation is created. `--timeout 15` bounds each operation;
+`--json` emits a structured report. Errors exit with status 1, while warnings (such
+as an unknown context limit or an unset credential on a local server) do not fail
+the check. A successful probe can compensate for an unavailable model catalog.
+Credentials, response bodies, and generated text are excluded from reports.
+
+## Connections, context modes, and retry
+
+Save named model endpoints and select them per session:
+
+```bash
+logician connection add Local --model MODEL_ID --base-url http://localhost:8080/v1
+logician connection default Local
+logician --connection Local
+```
+
+```text
+/connection Remote
+/context-mode model
+/retry
+```
+
+Sessions retain their selected connection across resume and fork. Context modes
+are `auto` (the existing default), `model` (model-managed with last-resort overflow
+summaries), and `manual` (explicit compaction only). `/retry` repeats a failed model
+request from saved conversation progress, preserving completed tool results and
+file changes. Headless use: `logician --resume SESSION_ID --retry`.
+
+See [connections, context, and retry](docs/connections-context-retry.md) for profile
+management, configuration precedence, credential handling, policy persistence,
+and recovery boundaries.
+
 ## Coding-task evaluations
 
 Use the normal headless agent on fresh, repeatable coding fixtures, with independent
@@ -584,8 +628,12 @@ Review covers tracked and nonignored files within the workspace, with a 2 MiB
 per-file limit, approximately 32 MiB per snapshot, and at most 5,000 files. Runtime
 state, settings, caches, and generated indexes are excluded, and skipped files are reported by
 `/diff`. Directory/file type replacements can cause a conservative undo refusal.
-Changes made concurrently during a task are part of its before/after snapshot;
-`/diff` shows what would be restored. File restoration is atomic per file, not a
+When two checkpointed tasks share a workspace and state directory and overlap,
+both remain available through `/diff`, but automatic undo refuses both. Undo also
+waits for local work and refuses while another checkpoint is active. External
+editors, tasks with checkpoints disabled and sessions using separate state
+directories can still contribute changes to the same snapshot. Inspect `/diff`
+before undoing work in a shared folder. File restoration is atomic per file, not a
 filesystem-wide transaction. Outside-workspace and ignored changes are not undone.
 Use `--no-checkpoints` to disable snapshots. Review/undo wait for the active task.
 
