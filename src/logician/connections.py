@@ -40,8 +40,8 @@ def main(argv, default_state_dir):
         def update(data):
             profiles = dict(data.get('connections', {}))
             if args.action in {'save', 'add'}:
-                profile = {**profiles.get(args.name, {}), 'model': args.model, 'base_url': args.base_url}
                 previous = profiles.get(args.name, {})
+                profile = {**previous, 'model': args.model, 'base_url': args.base_url}
                 if previous.get('base_url', '').rstrip('/') != args.base_url.rstrip('/'):
                     profile.pop('api_key_env', None)
                 for key, value in (('api_key_env', args.api_key_env), ('reasoning_effort', args.effort),

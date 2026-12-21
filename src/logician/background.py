@@ -11,10 +11,17 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
 ACTIVE = {"starting", "running", "stopping", "unknown"}
 _children = []  # Popen objects never kill a detached supervisor when the UI exits.
+
+
+def signal_group(pid, sig):
+    # The process group can exit between checking its status and sending the signal.
+    with suppress(ProcessLookupError):
+        os.killpg(pid, sig)
 
 
 def save(path, data):
@@ -184,15 +191,9 @@ def supervise(folder):
                     stop_at = now
                     info["state"] = "stopping"
                     save(folder / "status.json", info)
-                    try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
+                    signal_group(process.pid, signal.SIGTERM)
                 if stop_at is not None and now - stop_at >= 5:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    signal_group(process.pid, signal.SIGKILL)
                 try:
                     connection, _ = server.accept()
                 except TimeoutError:
@@ -216,10 +217,7 @@ def supervise(folder):
     finally:
         if process is not None:
             if process.returncode is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                signal_group(process.pid, signal.SIGKILL)
             info["exit_code"] = process.wait()
         save(folder / "status.json", info)
         server.close()

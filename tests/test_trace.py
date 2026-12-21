@@ -176,7 +176,7 @@ async def test_agent_records_context_tools_and_session_switches(tmp_path):
     workspace = tmp_path / 'project'
     workspace.mkdir()
     config = Config('test', 'http://local/v1', 'credential-to-redact', workspace, workspace / '.state',
-                    trace_requests=True)
+                    trace_requests=True, config_path=tmp_path / 'config.json')
     session = Session(config.state_dir, workspace)
     provider = ScriptedProvider(tool_call('printf change > file.txt'), {'role': 'assistant', 'content': 'Done'})
     shell = Shell(workspace, lambda *a, **k: None)
@@ -194,7 +194,7 @@ async def test_agent_records_context_tools_and_session_switches(tmp_path):
         agent._adopt_context()
         changed = [r for r in records(first_path) if r.get('event') == 'context_changed']
         assert changed[-1]['data']['active_context'][-1]['content'] == 'revised objective'
-        agent.change_session(Session(config.state_dir, workspace))
+        await agent.switch_session(Session(config.state_dir, workspace))
         assert agent.trace.path != first_path
         assert provider.trace is agent.trace
         assert next(records(agent.trace.path))['kind'] == 'session'

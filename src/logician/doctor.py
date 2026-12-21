@@ -9,6 +9,20 @@ from dataclasses import replace
 from .config import Config, credential_env, validate_connection
 from .provider import Provider
 
+PING_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "doctor_ping",
+        "description": "A diagnostic no-op. Call with value OK.",
+        "parameters": {
+            "type": "object",
+            "properties": {"value": {"type": "string", "enum": ["OK"]}},
+            "required": ["value"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 
 def failure(error):
     # Server bodies and exception messages can contain credentials or echoed prompts.
@@ -57,9 +71,11 @@ async def diagnose(config, *, probe=False, timeout=15):
         try:
             async with asyncio.timeout(timeout):
                 await provider.initialize(catalog=catalog)
-            add('context', 'ok' if provider.context_limit else 'warn',
-                f'{provider.context_limit} tokens (' + ('configured)' if config.context_window else 'discovered)') if provider.context_limit else
-                'Context limit unknown; set --context-window if the server cannot report it')
+            if provider.context_limit:
+                source = "configured" if config.context_window else "discovered"
+                add("context", "ok", f"{provider.context_limit} tokens ({source})")
+            else:
+                add("context", "warn", "Context limit unknown. Set --context-window if needed.")
         except Exception as error:  # noqa: BLE001 -- diagnostic boundary.
             add('context', 'warn', failure(error))
         if probe:
@@ -74,13 +90,9 @@ async def diagnose(config, *, probe=False, timeout=15):
                 add('streaming', 'ok', 'Completed a streamed text response')
             except Exception as error:  # noqa: BLE001 -- diagnostic boundary.
                 add('streaming', 'error', failure(error))
-            tool = {'type': 'function', 'function': {'name': 'doctor_ping',
-                    'description': 'A diagnostic no-op. Call with value OK.',
-                    'parameters': {'type': 'object', 'properties': {'value': {'type': 'string',
-                                   'enum': ['OK']}}, 'required': ['value'], 'additionalProperties': False}}}
             try:
                 message = await complete([{'role': 'user', 'content':
-                    'Call doctor_ping with value OK. Do not reply with text.'}], [tool])
+                    'Call doctor_ping with value OK. Do not reply with text.'}], [PING_TOOL])
                 calls = message.get('tool_calls', [])
                 valid = len(calls) == 1 and calls[0]['function']['name'] == 'doctor_ping'
                 valid = valid and json.loads(calls[0]['function']['arguments']) == {'value': 'OK'}
@@ -97,24 +109,18 @@ async def diagnose(config, *, probe=False, timeout=15):
 
 
 def main(argv, default_state_dir):
-    from .cli import parser as runtime_parser
+    from .cli import add_connection_arguments
 
     parser = argparse.ArgumentParser(prog='logician doctor', description=__doc__)
-    for flag in ('config', 'connection', 'model', 'base-url', 'context-window', 'workspace', 'state-dir'):
-        parser.add_argument('--' + flag, type=int if flag == 'context-window' else str)
+    add_connection_arguments(parser, default_state_dir)
     parser.add_argument('--probe', action='store_true', help='Make two small inference requests (may incur charges)')
     parser.add_argument('--timeout', type=float, default=15, help='Seconds per diagnostic operation (default: 15)')
     parser.add_argument('--json', action='store_true', help='Emit a structured report')
     args = parser.parse_args(argv)
     if not math.isfinite(args.timeout) or not 0 < args.timeout <= 300:
         parser.error('--timeout must be greater than 0 and at most 300')
-    runtime = runtime_parser().parse_args([])
-    runtime.state_dir = str(default_state_dir)
-    for name in ('config', 'connection', 'model', 'base_url', 'context_window', 'workspace', 'state_dir'):
-        if getattr(args, name) is not None:
-            setattr(runtime, name, getattr(args, name))
     try:
-        report = asyncio.run(diagnose(Config.load(runtime), probe=args.probe, timeout=args.timeout))
+        report = asyncio.run(diagnose(Config.load(args), probe=args.probe, timeout=args.timeout))
     except KeyboardInterrupt:
         return 130
     except Exception as error:  # noqa: BLE001 -- CLI boundary; never print raw configuration or secrets.

@@ -21,6 +21,16 @@ def records(path):
     return [json.loads(line) for line in data[:end].splitlines()]
 
 
+def _validate_snapshot(snapshot):
+    if snapshot is None:
+        return
+    if not isinstance(snapshot, dict) or set(snapshot) != {"name", "config"}:
+        raise ValueError("Invalid session connection snapshot")
+    if snapshot["name"] is not None and not isinstance(snapshot["name"], str):
+        raise ValueError("Invalid session connection name")
+    validate_connection(snapshot["config"])
+
+
 class Session:
     def __init__(self, state_dir: Path, workspace: Path, session_id: str | None = None, *, trash=False):
         self.state_dir, self.workspace = state_dir, workspace
@@ -79,12 +89,7 @@ class Session:
             self.name = record.get("name", self.name)
             if 'connection' in record:
                 value = record['connection']
-                if value is not None:
-                    if not isinstance(value, dict) or set(value) != {'name', 'config'}:
-                        raise ValueError('Invalid session connection snapshot')
-                    if value['name'] is not None and not isinstance(value['name'], str):
-                        raise ValueError('Invalid session connection name')
-                    validate_connection(value['config'])
+                _validate_snapshot(value)
                 self.connection = copy.deepcopy(value)
                 # Old journals filled in OPENAI_API_KEY even for unauthenticated servers.
                 if self.connection and not record.get("endpoint_credentials"):
@@ -164,11 +169,7 @@ class Session:
     def bind_config(self, connection, mode):
         # Validate before journaling: an invalid caller must not persist a credential
         # or leave an unreadable metadata record behind.
-        if connection is not None:
-            if (not isinstance(connection, dict) or set(connection) != {'name', 'config'}
-                    or connection['name'] is not None and not isinstance(connection['name'], str)):
-                raise ValueError('Invalid session connection snapshot')
-            validate_connection(connection['config'])
+        _validate_snapshot(connection)
         if mode not in CONTEXT_MODES:
             raise ValueError('Invalid session context mode')
         if connection != self.connection or mode != self.context_mode:

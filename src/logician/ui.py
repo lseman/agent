@@ -5,7 +5,7 @@ import json
 import shlex
 import time
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from prompt_toolkit.application import set_app
@@ -633,8 +633,16 @@ class Display:
             self.console.print(Text(f"  Skill loaded: {data['name']}", style="cyan"))
 
 
+@dataclass(slots=True)
+class PendingMessage:
+    text: str
+    images: list[dict]
+    steering: bool
+    follow_up: bool
+
+
 async def interactive(agent, display):
-    queue = deque()
+    queue: deque[PendingMessage] = deque()
     wake = asyncio.Event()
     running_task = False
     pending_images = []
@@ -728,7 +736,7 @@ async def interactive(agent, display):
         screen.app.exit()
 
     def can_steer():
-        return running_task and all(item[2] for item in queue)
+        return running_task and all(item.steering for item in queue)
 
     def delivery():
         if can_steer():
@@ -739,13 +747,13 @@ async def interactive(agent, display):
         parts = []
         width = max(1, screen.app.output.get_size().columns - 1)
         for index, item in enumerate(list(queue)[:3]):
-            text, attached, steering, _follow_up = item
-            label = "Steering now" if index == 0 and steer_requested else "Steer" if steering else "Queued"
+            text = item.text
+            label = "Steering now" if index == 0 and steer_requested else "Steer" if item.steering else "Queued"
             eligible = (index == 0 and running_task and active is not None and not active.done()
                         and not steer_requested and not text.startswith("!")
                         and (not text.startswith("/") or text.startswith("/skill ")))
             action = "  [Steer now]" if eligible else ""
-            suffix = f" · {len(attached)} image(s)" if attached else ""
+            suffix = f" · {len(item.images)} image(s)" if item.images else ""
             preview = fit_label(" ".join(text.split()) + suffix, max(0, width - len(label) - len(action) - 3))
             parts.extend([("class:status-muted", label + " · "), ("", preview)])
             if eligible:
@@ -858,7 +866,7 @@ async def interactive(agent, display):
                 display.pending_images = 0
             steering = (can_steer() and not text.startswith("!") and not follow_up
                         and text.partition(" ")[0] != "/compact" and text.partition(" ")[0] not in QUEUED)
-            queue.append((text, attached, steering, follow_up))
+            queue.append(PendingMessage(text, attached, steering=steering, follow_up=follow_up))
             display.pending = len(queue)
             wake.set()
         screen.invalidate()
@@ -914,9 +922,9 @@ async def interactive(agent, display):
             while not queue:
                 wake.clear()
                 await wake.wait()
-            text, attached, _steering, _follow_up = queue.popleft()
+            item = queue.popleft()
             display.pending = len(queue)
-            active = asyncio.create_task(execute(text, attached))
+            active = asyncio.create_task(execute(item.text, item.images))
             try:
                 await asyncio.shield(active)
             except asyncio.CancelledError:
@@ -937,14 +945,14 @@ async def interactive(agent, display):
 
     def consume_steering():
         consumed = False
-        while queue and queue[0][2]:
-            text, attached, _steering, _follow_up = queue[0]
+        while queue and queue[0].steering:
+            item = queue[0]
             # Only remove input once it has been successfully journaled.
             commands.flush_shell()
-            agent.add_input(text, images=attached)
+            agent.add_input(item.text, images=item.images)
             queue.popleft()
             display.close()
-            display.console.print(Text("\n❯ " + text + "\n", style="bold cyan"))
+            display.console.print(Text("\n❯ " + item.text + "\n", style="bold cyan"))
             consumed = True
         display.pending = len(queue)
         screen.invalidate()
@@ -953,15 +961,15 @@ async def interactive(agent, display):
     def take_back():
         if not queue:
             return False
-        text, attached, _steering, follow_up = queue[-1]
-        if len(pending_images) + len(attached) > MAX_BATCH_IMAGES:
+        item = queue[-1]
+        if len(pending_images) + len(item.images) > MAX_BATCH_IMAGES:
             display.console.print("Clear draft images with Alt+Backspace before taking this message back.", style="yellow")
             return True
         queue.pop()
-        pending_images.extend(attached)
+        pending_images.extend(item.images)
         display.pending_images = len(pending_images)
         display.pending = len(queue)
-        screen.input.text = ("/queue " if follow_up else "") + text
+        screen.input.text = ("/queue " if item.follow_up else "") + item.text
         screen.input.buffer.cursor_position = len(screen.input.text)
         screen.invalidate()
         return True

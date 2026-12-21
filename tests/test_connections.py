@@ -196,6 +196,18 @@ async def test_context_mode_is_saved_per_session_and_explicit_cli_override_wins(
     assert restore_session_config(loaded, app.agent.session, app.args).context_mode == 'auto'
 
 
+async def test_invalid_settings_release_target_lock_before_provider_switch(connected):
+    agent = connected.agent
+    original = agent.session
+    target = Session(agent.config.state_dir, agent.config.workspace)
+    connected.settings.path.write_text("{")
+    with pytest.raises(ValueError):
+        await connected.commands._switch(target)
+    assert agent.session is original
+    reopened = Session(agent.config.state_dir, agent.config.workspace, target.id)
+    reopened.close()
+
+
 async def test_failed_session_connection_restore_keeps_previous_session_open(connected):
     app = connected
     original, provider = app.agent.session, app.agent.provider

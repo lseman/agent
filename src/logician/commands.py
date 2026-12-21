@@ -24,7 +24,6 @@ from .config import (
     connection_data,
     context_mode,
     credential,
-    new_session_config,
     settings_path,
 )
 from .picker import pick_session
@@ -75,7 +74,7 @@ class UserCommands:
         self.shared_shell = []
 
     async def _switch(self, session):
-        await self.agent.switch_session(session, new_session_config(self.agent.config))
+        await self.agent.switch_session(session)
         self.shared_shell.clear()
         self.display.close()
         self.screen.clear()

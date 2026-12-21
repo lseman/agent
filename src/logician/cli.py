@@ -18,20 +18,25 @@ def default_state_dir():
     return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "logician-python"
 
 
+def add_connection_arguments(result, state_dir):
+    result.add_argument("--model", help="Model name (or LOGICIAN_MODEL)")
+    result.add_argument("--base-url", help="OpenAI-compatible /v1 URL (or OPENAI_BASE_URL)")
+    result.add_argument("--workspace", default=".")
+    result.add_argument("--state-dir", default=str(state_dir))
+    result.add_argument("--config", help="Settings JSON (default: ~/.config/logician/config.json)")
+    result.add_argument("--connection", help="Use a saved named model connection")
+    result.add_argument("--context-window", type=int, help="Context limit if the server cannot report it")
+
+
 def parser():
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
         epilog="Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
     prompts = result.add_mutually_exclusive_group()
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
-    result.add_argument("--model", help="Model name (or LOGICIAN_MODEL)")
-    result.add_argument("--base-url", help="OpenAI-compatible /v1 URL (or OPENAI_BASE_URL)")
-    result.add_argument("--workspace", default=".")
-    result.add_argument("--state-dir", default=str(default_state_dir()))
-    result.add_argument("--config", help="Settings JSON (default: ~/.config/logician/config.json)")
+    add_connection_arguments(result, default_state_dir())
     result.add_argument("--theme", choices=["auto", "dark", "light"])
     result.add_argument("--effort", choices=EFFORTS)
-    result.add_argument("--connection", help="Use a saved named model connection")
     result.add_argument("--context-mode", choices=CONTEXT_MODES, help="auto summaries, model-managed with overflow recovery, or manual")
     result.add_argument("--retry", action="store_true", help="Retry the failed model request in --resume ID or -c")
     result.add_argument("--bash-timeout", type=int, help="Default command timeout in seconds")
@@ -46,7 +51,6 @@ def parser():
     result.add_argument("--checkpoints", action="store_false", dest="no_checkpoints", default=None,
                         help="Enable task file snapshots")
     result.add_argument("--max-turns", type=int, default=None)
-    result.add_argument("--context-window", type=int, help="Context limit if the server cannot report it")
     result.add_argument("--no-checkpoints", action="store_true", default=None, help="Disable task file snapshots")
     result.add_argument("--jsonl", action="store_true", help="Emit versioned events on stdout")
     return result

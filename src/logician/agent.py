@@ -5,12 +5,19 @@ import copy
 import json
 import subprocess
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import httpx2
 
 from .ask import ASK_TOOL, AskUser
-from .config import Config, Settings, connection_snapshot, context_mode, restore_session_config
+from .config import (
+    Config,
+    Settings,
+    connection_snapshot,
+    context_mode,
+    new_session_config,
+    restore_session_config,
+)
 from .context import check_budget, estimate, estimate_request, partition, prompt_budget
 from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
@@ -96,62 +103,47 @@ class Agent:
             self.review = Review(self.config.workspace, self.config.state_dir, self.session.id,
                                  exclude=(getattr(self.config, "config_path", None),))
 
-    def change_session(self, session):
-        previous = self.session
-        self.session = session
+    async def switch_session(self, session):
+        """Take ownership of the open session, releasing its lock on failure."""
         try:
-            self._configure_session()
-            self._bind_session_config()
-        except BaseException:
-            self.session = previous
-            session.close()
-            self._configure_session()
-            raise
-        previous.close()
-
-    async def change_config(self, config):
-        """Initialize a replacement before committing any session/connection change."""
-        if self._running or self._checkpoint_task is not None:
-            raise ValueError('Wait for the active task before changing its connection')
-        candidate = Provider(config)
-        previous_config, previous_provider = self.config, self.provider
-        try:
-            await candidate.initialize()
-            self.config, self.provider = config, candidate
-            self._configure_session()
-            self._bind_session_config()
-        except BaseException:
-            self.config, self.provider = previous_config, previous_provider
-            await candidate.close()
-            self._configure_session()
-            raise
-        if hasattr(previous_provider, 'close'):
-            await previous_provider.close()
-
-    async def switch_session(self, session, config=None):
-        if self._running or self._checkpoint_task is not None:
-            session.close()
-            raise ValueError('Wait for the active task before switching sessions')
-        selected = restore_session_config(config or self.config, session)
-        previous_config, previous_provider = self.config, self.provider
-        candidate = None
-        try:
-            if connection_snapshot(selected) != connection_snapshot(self.config) or selected.api_key != self.config.api_key:
-                candidate = Provider(selected)
-                await candidate.initialize()
-                self.provider = candidate
-            self.config = selected
-            self.change_session(session)
-        except BaseException:
-            self.config, self.provider = previous_config, previous_provider
-            if not session._file.closed:
+            config = restore_session_config(new_session_config(self.config), session)
+            await self.change_config(config, session=session)
+        finally:
+            if session is not self.session:
                 session.close()
-            if candidate:
-                await candidate.close()
+
+    async def change_config(self, config, *, session=None):
+        """Prepare the provider before switching, then commit the session and settings together."""
+        if self._running or self._checkpoint_task is not None:
+            raise ValueError("Wait for the active task before changing sessions or connections")
+
+        previous = self.session, self.config, self.provider
+        old_session, old_config, old_provider = previous
+        provider = old_provider
+        if (session is None or connection_snapshot(config) != connection_snapshot(old_config)
+                or config.api_key != old_config.api_key):
+            provider = Provider(config)
+            try:
+                await provider.initialize()
+            except BaseException:
+                await provider.close()
+                raise
+
+        self.session, self.config, self.provider = session or old_session, config, provider
+        try:
+            self._configure_session()
+            self._bind_session_config()
+        except BaseException:
+            self.session, self.config, self.provider = previous
+            if provider is not old_provider:
+                await provider.close()
             self._configure_session()
             raise
-        if candidate and hasattr(previous_provider, 'close'):
-            await previous_provider.close()
+
+        if old_session is not self.session:
+            old_session.close()
+        if provider is not old_provider and hasattr(old_provider, "close"):
+            await old_provider.close()
 
     def refresh(self):
         # Stage all three reads so a bad MCP configuration cannot leave a mixed prompt.
@@ -533,22 +525,21 @@ class Agent:
             snapshot["skipped"].extend(external["skipped"])
             return snapshot
 
-        try:
+        # Best-effort summaries must never prevent or repeat command execution.
+        capture_errors = (OSError, ValueError, subprocess.SubprocessError)
+        with suppress(*capture_errors):
             before = await asyncio.to_thread(capture_command)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass  # Change summaries must never prevent command execution.
         result = await self.shell.execute(arguments)
         if before is None:
             return {**result, "file_changes_unavailable": True}
-        if before is not None:
-            try:
-                after = await asyncio.to_thread(capture_command)
-                changes = await asyncio.to_thread(review.file_changes, before, after,
-                                                 self.session.state_dir / "sessions" / self.session.id / "diffs")
-                if changes:
-                    result = {**result, "file_changes": changes}
-            except (OSError, ValueError, subprocess.SubprocessError):
-                result = {**result, "file_changes_unavailable": True}
+        try:
+            after = await asyncio.to_thread(capture_command)
+            directory = self.session.state_dir / "sessions" / self.session.id / "diffs"
+            changes = await asyncio.to_thread(review.file_changes, before, after, directory)
+        except capture_errors:
+            return {**result, "file_changes_unavailable": True}
+        if changes:
+            return {**result, "file_changes": changes}
         return result
 
     async def compact(self, strategy=None):

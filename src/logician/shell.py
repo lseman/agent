@@ -9,7 +9,7 @@ import signal
 import tempfile
 from pathlib import Path
 
-from .background import ACTIVE, BackgroundJobs
+from .background import ACTIVE, BackgroundJobs, signal_group
 
 OUTPUT_LIMIT = 16 * 1024
 
@@ -77,20 +77,14 @@ class Shell:
         return BackgroundJobs(self.output_dir / "jobs")
 
     async def _terminate(self, process):
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        signal_group(process.pid, signal.SIGTERM)
         try:
             # Let shell clients close their transports and child servers first.
             await asyncio.wait_for(process.wait(), 5)
         except TimeoutError:
             pass
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_group(process.pid, signal.SIGKILL)
             await process.wait()
 
     async def _stop(self, process):

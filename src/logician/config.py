@@ -286,18 +286,27 @@ class Config:
             data = settings.update(DEFAULTS, initialize=True)
         connection = getattr(args, 'connection', None) or data.get('active_connection')
         data = connection_data(data, connection)
-        model = args.model or (os.getenv("LOGICIAN_MODEL") if not connection else None) or data.get("model", DEFAULTS["model"])
-        base_url = args.base_url or (os.getenv("OPENAI_BASE_URL") if not connection else None) or data.get("base_url", DEFAULTS["base_url"])
-        max_turns = args.max_turns if args.max_turns is not None else data.get("max_turns", 100)
-        context_window = args.context_window if args.context_window is not None else data.get("context_window")
-        theme = getattr(args, "theme", None) or data.get("theme", "auto")
-        effort = getattr(args, "effort", None) or data.get("reasoning_effort")
-        timeout = getattr(args, "bash_timeout", None)
-        timeout = timeout if timeout is not None else data.get("bash_timeout_s", 120)
-        validate({"model": model, "base_url": base_url, "max_turns": max_turns,
-                  "context_window": context_window, "theme": theme,
-                  "reasoning_effort": effort, "bash_timeout_s": timeout})
-        mcp_config = Path(args.mcp_config).expanduser().resolve() if args.mcp_config else None
+        options = {key: data.get(key, default) for key, default in DEFAULTS.items()}
+        options.update(context_window=data.get("context_window"), context_mode=data.get("context_mode"))
+        configured_url = options["base_url"]
+        if not connection:
+            options["model"] = os.getenv("LOGICIAN_MODEL") or options["model"]
+            options["base_url"] = os.getenv("OPENAI_BASE_URL") or configured_url
+
+        # None means omitted. Keep explicit zero values for validation.
+        for key in ("model", "base_url", "max_turns", "theme", "context_window", "context_mode"):
+            override = getattr(args, key, None)
+            if override is not None and override != "":
+                options[key] = override
+        options["reasoning_effort"] = getattr(args, "effort", None) or data.get("reasoning_effort")
+        if (timeout := getattr(args, "bash_timeout", None)) is not None:
+            options["bash_timeout_s"] = timeout
+        if (disabled := getattr(args, "no_checkpoints", None)) is not None:
+            options["checkpoints"] = not disabled
+        validate(options)
+
+        mcp_path = getattr(args, "mcp_config", None)
+        mcp_config = Path(mcp_path).expanduser().resolve() if mcp_path else None
         if mcp_config is not None and not mcp_config.is_file():
             raise ValueError(f"MCP configuration not found: {mcp_config}")
         if mcp_config is None:
@@ -305,26 +314,22 @@ class Config:
                 mcp_config = config_path
             elif (state_dir / "mcp.json").is_file():
                 mcp_config = state_dir / "mcp.json"
-        no_skills = args.no_skills if args.no_skills is not None else data.get("no_skills", False)
-        if args.skills_dir and args.no_skills is None:
-            no_skills = False
-        skills_dir = args.skills_dir or data.get("skills_dir") or str(Path.home() / ".agents/skills")
-        checkpoints = (not args.no_checkpoints) if args.no_checkpoints is not None else data.get("checkpoints", True)
-        env = data.get("api_key_env")
-        if base_url.rstrip("/") != data.get("base_url", DEFAULTS["base_url"]).rstrip("/"):
-            env = None
-        return cls(model, base_url, credential(base_url, env),
-                   workspace, state_dir, max_turns, mcp_config,
-                   None if no_skills else Path(skills_dir).expanduser().resolve(), context_window,
-                   checkpoints, config_path, theme, timeout, effort, data.get("show_thinking", True),
-                   auto_compact=data.get("auto_compact", True),
-                   compaction_strategy=data.get("compaction_strategy", "summary"),
-                   snapcompact_shape=data.get("snapcompact_shape", "auto"),
-                   snapcompact_frame_size=data.get("snapcompact_frame_size", 1568),
-                   request_max_retries=data.get("request_max_retries", 2),
-                   retry_budget_s=data.get("retry_budget_s", 30),
-                   stream_idle_timeout_s=data.get("stream_idle_timeout_s", 120),
-                   trace_requests=data.get("trace_requests", False),
-                   trace_max_bytes=data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"]),
-                   connection=connection, api_key_env=env,
-                   context_mode=getattr(args, 'context_mode', None) or data.get('context_mode'))
+        skills_path = getattr(args, "skills_dir", None)
+        no_skills = getattr(args, "no_skills", None)
+        if no_skills is None:
+            no_skills = not skills_path and data.get("no_skills", False)
+        skills_path = skills_path or data.get("skills_dir") or Path.home() / ".agents/skills"
+
+        url = options["base_url"]
+        env = data.get("api_key_env") if url.rstrip("/") == configured_url.rstrip("/") else None
+        return cls(
+            **options,
+            workspace=workspace,
+            state_dir=state_dir,
+            config_path=config_path,
+            mcp_config=mcp_config,
+            skills_dir=None if no_skills else Path(skills_path).expanduser().resolve(),
+            connection=connection,
+            api_key_env=env,
+            api_key=credential(url, env),
+        )
