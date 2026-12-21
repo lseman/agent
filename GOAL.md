@@ -87,14 +87,19 @@ pending messages, or conversation history. Exercise interruption and resume.
   rendering profiles before recommending bitmap archives for everyday use.
 - [x] Implement a native MCP tools client for stdio and Streamable HTTP, following
   the user's request. Keep the SDK only for independent development tests.
-- [ ] Compare the current shell, context, prompt, and metering behavior with
-  FreeHand; record concrete gaps before changing architecture.
+- [x] Compare the current shell, context, prompt, and metering behavior with
+  FreeHand; record concrete gaps before changing architecture. See
+  [the source review and proposed increments](docs/freehand-review.md).
 - [ ] Audit cancellation, command timeouts, process cleanup, tool result pairing,
   interrupted streams, and session recovery.
 - [ ] Verify context editing and compaction preserve the current objective,
   constraints, recent work, and complete tool exchanges.
 - [ ] Keep usage honest: distinguish measured values, estimates, and unavailable
   information. Preserve stable text and JSONL behavior.
+- [x] Add a repeatable coding-task evaluation runner with fresh workspaces, fixed
+  settings, independent graders, repeated trials, and saved metrics. See
+  [the evaluation guide](docs/coding-evaluations.md). Offline verification is separate
+  from live model task-quality evidence.
 - [ ] Evaluate prompt or context-policy changes on repeatable coding tasks using
   the same model and settings; record success, failures, requests, tokens, and
   elapsed time. Retain changes based on evidence.

@@ -5,6 +5,7 @@ import copy
 import json
 import subprocess
 import time
+from contextlib import asynccontextmanager
 
 import httpx2
 
@@ -15,9 +16,10 @@ from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
 from .provider import RequestError
 from .review import Review
-from .shell import TOOL
+from .shell import tool_schema
 from .skills import catalog, discover, prepare_prompt
 from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
+from .trace import Trace, endpoint_url
 
 PROMPT = """You are Logician, a coding agent working in {workspace}. Use bash to complete the task.
 Inspect relevant code before editing and preserve unrelated user changes.
@@ -44,13 +46,36 @@ class Agent:
         self.session = session
         self.provider = provider
         self.shell = shell
-        self.emit = emit
+        self._emit_output = emit
+        self.trace = None
         self.ask = AskUser()
         self.review = None
+        self._checkpoint_task = None
         self.before_step = lambda: False
         self._configure_session()
 
+    def emit(self, event, **data):
+        if self.trace and event in {"tool_start", "tool_result", "context_changed", "context_compacted",
+                                     "context_rejected", "turn", "done"}:
+            details = dict(data)
+            if event in {"context_changed", "context_compacted", "context_rejected"}:
+                details["active_context"] = self.messages()
+            self.trace.record("event", event=event, data=details)
+        self._emit_output(event, **data)
+
     def _configure_session(self):
+        self.trace = (Trace(self.session.state_dir / "traces" / (self.session.id + ".jsonl"),
+                            secrets=(getattr(self.config, "api_key", ""),),
+                            limit=getattr(self.config, "trace_max_bytes", 32 * 1024 * 1024),
+                            emit=self._emit_output)
+                      if getattr(self.config, "trace_requests", False) else None)
+        self.provider.trace = self.trace
+        if self.trace:
+            fields = ("model", "reasoning_effort", "context_window", "max_turns", "checkpoints",
+                      "bash_timeout_s", "auto_compact", "compaction_strategy")
+            settings = {field: getattr(self.config, field, None) for field in fields}
+            settings["base_url"] = endpoint_url(getattr(self.config, "base_url", ""))
+            self.trace.record("session", session_id=self.session.id, settings=settings)
         if hasattr(self.shell, "output_dir") and getattr(self.config, "state_dir", None):
             self.shell.output_dir = self.config.state_dir / "sessions" / self.session.id / "outputs"
         if hasattr(self.provider, "metrics"):
@@ -115,7 +140,9 @@ class Agent:
         return [{"role": "system", "content": self.system}, *self.session.messages]
 
     def _tools(self):
-        return [TOOL, ASK_TOOL] if self.ask.handler is not None else [TOOL]
+        interactive = self.ask.handler is not None
+        shell = tool_schema(interactive=interactive)
+        return [shell, ASK_TOOL] if interactive else [shell]
 
     def _context_size(self):
         messages = self.session.messages
@@ -218,6 +245,8 @@ class Agent:
         if self.session.context_dirty():
             raise ValueError("Context edited during bitmap rendering; context was preserved")
         self.session.compact_message(replacement, keep)
+        if self.trace:
+            self.trace.record("context", action="snapcompact", active_context=self.messages())
         self._usage = None
         return {"strategy": "snapcompact", "changed": True,
                 "frames": sum(image["name"].startswith(FRAME_NAME) for image in replacement["images"])}
@@ -247,18 +276,63 @@ class Agent:
                 self.emit("image_attached", **image)
         self.session.append([message])
 
+    @asynccontextmanager
+    async def checkpoint(self, title):
+        review = self.review
+        if review is None:
+            yield
+            return
+        if self._checkpoint_task is not None:
+            raise RuntimeError("A file checkpoint is already active")
+
+        async def start():
+            began = time.monotonic()
+            checkpoint = await asyncio.to_thread(review.start, title)
+            if self.trace:
+                self.trace.record("checkpoint", phase="start", elapsed_seconds=time.monotonic() - began)
+            return checkpoint
+
+        self._checkpoint_task = asyncio.create_task(start())
+        try:
+            yield
+        finally:
+            async def finish():
+                # A cancelled coroutine cannot stop a filesystem worker. Drain it before
+                # finishing the snapshot or allowing another task/session to start.
+                checkpoint = await self._checkpoint_task
+                began = time.monotonic()
+                await asyncio.to_thread(review.finish, checkpoint)
+                if self.trace:
+                    self.trace.record("checkpoint", phase="finish", elapsed_seconds=time.monotonic() - began)
+
+            cleanup = asyncio.create_task(finish())
+            cancelled = False
+            try:
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        cancelled = True
+                cleanup.result()
+                if cancelled:
+                    raise asyncio.CancelledError
+            finally:
+                self._checkpoint_task = None
+
+    async def _wait_checkpoint(self):
+        if self._checkpoint_task is not None:
+            await asyncio.shield(self._checkpoint_task)
+
     async def run(self, prompt, *, images=()):
         self._adopt_context()
         self.add_input(prompt, images=images)
-        checkpoint = self.review.start(prompt.rsplit("User request:\n", 1)[-1]) if self.review else None
-        try:
-            await self._run()
-        except asyncio.CancelledError:
-            await self.shell.close()
-            raise
-        finally:
-            if self.review:
-                self.review.finish(checkpoint)
+        async with self.checkpoint(prompt.rsplit("User request:\n", 1)[-1]):
+            try:
+                turns = await self._run()
+            except asyncio.CancelledError:
+                await self.shell.close()
+                raise
+        self.emit("done", session_id=self.session.id, turns=turns)
 
     async def _run(self):
         started = time.monotonic()
@@ -308,6 +382,8 @@ class Agent:
             transaction = [message]
             asked = False
             try:
+                if calls:
+                    await self._wait_checkpoint()
                 for call in calls:
                     try:
                         if asked:
@@ -346,11 +422,11 @@ class Agent:
                       context_characters=len(json.dumps(self.messages())),
                       **getattr(self.provider, "metrics", {}))
             if not calls and not self.before_step():
-                self.emit("done", session_id=self.session.id, turns=turn)
-                return
+                return turn
         raise RuntimeError(f"Stopped after {self.config.max_turns} model turns; session saved")
 
     async def _execute_bash(self, arguments):
+        await self._wait_checkpoint()
         review = self.review
         if (review is None or not review.available or not isinstance(arguments, dict)
                 or "command" not in arguments or arguments.get("background")):
@@ -402,6 +478,8 @@ class Agent:
         check_budget([self.messages()[0], replacement], self._tools(),
                      getattr(self.provider, "context_limit", None))
         self.session.compact(summary)
+        if self.trace:
+            self.trace.record("context", action="summary", active_context=self.messages())
         self._usage = None
         return {"strategy": "summary", "changed": True}
 

@@ -3,7 +3,10 @@
 import re
 
 from prompt_toolkit.utils import get_cwidth
+from rich.cells import chop_cells
 from rich.text import Text
+
+from .themes import resolve
 
 
 def edit_label(change, width):
@@ -22,7 +25,7 @@ def edit_label(change, width):
     return label
 
 
-def diff_preview(diff, width, *, limit=8):
+def _diff_rows(diff):
     """Use old line numbers for removals and new line numbers for other rows."""
     rows = []
     old = new = 0
@@ -53,19 +56,46 @@ def diff_preview(diff, width, *, limit=8):
             new += 1
         else:
             rows.append(("", "", line, "dim"))
+    return rows
+
+
+def diff_preview(diff, width, *, limit=8, theme="dark"):
+    """Prioritize changes in compact previews; expand context and wrap full lines."""
+    rows = _diff_rows(diff)
+    width = max(1, width)
     gutter = max((len(row[0]) for row in rows), default=1)
-    visible = rows if limit is None else rows[:limit]
+    changes = [row for row in rows if row[1] in {"+", "-"}]
+    candidates = changes or rows
+    visible = rows if limit is None else candidates[:limit]
+    light = resolve(theme) == "light"
+    colors = {"+": "#14532d on #dcfce7" if light else "#b7e4c7 on #203c2b",
+              "-": "#881337 on #ffe4e6" if light else "#f2b8bd on #49272b"}
     result = Text()
-    for index, (number, marker, content, style) in enumerate(visible):
-        if index:
-            result.append("\n")
-        row = Text(f"  {number:>{gutter}} ")
-        row.append(marker)
-        row.append(content.expandtabs(4))
-        row.truncate(width, overflow="ellipsis")
-        row.append(" " * max(0, width - get_cwidth(row.plain)))
-        row.stylize(style)
-        result.append_text(row)
-    if limit is not None and len(rows) > limit:
-        result.append(f"\n    … {len(rows) - limit} more lines", style="dim")
+    for number, marker, content, style in visible:
+        prefix = f"  {number:>{gutter}} {marker}"
+        content = content.expandtabs(4)
+        available = width - get_cwidth(prefix)
+        if limit is None and available >= 2:
+            segments = chop_cells(content, available) or [""]
+        else:
+            segments = [content]
+        for index, segment in enumerate(segments):
+            if result:
+                result.append("\n")
+            row = Text(prefix if index == 0 else " " * get_cwidth(prefix))
+            row.append(segment)
+            row.truncate(width, overflow="ellipsis")
+            row.append(" " * max(0, width - get_cwidth(row.plain)))
+            row.stylize(colors.get(marker, style))
+            result.append_text(row)
+    if limit is not None:
+        hidden = len(candidates) - len(visible)
+        context = sum(row[1] == " " for row in rows) if changes else 0
+        notices = []
+        if hidden:
+            notices.append(f"{hidden} more lines")
+        if context:
+            notices.append(f"{context} context lines hidden")
+        if notices:
+            result.append("\n    … " + " · ".join(notices), style="dim")
     return result

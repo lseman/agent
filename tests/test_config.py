@@ -132,3 +132,20 @@ def test_default_config_uses_dot_config_and_migrates_without_overwriting(tmp_pat
     Settings(config.config_path).update({"model": "new"})
     old.update({"model": "old"})
     assert Config.load(parser().parse_args(["--state-dir", str(state)])).model == "new"
+
+
+def test_trace_settings_are_opt_in_and_limits_are_validated(tmp_path):
+    import pytest
+
+    from logician.config import Settings
+
+    args = parser().parse_args(['--state-dir', str(tmp_path), '--workspace', str(tmp_path)])
+    assert not Config.load(args).trace_requests
+    settings = Settings(Config.load(args).config_path)
+    settings.update({'trace_requests': True, 'trace_max_bytes': 65536})
+    config = Config.load(args)
+    assert config.trace_requests and config.trace_max_bytes == 65536
+    for bad in ({'trace_requests': 'true'}, {'trace_max_bytes': True}, {'trace_max_bytes': 1024},
+                {'trace_max_bytes': 2 ** 31}):
+        with pytest.raises(ValueError):
+            settings.update(bad)

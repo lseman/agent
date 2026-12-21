@@ -28,7 +28,7 @@ class Review:
         self.directory = state_dir / "checkpoints" / "workspaces" / key
         self.legacy_directory = state_dir / "checkpoints" / session_id
         self.objects = state_dir / "checkpoints" / "objects"
-        self.excluded = [state_dir / name for name in ("sessions", "checkpoints", "mcp-logs", "attachments")]
+        self.excluded = [state_dir / name for name in ("sessions", "checkpoints", "mcp-logs", "attachments", "traces")]
         self.excluded.extend(state_dir / name for name in ("input-history", "config.json", "config.json.lock", "mcp.json"))
         for path in exclude:
             if path:

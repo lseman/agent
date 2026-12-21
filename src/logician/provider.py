@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -61,6 +62,9 @@ class Provider:
         self.reasoning_effort = getattr(config, "reasoning_effort", None)
         self.context_limit = getattr(config, "context_window", None)
         self.metrics = {}
+        self.trace = None
+        self._trace_request = None
+        self._trace_started = 0
         self.image_store = ImageStore(config.state_dir) if getattr(config, "state_dir", None) else None
 
     async def models(self):
@@ -103,6 +107,12 @@ class Provider:
         # Once streaming starts, never replay a request that may already have produced tool calls.
         waited = 0
         for attempt in range(self.request_max_retries + 1):
+            self._trace_started = time.monotonic()
+            if self.trace:
+                self._trace_request = self.trace.request(payload, endpoint=self.url, settings={
+                    "attempt": attempt + 1, "request_max_retries": self.request_max_retries,
+                    "retry_budget_s": self.retry_budget_s, "stream_idle_timeout_s": self.stream_idle_timeout_s,
+                })
             emit("connection", state="connecting", attempt=attempt + 1,
                  max_attempts=self.request_max_retries + 1)
             request = self.client.build_request("POST", self.url, json=payload)
@@ -115,6 +125,7 @@ class Provider:
                         "Check base_url, your connection, and whether the server is running; then try again.",
                         request=request,
                     ) from error
+                self._finish_trace(status="connection_error", error_type=type(error).__name__)
                 waited = await self._retry(emit, attempt, waited, 0.5 * (attempt + 1), "Connection failed")
                 continue
             except httpx2.TimeoutException as error:
@@ -125,6 +136,7 @@ class Provider:
             if response.status_code in {429, 500, 502, 503, 504} and attempt < self.request_max_retries:
                 delay = retry_delay(response.headers.get("retry-after"), 0.5 * (attempt + 1))
                 reason = f"Model HTTP {response.status_code}"
+                self._finish_trace(status="http_error", http_status=response.status_code)
                 await response.aclose()
                 waited = await self._retry(emit, attempt, waited, delay, reason)
                 continue
@@ -184,7 +196,36 @@ class Provider:
         finally:
             await iterator.aclose()
 
+    def _finish_trace(self, *, status, **data):
+        if self.trace:
+            self.trace.finish(self._trace_request, status=status,
+                              elapsed_seconds=time.monotonic() - self._trace_started, **data)
+
     async def complete(self, messages, tools, emit):
+        self._trace_request = None
+        partial = {}
+
+        def observed(event, **data):
+            if self.trace and event in {"text", "reasoning"}:
+                partial[event] = (partial.get(event, "") + data.get("text", ""))[-32768:]
+            if self.trace and event in {"connection", "usage"}:
+                self.trace.record("event", request_id=self._trace_request, event=event, data=data)
+            emit(event, **data)
+
+        try:
+            message = await self._complete(messages, tools, observed)
+        except asyncio.CancelledError:
+            self._finish_trace(status="cancelled", partial_output=partial)
+            raise
+        except Exception as error:
+            self._finish_trace(status="error", error_type=type(error).__name__,
+                               http_status=getattr(error, "status", None), error=str(error)[:4096],
+                               partial_output=partial)
+            raise
+        self._finish_trace(status="ok", message=message, metrics=self.metrics)
+        return message
+
+    async def _complete(self, messages, tools, emit):
         self.metrics = {"context_limit": self.context_limit, "cached_tokens": None}
         check_budget(messages, tools, self.context_limit)
         if any(message.get("images") for message in messages):

@@ -12,6 +12,7 @@ DEFAULTS = {
     "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
     "base_url": "http://100.102.123.74:8080/v1",
     "theme": "auto", "max_turns": 100, "checkpoints": True,
+    "trace_requests": False, "trace_max_bytes": 32 * 1024 * 1024,
     "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
     "compaction_strategy": "summary",
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
@@ -43,9 +44,12 @@ def validate(data):
         value = data.get(key, DEFAULTS[key])
         if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= 86400:
             raise ValueError(f"{key} must be a finite number from {minimum} to 86400")
-    for key in ("checkpoints", "show_thinking", "auto_compact", "no_skills"):
+    for key in ("checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
+    trace_limit = data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"])
+    if type(trace_limit) is not int or not 65536 <= trace_limit <= 1024 * 1024 * 1024:
+        raise ValueError("trace_max_bytes must be an integer from 65536 to 1073741824")
     if data.get("theme", "auto") not in ("auto", "dark", "light"):
         raise ValueError("theme must be auto, dark or light")
     if data.get("reasoning_effort") not in (None, *EFFORTS):
@@ -145,6 +149,8 @@ class Config:
     request_max_retries: int = 2
     retry_budget_s: float = 30
     stream_idle_timeout_s: float = 120
+    trace_requests: bool = False
+    trace_max_bytes: int = 32 * 1024 * 1024
 
     @classmethod
     def load(cls, args):
@@ -191,4 +197,6 @@ class Config:
                    snapcompact_frame_size=data.get("snapcompact_frame_size", 1568),
                    request_max_retries=data.get("request_max_retries", 2),
                    retry_budget_s=data.get("retry_budget_s", 30),
-                   stream_idle_timeout_s=data.get("stream_idle_timeout_s", 120))
+                   stream_idle_timeout_s=data.get("stream_idle_timeout_s", 120),
+                   trace_requests=data.get("trace_requests", False),
+                   trace_max_bytes=data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"]))

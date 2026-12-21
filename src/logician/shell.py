@@ -2,6 +2,7 @@
 
 import asyncio
 import codecs
+import copy
 import json
 import os
 import signal
@@ -39,6 +40,25 @@ TOOL = {
         },
     },
 }
+
+
+def tool_schema(*, interactive=False):
+    if not interactive:
+        return TOOL
+    tool = copy.deepcopy(TOOL)
+    tool["function"]["parameters"]["properties"]["description"] = {
+        "type": "string", "maxLength": 200,
+        "description": "Optional brief title describing the command's purpose in the user's language, "
+                       "such as 'Run parser tests'. This title is only for display.",
+    }
+    return tool
+
+
+def command_description(arguments):
+    value = arguments.get("description") if isinstance(arguments, dict) else None
+    if not isinstance(value, str):
+        return None
+    return " ".join("".join(c for c in value if c.isprintable() or c.isspace()).split())[:200] or None
 
 
 class Shell:
@@ -81,10 +101,14 @@ class Shell:
     async def execute(self, arguments):
         if not isinstance(arguments, dict):
             raise ValueError("bash arguments must be an object")  # noqa: TRY004
-        if set(arguments) - {"command", "timeout_s", "background", "action", "job_id"}:
+        if "description" in arguments:
+            title = arguments["description"]
+            if not isinstance(title, str) or not title.strip() or len(title) > 200:
+                raise ValueError("description must be nonempty text of at most 200 characters")
+        if set(arguments) - {"command", "description", "timeout_s", "background", "action", "job_id"}:
             raise ValueError("Unsupported bash argument")
         if "action" in arguments:
-            if set(arguments) - {"action", "job_id"}:
+            if set(arguments) - {"action", "job_id", "description"}:
                 raise ValueError("Job actions cannot include a command or execution options")
             action = arguments["action"]
             if action not in ("list", "status", "logs", "stop"):

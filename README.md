@@ -233,7 +233,10 @@ The interactive interface supports `/help`, `/context`, `/compact`,
 Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
 With checkpoints enabled, foreground Bash commands also show **Edited**, **Added**,
 or **Deleted** file rows with added/removed line counts. These remain visible when
-tool output is folded; click a file row to inspect its saved diff. They survive
+tool output is folded. Compact previews show changed lines first and fold unchanged
+context. When more content is available, click **Show details** (or the file row) to
+reveal context and wrap long lines. Complete short previews have no expansion control.
+Diff colors follow the selected light or dark theme. These previews survive
 session resume. Detection compares the actual workspace immediately before and
 after the command, including failed commands, and follows checkpoint ignore rules
 and size limits. External file and directory paths written explicitly in the command
@@ -244,8 +247,11 @@ concurrent edits can be included in the observed delta. Diff previews show up to
 64 KiB, with the full diff retained in the session's `diffs` directory.
 Click the summary to reveal a list, then click any tool to expand or collapse its
 arguments and output independently. Each group remembers its own expanded tools.
-Active commands stay visible until they finish; successful commands then fold
-into the summary. Failed and interrupted commands keep their details visible.
+Collapsed groups stay compact during execution. When you scroll back to read, the
+viewport stays anchored while output arrives or earlier tools expand; Ctrl+End
+resumes following new output.
+Expand a group to inspect active commands. Failed and interrupted commands keep
+their details visible even when the group is collapsed.
 **Ctrl+O** or `/tools` remains a shortcut to switch earlier
 and future command groups between compact and expanded; `/tools hide` and `/tools show`
 hide or restore them. `/thinking` toggles thinking throughout the retained
@@ -266,8 +272,12 @@ Use a container or restricted account when isolation is needed. The workspace's
 root `AGENTS.md` is included in the prompt. Home skills are discovered as described
 below. There are no approval prompts.
 
-The model sees one tool: `bash(command, timeout_s=120)`. Commands return their
-exit code and output. `timeout_s` accepts 1–86,400 seconds; timeouts and cancellation
+The model sees one execution tool: `bash(command, timeout_s=120)`. Interactive calls
+also accept an optional `description` (up to 200 characters), such as “Run parser
+tests”. Descriptions appear in expanded steps and the activity footer, remain
+visible between requests, and never become shell code. Older calls without a
+description keep their command labels. Headless requests keep the existing schema.
+Commands return their exit code and output. `timeout_s` accepts 1–86,400 seconds; timeouts and cancellation
 terminate the process group, allowing up to five seconds for clients to clean up
 before force-killing survivors. Commands start in the workspace and do not share
 shell state. Each result contains a bounded 16 KiB preview (beginning and end for larger output)
@@ -483,6 +493,66 @@ actual bytes. Remote URLs are not fetched automatically. The server must support
 vision with its multimodal projector loaded; the configured llama.cpp endpoint
 has been verified with real image input.
 
+## Coding-task evaluations
+
+Use the normal headless agent on fresh, repeatable coding fixtures, with independent
+checks of the resulting code:
+
+```bash
+logician eval list
+logician eval run --model MODEL_ID --base-url http://localhost:8080/v1 \
+  --task bug-fix --trials 1 --output outputs/evaluations/baseline
+logician eval compare outputs/evaluations/baseline outputs/evaluations/candidate
+```
+
+Only `run` calls a model. The pack covers bug fixes, multi-file features, unfamiliar
+code navigation, seeded continuation, and interruption/resume. It saves settings,
+source identity, sessions, per-trial outcomes, timing, and reported usage. Personal
+Logician settings, skills and MCP servers are excluded. See the
+[evaluation guide](docs/coding-evaluations.md) for full runs, budgets, artifacts,
+comparison rules, and offline verification.
+
+## Optional request diagnostics
+
+Set these keys in `config.json` before starting or resuming a session:
+
+```json
+{
+  "trace_requests": true,
+  "trace_max_bytes": 33554432
+}
+```
+
+Tracing is off by default. Each enabled session appends to
+`<state-dir>/traces/<session-id>.jsonl`, separate from editable context and excluded
+from file checkpoints. Records include the effective request payload, endpoint and
+retry settings, normalized model responses, reported usage, retry events, context
+changes, tool observations, and checkpoint timings. Failed or cancelled streams
+retain up to the last 32,768 characters of text and reasoning separately.
+
+Authentication headers are not recorded. The configured API key, structured
+credential fields and Bearer/Basic values are redacted; inline image data is
+omitted. Endpoint credentials and query parameters are removed. Traces still
+contain task text, code and tool output: redaction cannot identify every secret in
+arbitrary text. Keep them private and review them before sharing. Trace files use
+mode 0600 and newly created trace directories use 0700.
+
+The default limit is 32 MiB per session, including resumed runs; `trace_max_bytes`
+accepts 64 KiB–1 GiB. Records over 4 MiB are replaced by an explicit omission record.
+At the session limit or on a write error, tracing stops with a warning while the
+agent continues. A resumed writer discards a torn final append. Traces are retained
+until explicitly removed; `logician gc` only cleans shell logs.
+
+```bash
+logician trace inspect /path/to/state/traces/SESSION_ID.jsonl
+logician trace replay /path/to/state/traces/SESSION_ID.jsonl
+```
+
+Inspect reports counts, incomplete requests and omitted records. Replay emits the
+sanitized recorded timeline as JSONL. Both commands work offline: they do not send
+model requests, execute recorded commands, or modify the workspace. Replay is a
+diagnostic playback, not a new agent run or byte-exact recovery of redacted payloads.
+
 ## Change review and undo
 
 ```text
@@ -494,7 +564,10 @@ has been verified with real image input.
 ```
 
 Workspaces are checkpointed before and after each task, including ordinary folders
-without a Git repository. Git must be installed for snapshots. A private repository
+without a Git repository. The initial snapshot runs in a worker alongside the first
+model request; no tool executes until that snapshot succeeds. Final snapshots also
+run off the UI thread, and task completion is reported after they finish. Cancellation
+drains checkpoint workers before the next task or session can start. Git must be installed for snapshots. A private repository
 provides Git ignore handling in ordinary folders; it never creates `.git` in your
 workspace. Existing repositories and their indexes are never modified. Dirty files already present at task start are the baseline. Undo checks
 every affected file against its completed checkpoint before restoring anything;

@@ -95,20 +95,19 @@ class UserCommands:
         command = text[2 if private else 1:].strip()
         if not command:
             raise ValueError("Usage: !command (share with next message), or !!command (private)")
-        checkpoint = self.agent.review.start("User shell: " + command) if self.agent.review else None
-        self.display.emit("tool_start", call_id="user-shell", name="bash",
-                          arguments=json.dumps({"command": command}))
-        try:
-            result = await self.agent._execute_bash({"command": command})
-            self.display.emit("tool_result", result=result)
-            if not private:
-                self.shared_shell.append("$ " + command + "\n" + json.dumps(result, ensure_ascii=False))
-            self.display.console.print("Output stays private." if private else "Output will be shared with your next message.",
-                                       style="dim")
-        finally:
-            if self.agent.review:
-                self.agent.review.finish(checkpoint)
-            self.display.state = "ready"
+        async with self.agent.checkpoint("User shell: " + command):
+            await self.agent._wait_checkpoint()
+            self.display.emit("tool_start", call_id="user-shell", name="bash",
+                              arguments=json.dumps({"command": command}))
+            try:
+                result = await self.agent._execute_bash({"command": command})
+                self.display.emit("tool_result", result=result)
+                if not private:
+                    self.shared_shell.append("$ " + command + "\n" + json.dumps(result, ensure_ascii=False))
+                self.display.console.print("Output stays private." if private else "Output will be shared with your next message.",
+                                           style="dim")
+            finally:
+                self.display.state = "ready"
 
     async def execute(self, text):
         if text.startswith("!"):

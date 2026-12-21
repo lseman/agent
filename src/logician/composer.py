@@ -1,6 +1,7 @@
 """A small multiline composer with persistent history and slash completion."""
 
 import asyncio
+import difflib
 import io
 import re
 import time
@@ -63,7 +64,7 @@ def fit_label(text, width):
 
 
 def status_bar(state, model, context, input_tokens, output_tokens, elapsed, width=None, *,
-               context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None):
+               context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None, activity=None):
     """Measured request context when available; secondary details yield on narrow terminals."""
     width = max(0, (width if width is not None else get_app().output.get_size().columns) - 1)
     base, separator, suffix = state.partition(" · ")
@@ -103,6 +104,7 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
             group.extend(detail)
             available -= cells(detail)
 
+    add_detail(left, fit_label(activity, min(36, max(0, available - 5))) if activity else "")
     add_detail(left, name)
     if context_limit and context_tokens is not None:
         percent = max(0, round(100 * context_tokens / context_limit))
@@ -216,8 +218,11 @@ class TerminalScreen:
         self.live_full = None
         self.live_kind = "reply"
         self.scroll_offset = 0
+        self._reading_top = None
         self._cache_key = None
         self._rendered = ""
+        self._plain_lines = [""]
+        self.theme = theme
         self._fragments = []
         self._keep_view = False
         self._modal = None
@@ -322,7 +327,9 @@ class TerminalScreen:
         self.output = Window(
             FormattedTextControl(
                 self._content, show_cursor=False,
-                get_cursor_position=lambda: Point(0, max(0, self._rows - 1 - self.scroll_offset)),
+                get_cursor_position=lambda: Point(
+                    0, self._reading_top if self.scroll_offset and self._reading_top is not None
+                    else max(0, self._rows - 1 - self.scroll_offset)),
             ), wrap_lines=True, always_hide_cursor=True,
         )
         self.footer = Window(
@@ -418,9 +425,13 @@ class TerminalScreen:
             height = info.window_height if info else 1
             limit = max(0, self._rows - height)
             self.scroll_offset = min(limit, max(0, self.scroll_offset + lines))
-            # Anchor the virtual cursor at the bottom of the viewport. Otherwise
-            # small movements inside the current window leave the text stationary.
-            self.output.vertical_scroll = 0
+            if self.scroll_offset and info:
+                top = self._reading_top if self._reading_top is not None else info.first_visible_line()
+                self._reading_top = max(0, top - lines)
+                self.output.vertical_scroll = self._reading_top
+            else:
+                self._reading_top = None
+                self.output.vertical_scroll = 0
 
         def route_wheel(handler):
             def handle(event):
@@ -453,6 +464,7 @@ class TerminalScreen:
         @bindings.add("c-end")
         def follow(event):
             self.scroll_offset = 0
+            self._reading_top = None
 
         empty_picker = Window(height=0)
         pending_view = ConditionalContainer(
@@ -532,7 +544,9 @@ class TerminalScreen:
             self.invalidate()
 
     def set_theme(self, name):
+        self.theme = name
         self.app.style = theme_style(name)
+        self._version += 1
         self.invalidate()
 
     def expand_pastes(self, text):
@@ -544,6 +558,7 @@ class TerminalScreen:
         text = self.expand_pastes(buffer.text).strip()
         if text:
             self.scroll_offset = 0
+            self._reading_top = None
             buffer.text = text
             submit(text)
             self._pastes.clear()
@@ -643,11 +658,11 @@ class TerminalScreen:
                     cache[change["path"]] = text
                 except OSError:
                     cache[change["path"]] = "Saved diff is unavailable; use /diff."
-            full = diff_preview(cache[change["path"]], width, limit=None)
-            has_details = full.plain.count("\n") >= 8
+            full = diff_preview(cache[change["path"]], width, limit=None, theme=self.theme)
+            compact = diff_preview(cache[change["path"]], width, theme=self.theme)
+            has_details = full.plain != compact.plain
             yield self._encode(label), toggle if has_details else None
-            preview = (diff_preview(cache[change["path"]], width)
-                       if has_details and not expanded else full)
+            preview = full if expanded else compact
             yield self._encode(preview), None
             if has_details:
                 yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
@@ -675,7 +690,7 @@ class TerminalScreen:
                 force_terminal=True, color_system="truecolor").print(renderable, end=end, soft_wrap=True)
         return stream.getvalue()
 
-    def begin_command(self, panel, call_id=None):
+    def begin_command(self, panel, call_id=None, *, description=None):
         if not self._blocks or "commands" not in self._blocks[-1]:
             self._append({"kind": "tool", "text": "", "commands": []})
         block = self._blocks[-1]
@@ -684,30 +699,29 @@ class TerminalScreen:
         if label is None:
             label = Text.from_ansi(self._encode(content)).plain
         title = getattr(panel, "title", None)
-        label = (f"{title}: " if title else "") + " ".join(label.split())
+        label = description or (f"{title}: " if title else "") + " ".join(label.split())
         block["commands"].append({"id": call_id, "panel": self._encode(panel)[-4096:],
                                   "label": label[:4096], "detail": "", "preview": "", "result": None})
         self._render_commands(block)
 
     def finish_command(self, result, preview, full, call_id=None):
-        block = self._blocks[-1] if self._blocks else None
-        if not block or "commands" not in block:
+        found = next(((block, item) for block in reversed(self._blocks)
+                      for item in reversed(block.get("commands", []))
+                      if item["result"] is None and (call_id is None or item["id"] == call_id)), None)
+        if found is None:
             self.print_block("tool", preview, full)
             return
-        item = next((item for item in reversed(block["commands"])
-                     if item["result"] is None and (call_id is None or item["id"] == call_id)), None)
-        if item is None:
-            self.print_block("tool", preview, full)
-            return
+        block, item = found
         item.update(result=result, detail=self._encode(full)[-1_000_000:],
                     preview=self._encode(preview)[-3000:])
         self._render_commands(block)
 
     def interrupt_command(self):
-        if (self._blocks and "commands" in self._blocks[-1]
-                and any(item["result"] is None for item in self._blocks[-1]["commands"])):
+        item = next((item for block in reversed(self._blocks)
+                     for item in reversed(block.get("commands", [])) if item["result"] is None), None)
+        if item is not None:
             notice = Text("Command interrupted.", style="yellow")
-            self.finish_command({"error": "Interrupted"}, notice, notice)
+            self.finish_command({"error": "Interrupted"}, notice, notice, item["id"])
 
     def _render_commands(self, block):
         commands = block["commands"]
@@ -739,6 +753,7 @@ class TerminalScreen:
         self.invalidate()
 
     def set_expanded_tools(self, expanded):
+        self._keep_view = True
         self.expanded_tools = expanded
         for block in self._blocks:
             block.pop("expanded", None)
@@ -750,12 +765,14 @@ class TerminalScreen:
     def clear(self):
         self._blocks.clear()
         self._characters = self.scroll_offset = 0
+        self._reading_top = None
         self.search_query = ""
         self._version += 1
         self.invalidate()
 
     def find(self, query):
         self.search_query = query
+        self._reading_top = None
         self.hidden_kinds.clear()
         plain = Text.from_ansi(self.visible_transcript).plain
         hits = [index for index, line in enumerate(plain.splitlines()) if query.casefold() in line.casefold()]
@@ -785,17 +802,35 @@ class TerminalScreen:
         self._version += 1
         self.invalidate()
 
+    @staticmethod
+    def _map_line(before, after, line):
+        """Keep the same reading position when content changes above or below it."""
+        if line < min(len(before), len(after)) and before[:line + 1] == after[:line + 1]:
+            return line
+        for tag, old_start, old_end, new_start, new_end in difflib.SequenceMatcher(
+                None, before, after).get_opcodes():
+            if old_start <= line < old_end:
+                if tag == "equal":
+                    return new_start + line - old_start
+                return min(new_start + line - old_start, max(new_start, new_end - 1), len(after) - 1)
+        return min(line, len(after) - 1)
+
     def _content(self):
         width = max(1, self.app.output.get_size().columns)
         self.console.width = width
         key = (self._version, width, int(time.monotonic() * 8) if self.live else 0)
         if key != self._cache_key:
             active = ""
-            if self.live is not None and self.live_kind not in self.hidden_kinds:
+            tool_group = (self._blocks[-1] if self._blocks and
+                          "commands" in self._blocks[-1] else None)
+            tool_open = tool_group.get("expanded", self.expanded_tools) if tool_group else self.expanded_tools
+            compact_tool = self.live_kind == "tool" and tool_group and not tool_open
+            if self.live is not None and self.live_kind not in self.hidden_kinds and not compact_tool:
                 stream = io.StringIO()
                 renderer = Console(file=stream, width=width, force_terminal=True,
                                    color_system="truecolor")
-                live = self.live_full if self.expanded_tools and self.live_full is not None else self.live
+                show_full = tool_open if self.live_kind == "tool" else self.expanded_tools
+                live = self.live_full if show_full and self.live_full is not None else self.live
                 renderer.print(live, end="")
                 active = stream.getvalue()
             parts = []
@@ -816,9 +851,27 @@ class TerminalScreen:
                         self._fragments.append((*fragment, handler) if handler is not None
                                                else fragment)
             previous_rows = self._rows
-            self._rows = self._rendered.count("\n") + 1
-            if self.scroll_offset or self._keep_view:
-                self.scroll_offset = max(0, self.scroll_offset + self._rows - previous_rows)
+            lines = "".join(fragment[1] for fragment in self._fragments).split("\n")
+            self._rows = len(lines)
+            info = self.output.render_info
+            if self._keep_view and self._reading_top is None and info:
+                self._reading_top = info.first_visible_line()
+            if (self.scroll_offset or self._keep_view) and self._reading_top is not None:
+                self._reading_top = self._map_line(self._plain_lines, lines, self._reading_top)
+                self.output.vertical_scroll = self._reading_top
+                height = info.window_height if info else 1
+                remaining_height = sum(max(1, (get_cwidth(line) + width - 1) // width)
+                                       for line in lines[self._reading_top:])
+                self.scroll_offset = max(0, remaining_height - height)
+                if not self.scroll_offset:
+                    self._reading_top = None
+            elif self.scroll_offset:
+                anchor = max(0, previous_rows - 1 - self.scroll_offset)
+                anchor = self._map_line(self._plain_lines, lines, anchor)
+                self.scroll_offset = max(1, self._rows - 1 - anchor)
+            elif self._keep_view:
+                self.scroll_offset = max(0, self._rows - previous_rows)
+            self._plain_lines = lines
             self._keep_view = False
             self._cache_key = key
         return self._fragments

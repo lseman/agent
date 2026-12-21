@@ -214,3 +214,23 @@ def test_pipe_and_continue(tmp_path):
         assert "Review this diff\n+ hello" in requests[1]["messages"][-1]["content"]
         assert json.loads(first.stdout.splitlines()[0])["session_id"] == json.loads(
             result.stdout.splitlines()[0])["session_id"]
+
+
+def test_cli_trace_records_requests_and_replays_without_contacting_server(tmp_path):
+    config = tmp_path / 'trace-config.json'
+    config.write_text(json.dumps({'trace_requests': True}))
+    with endpoint([[({'content': 'Recorded.'}, 'stop')]]) as (url, requests):
+        result = invoke(tmp_path, url, '--config', str(config))
+    assert result.returncode == 0, result.stderr + result.stdout
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert events[-1]['type'] == 'done'
+    path = tmp_path / 'state' / 'traces' / (events[-1]['session_id'] + '.jsonl')
+    trace = [json.loads(line) for line in path.read_text().splitlines()]
+    assert next(r['payload'] for r in trace if r['kind'] == 'request') == requests[0]
+    assert 'test-key' not in path.read_text()
+    # The endpoint is now closed; neither diagnostic subcommand needs a live service.
+    for action in ('inspect', 'replay'):
+        inspected = subprocess.run([sys.executable, '-m', 'logician', 'trace', action, str(path)],
+                                   capture_output=True, text=True, timeout=5, check=False)
+        assert inspected.returncode == 0, inspected.stderr
+        assert inspected.stdout

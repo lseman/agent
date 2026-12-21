@@ -20,7 +20,7 @@ def default_state_dir():
 
 def parser():
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
-        epilog="Cleanup: logician gc --dry-run. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
+        epilog="Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
     prompts = result.add_mutually_exclusive_group()
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
@@ -83,6 +83,14 @@ async def run(args, display):
 
 
 def main():
+    if sys.argv[1:2] == ["eval"]:
+        from .evaluate import main as eval_main
+
+        raise SystemExit(eval_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["trace"]:
+        from .trace import main as trace_main
+
+        raise SystemExit(trace_main(sys.argv[2:]))
     if sys.argv[1:2] == ["jobs"]:
         from .background import main as jobs_main
 

@@ -192,3 +192,52 @@ async def test_external_directory_tracks_relative_script_writes(tmp_path):
     finally:
         await shell.close()
         session.close()
+
+
+def test_compact_diff_prioritizes_changes_across_hunks_over_context():
+    from logician.file_diff import diff_preview
+
+    diff = ('--- before/file\n+++ after/file\n@@ -1,6 +1,6 @@\n'
+            ' context one\n context two\n context three\n-before\n+after\n'
+            ' context four\n context five\n@@ -20,2 +20,2 @@\n context six\n-last\n+final\n')
+    compact = diff_preview(diff, 50).plain
+    assert '-before' in compact and '+after' in compact
+    assert '-last' in compact and '+final' in compact
+    assert 'context one' not in compact
+    assert '6 context lines hidden' in compact
+    full = diff_preview(diff, 50, limit=None).plain
+    assert 'context one' in full and 'context six' in full
+
+
+@pytest.mark.parametrize('width', [1, 4, 12, 24])
+def test_expanded_diff_wraps_wide_unicode_without_exceeding_terminal(width):
+    from prompt_toolkit.utils import get_cwidth
+
+    from logician.file_diff import diff_preview
+
+    content = '漢字' * 10 + 'TAIL'
+    diff = '@@ -0,0 +1 @@\n+' + content + '\n'
+    full = diff_preview(diff, width, limit=None).plain
+    assert all(get_cwidth(line) <= width for line in full.splitlines())
+    if width >= 12:
+        reconstructed = ''.join(line[5:].rstrip() for line in full.splitlines())
+        assert reconstructed == content
+
+
+@pytest.mark.parametrize('diff', ['', 'Binary change: image.png\n',
+                                  '@@ -0,0 +1 @@\n+short\n'])
+def test_complete_short_diff_does_not_offer_expansion(tmp_path, diff):
+    from rich.text import Text
+
+    path = tmp_path / 'saved.diff'
+    path.write_text(diff)
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=ResizableOutput())
+        screen.begin_command(Text('edit'), 'edit')
+        screen.finish_command({'exit_code': 0, 'file_changes': [
+            {'path': 'example', 'kind': 'added', 'diff_path': str(path)}
+        ]}, Text('done'), Text('done'))
+        assert 'Show details' not in Text.from_ansi(screen.visible_transcript).plain
+        edit_parts = list(screen._edit_parts(screen._blocks[-1]['commands'][0]))
+        assert all(handler is None for _, handler in edit_parts)

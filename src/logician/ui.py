@@ -27,6 +27,7 @@ from .config import Settings, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .markdown import Markdown
+from .shell import command_description
 from .themes import resolve as resolve_theme
 
 COMMANDS = {
@@ -142,6 +143,7 @@ class Display:
         self.last_tool_result = None
         self.model = ""
         self.state = "ready"
+        self.activity = None
         self.context_characters = 0
         self.context_tokens = self.context_limit = self.cached_tokens = self.tokens_per_second = None
         self.reset_stats()
@@ -214,6 +216,7 @@ class Display:
             self.output_tokens if "completion_tokens" in self._reported else None, self.elapsed,
             context_tokens=self.context_tokens, context_limit=self.context_limit,
             cached_tokens=self.cached_tokens, tokens_per_second=self.tokens_per_second,
+            activity=self.activity if self.state != "ready" else None,
         )
 
     def welcome(self, agent):
@@ -263,8 +266,10 @@ class Display:
                                 arguments = json.loads(call["function"]["arguments"])
                                 command = arguments.get("command") or str(arguments)
                             except (ValueError, AttributeError):
+                                arguments = {}
                                 command = call["function"]["arguments"]
-                            self.screen.begin_command(Text("$ " + command, style="cyan"), call["id"])
+                            self.screen.begin_command(Text("$ " + command, style="cyan"), call["id"],
+                                                      description=command_description(arguments))
                 elif message["role"] == "tool":
                     try:
                         result = json.loads(message["content"])
@@ -345,6 +350,7 @@ class Display:
         self._stop()
         self._output = ""
         name = data.get("name", "bash")
+        arguments = {}
         try:
             arguments = json.loads(data["arguments"])
             if name == "bash":
@@ -360,9 +366,10 @@ class Display:
             box=box.ROUNDED, padding=(0, 1),
         )
         if self.screen:
-            self.screen.begin_command(panel, data.get("call_id"))
+            self.screen.begin_command(panel, data.get("call_id"), description=command_description(arguments))
         else:
             self.console.print(panel)
+        self.activity = command_description(arguments)
         self.state = "running command" if name == "bash" else "calling tool"
         label = "Running command…" if name == "bash" else f"Running {name}…"
         self._start(Spinner("dots", text=label, style="cyan"), "tool", transient=True)
@@ -440,6 +447,9 @@ class Display:
                 self.state = "thinking"
                 self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
                             "thinking", transient=True)
+            return
+        if event == "trace_warning":
+            self.console.print(Text(data["message"], style="yellow"))
             return
         if self.interactive:
             self._emit_terminal(event, data)
@@ -522,6 +532,7 @@ class Display:
             self._reply = []
             self._thinking = []
             if data["turn"] == 1:
+                self.activity = None
                 self.reset_stats()
                 self._task_started = time.monotonic()
             self.state = "thinking"
@@ -579,6 +590,7 @@ class Display:
         elif event == "done":
             self._stop()
             self.state = "ready"
+            self.activity = None
             if not self.screen:
                 incoming, outgoing = self.token_counts()
                 self.console.print(Text(
@@ -588,6 +600,7 @@ class Display:
         elif event == "error":
             self._stop()
             self.state = "ready"
+            self.activity = None
             self.console.print(Panel(Text(data["message"]), title="Error", border_style="red"))
         elif event == "image_attached":
             self.console.print(Text(f"  Image attached: {data['name']} · {data['width']}×{data['height']}", style="cyan"))

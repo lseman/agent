@@ -78,7 +78,7 @@ async def test_input_and_footer_stay_at_bottom_during_output_and_resize(tmp_path
             display.emit("shell_output", job_id="job", text="Tests are running\n")
             await until(lambda: "Running" in rows(screen)[-1])
             assert any("second line" in line for line in rows(screen)[-5:-1])
-            assert "Tests are running" in "\n".join(rows(screen))
+            assert "Tests are running" not in "\n".join(rows(screen))
             display.emit("tool_result", call_id="call", result={
                 "job_id": "job", "output": "All tests passed", "running": False,
                 "exit_code": 0, "truncated": False,
@@ -455,7 +455,8 @@ async def test_wheel_scrolls_transcript_without_recalling_history(tmp_path):
             assert screen.app.mouse_support()
             bottom = screen.output.vertical_scroll
             pipe.send_text("\x1b[<64;5;4M")
-            await until(lambda: screen.output.vertical_scroll == bottom - 3)
+            await until(lambda: screen.output.vertical_scroll == bottom - 3
+                        and "line 79" not in "\n".join(rows(screen)))
             assert not screen.input.text
             assert "line 79" not in "\n".join(rows(screen))
             pipe.send_text("draft")
