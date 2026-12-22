@@ -17,5 +17,6 @@
   "stream_idle_timeout_s": 120,
   "checkpoints": true,
   "max_turns": 100,
+  "max_subagents": 2,
   "mcp_servers": {}
 }

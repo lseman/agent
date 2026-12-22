@@ -35,6 +35,8 @@ def parser():
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
     add_connection_arguments(result, default_state_dir())
+    result.add_argument("--subagents", action=argparse.BooleanOptionalAction,
+                        help="Allow read-only delegation (default on in interactive sessions)")
     result.add_argument("--theme", choices=["auto", "dark", "light"])
     result.add_argument("--effort", choices=EFFORTS)
     result.add_argument("--context-mode", choices=CONTEXT_MODES, help="auto summaries, model-managed with overflow recovery, or manual")
@@ -57,6 +59,7 @@ def parser():
 
 
 async def run(args, display):
+    args.interactive = not (args.prompt or args.retry)
     config = Config.load(args)
     session_id = args.resume
     if args.latest:

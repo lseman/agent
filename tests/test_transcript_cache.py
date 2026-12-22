@@ -1,0 +1,67 @@
+"""Streaming must reuse unchanged transcript formatting and release old frames."""
+
+from prompt_toolkit.input import create_pipe_input
+from rich.text import Text
+from test_terminal import ResizableOutput
+
+from logician.composer import TerminalScreen
+
+
+def test_streaming_reuses_history_fragments_and_evicts_old_frames(tmp_path, monkeypatch):
+    import logician.composer as composer
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe,
+                                terminal_output=ResizableOutput())
+        screen.console.print("old history\n" * 1000)
+        screen.show_live(Text("first frame"))
+        screen._content()
+        history_key = next(key for key in screen._fragment_parts_cache if "old history" in key[0])
+        fragments = screen._fragment_parts_cache[history_key]
+        original = composer.ANSI
+        parsed = []
+
+        def tracked(text):
+            parsed.append(text)
+            return original(text)
+
+        monkeypatch.setattr(composer, "ANSI", tracked)
+        screen.show_live(Text("second frame"))
+        screen._content()
+        assert screen._fragment_parts_cache[history_key] is fragments
+        assert len(parsed) == 1
+        assert "second frame" in parsed[0]
+        assert not any("first frame" in key[0] for key in screen._fragment_parts_cache)
+        screen.set_hidden("output", True)
+        screen._content()
+        assert not any("old history" in key[0] for key in screen._fragment_parts_cache)
+
+
+def test_viewport_reuses_line_index_and_updates_after_changes(monkeypatch):
+    import logician.composer as composer
+    from prompt_toolkit.data_structures import Point
+
+    fragments = [("", f"history {index}\n") for index in range(20_000)]
+    control = composer.TranscriptControl(lambda: fragments,
+                                         get_cursor_position=lambda: Point(0, 19_999))
+    original = composer.split_lines
+    indexed = []
+
+    def tracked(parts):
+        indexed.append(parts)
+        return original(parts)
+
+    monkeypatch.setattr(composer, "split_lines", tracked)
+    content = control.create_content(80, 24)
+    assert content.line_count == 20_001
+    assert "".join(part[1] for part in content.get_line(19_999)) == "history 19999"
+    # Typing, scrolling, and resizing reuse the index without walking history.
+    for width in (80, 40, 120):
+        content = control.create_content(width, 24)
+        assert "".join(part[1] for part in content.get_line(1)) == "history 1"
+    assert len(indexed) == 1
+    fragments = [*fragments, ("reverse", "new reply")]
+    content = control.create_content(80, 24)
+    assert content.get_line(20_000) == [("", ""), ("reverse", "new reply")]
+    assert len(indexed) == 2

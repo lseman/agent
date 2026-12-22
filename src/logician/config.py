@@ -28,7 +28,7 @@ EFFORTS = ("default", "none", "low", "medium", "high", "xhigh", "max")
 
 def validate(data):
     allowed = {*DEFAULTS, "api_key_env", "skills_dir", "no_skills", "context_window",
-               "reasoning_effort", "mcp_servers", "connections", "active_connection", "context_mode"}
+               "reasoning_effort", "mcp_servers", "subagents", "max_subagents", "connections", "active_connection", "context_mode"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("config.json must be an object containing supported settings only")
     if data.get("context_mode") not in (None, *CONTEXT_MODES):
@@ -62,7 +62,10 @@ def validate(data):
         value = data.get(key, DEFAULTS[key])
         if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= 86400:
             raise ValueError(f"{key} must be a finite number from {minimum} to 86400")
-    for key in ("checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests"):
+    limit = data.get("max_subagents", 2)
+    if type(limit) is not int or not 1 <= limit <= 4:
+        raise ValueError("max_subagents must be an integer from 1 to 4")
+    for key in ("subagents", "checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
     trace_limit = data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"])
@@ -272,6 +275,8 @@ class Config:
     connection: str | None = None
     api_key_env: str | None = None
     context_mode: str | None = None
+    subagents: bool = False
+    max_subagents: int = 2
 
     @classmethod
     def load(cls, args):
@@ -288,6 +293,10 @@ class Config:
         data = connection_data(data, connection)
         options = {key: data.get(key, default) for key, default in DEFAULTS.items()}
         options.update(context_window=data.get("context_window"), context_mode=data.get("context_mode"))
+        enabled = getattr(args, "subagents", None)
+        if enabled is None:
+            enabled = data.get("subagents", getattr(args, "interactive", False))
+        options.update(subagents=enabled, max_subagents=data.get("max_subagents", 2))
         configured_url = options["base_url"]
         if not connection:
             options["model"] = os.getenv("LOGICIAN_MODEL") or options["model"]

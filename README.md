@@ -55,6 +55,58 @@ for external integrations. [Sessions](#sessions-and-context) keep the conversati
 and tool results available across restarts. For guidance that should apply to
 every new session in a project, use `AGENTS.md`.
 
+## Read-only subagents
+
+In the terminal, ask Logician to delegate independent questions. For example:
+
+> Have an explorer map session recovery and a reviewer check cancellation paths.
+> Wait for both, then summarize findings with file and line references.
+
+The model decides when to delegate. Each child uses the active model connection
+and its own conversation. It receives the assignment and role, without the
+parent transcript. An explorer maps behavior and a reviewer checks for problems.
+Both can list directories, read text and search for literal strings. They have
+no Bash, MCP, editing, questionnaire or delegation tools. They see the current
+workspace as it changes, so verify findings against any edits made in parallel.
+
+Running agents appear above the input. Click a live row for activity or a
+finished row to expand its findings. These commands work during a task:
+
+| Command | Effect |
+| --- | --- |
+| `/agents` | List agents for the current or most recent task |
+| `/agents a1` | Show an assignment, activity and findings |
+| `/agents stop a1` | Cancel one child |
+| `/agents stop all` | Cancel all children while keeping the parent running |
+
+Delegation defaults to on interactively and off in headless runs. Use
+`--subagents` or `--no-subagents` to override either mode. A boolean
+`subagents` in config.json sets the default for both. Set `max_subagents` to
+1–4 (default 2) to limit concurrent children, independently of the parent.
+Each child makes separate model requests. On a server with one generation slot,
+requests may queue. Reported child tokens count toward terminal task totals.
+
+```sh
+logician --subagents -p "Use a reviewer to check src/logician/session.py for data loss."
+```
+
+The parent calls `spawn_agent` with a role and task, then `wait_agent` or
+`stop_agent` with an agent ID or `all`. IDs start at a1 for each task.
+Each task can start up to eight children. A child has five minutes and at most
+15 turns, further limited by the parent's configured turn limit. Returning a
+final answer, interrupting, or exiting cancels outstanding children. A retry
+starts a fresh team. Only collected findings are available in the parent
+conversation. Separate child journals live under
+`sessions/<parent-id>/agents/sessions/` in the state directory, outside
+the session picker. JSONL events include `agent_started`, `agent_activity`,
+`agent_usage` and `agent_finished`.
+
+The child reader skips hidden paths, symbolic links, runtime state, configured
+settings files and common dependency/build directories. Searches are bounded
+and can report truncated results. Regular visible workspace files may contain
+sensitive data and are sent to the configured model when read. The parent
+retains normal shell access.
+
 ## Configuration and appearance
 
 Settings live in `~/.config/logician/config.json`, or
@@ -719,7 +771,7 @@ format remains a fallback when `mcp_servers` is absent from config.json. A prese
 empty `mcp_servers` object disables that fallback. Workspace configuration files
 are loaded only when explicitly passed.
 
-The model sees **only bash**, even with MCP configured. It receives the enabled
+MCP tools are accessed through Bash. The model receives the enabled
 server names and shell command syntax; schemas are fetched only when requested:
 
 ```bash
@@ -778,7 +830,7 @@ unsupported audio/video blocks are represented by notices.
 This implementation exposes MCP **tools**; resource browsing, prompt menus,
 interactive OAuth, and legacy SSE transport are not implemented.
 
-No plugins, subagents, retrieval, browser, or compatibility facade. Context is
+Context is
 managed explicitly with `/compact` or edits to the active-context file; an over-window
 provider error preserves the session. `--max-turns` bounds each
 task (default 100). A stopped task can be resumed with its session ID.

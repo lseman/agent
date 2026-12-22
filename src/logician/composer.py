@@ -14,6 +14,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition, has_focus, to_filter
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+from prompt_toolkit.formatted_text.utils import split_lines
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import ConditionalKeyBindings, KeyBindings
 from prompt_toolkit.keys import Keys
@@ -26,7 +27,7 @@ from prompt_toolkit.layout import (
     Layout,
     Window,
 )
-from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.layout.controls import FormattedTextControl, UIContent
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
 from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
@@ -195,6 +196,38 @@ class DraftLexer(Lexer):
         return fragments
 
 
+class TranscriptControl(FormattedTextControl):
+    """Reuse indexed transcript lines and format only rows requested by the window."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._transcript_fragments = None
+        self._transcript_lines = [[]]
+
+    def create_content(self, width, height):
+        fragments = self.text()
+        if fragments is not self._transcript_fragments:
+            self._transcript_lines = list(split_lines(fragments))
+            self._transcript_fragments = fragments
+
+        lines = self._transcript_lines
+        return UIContent(
+            get_line=lambda index: [(part[0], part[1]) for part in lines[index]],
+            line_count=len(lines), show_cursor=False,
+            cursor_position=self.get_cursor_position(),
+        )
+
+    def mouse_handler(self, event):
+        row = event.position.y
+        if 0 <= row < len(self._transcript_lines):
+            end = 0
+            for part in self._transcript_lines[row]:
+                end += len(part[1])
+                if end > event.position.x:
+                    return part[2](event) if len(part) >= 3 else NotImplemented
+        return NotImplemented
+
+
 class TerminalScreen:
     """One persistent application owns the transcript, composer, and footer."""
 
@@ -224,6 +257,9 @@ class TerminalScreen:
         self._plain_lines = [""]
         self.theme = theme
         self._fragments = []
+        self._history_parts_key = None
+        self._history_parts = []
+        self._fragment_parts_cache = {}
         self._keep_view = False
         self._modal = None
         self._rows = 1
@@ -325,7 +361,7 @@ class TerminalScreen:
         header = strip(heading, 6)
         shortcuts = strip(hints, 10)
         self.output = Window(
-            FormattedTextControl(
+            TranscriptControl(
                 self._content, show_cursor=False,
                 get_cursor_position=lambda: Point(
                     0, self._reading_top if self.scroll_offset and self._reading_top is not None
@@ -596,6 +632,13 @@ class TerminalScreen:
         return "".join(text for text, _ in self._block_parts(block))
 
     def _block_parts(self, block):
+        if "agent" in block:
+            opened = block.get("expanded", self.expanded_tools)
+            label = ("▾ " if opened else "▸ ") + block["agent"]
+            parts = [(self._encode(Text(label, style="dim")), self._disclosure(block, "expanded", opened))]
+            if opened:
+                parts.append((block["full"], None))
+            return parts
         if "commands" not in block:
             text = block.get("full") if self.expanded_tools and block.get("full") else block["text"]
             return [(text, None)]
@@ -756,6 +799,10 @@ class TerminalScreen:
         self._version += 1
         self.invalidate()
 
+    def agent_summary(self, label, details):
+        self._append({"kind": "tool", "agent": label, "text": label + "\n",
+                      "full": self._encode(Text(details))})
+
     def print_block(self, kind, renderable, full=None):
         self._append({"kind": kind, "text": self._encode(renderable),
                       "full": self._encode(full) if full is not None else None})
@@ -849,23 +896,34 @@ class TerminalScreen:
                 live = self.live_full if show_full and self.live_full is not None else self.live
                 renderer.print(live, end="")
                 active = stream.getvalue()
-            parts = []
-            for block in self._blocks:
-                if block["kind"] not in self.hidden_kinds:
-                    parts.extend(self._block_parts(block))
-            parts.append((active, None))
+            history_key = (self._version, width)
+            if history_key != self._history_parts_key:
+                self._history_parts = []
+                for block in self._blocks:
+                    if block["kind"] not in self.hidden_kinds:
+                        self._history_parts.extend(self._block_parts(block))
+                self._history_parts_key = history_key
+            parts = [*self._history_parts, (active, None)]
+            # Retain only current parts, so old streaming frames do not accumulate.
+            fragment_cache = {}
             self._rendered = "".join(text for text, _ in parts)
             self._fragments = []
             for text, handler in parts:
-                for style, value, *_ in to_formatted_text(ANSI(text)):
-                    # Keep disclosure handlers attached through search highlighting.
-                    pieces = re.split(f"({re.escape(self.search_query)})", value,
-                                      flags=re.IGNORECASE) if self.search_query else [value]
-                    for index, piece in enumerate(pieces):
-                        fragment = (style + (" reverse" if index % 2 else ""), piece)
-                        # A third tuple element must be callable, even for plain text.
-                        self._fragments.append((*fragment, handler) if handler is not None
-                                               else fragment)
+                part_key = (text, handler, self.search_query)
+                fragments = self._fragment_parts_cache.get(part_key)
+                if fragments is None:
+                    fragments = []
+                    for style, value, *_ in to_formatted_text(ANSI(text)):
+                        # Keep disclosure handlers attached through search highlighting.
+                        pieces = re.split(f"({re.escape(self.search_query)})", value,
+                                          flags=re.IGNORECASE) if self.search_query else [value]
+                        for index, piece in enumerate(pieces):
+                            fragment = (style + (" reverse" if index % 2 else ""), piece)
+                            fragments.append((*fragment, handler) if handler is not None
+                                             else fragment)
+                fragment_cache[part_key] = fragments
+                self._fragments.extend(fragments)
+            self._fragment_parts_cache = fragment_cache
             previous_rows = self._rows
             lines = "".join(fragment[1] for fragment in self._fragments).split("\n")
             self._rows = len(lines)

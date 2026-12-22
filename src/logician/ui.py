@@ -31,6 +31,7 @@ from .shell import command_description
 from .themes import resolve as resolve_theme
 
 COMMANDS = {
+    "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
     "/connection": "Choose a saved model connection for this session",
     "/context-mode": "Choose context handling: auto, model, or manual",
     "/retry": "Retry the failed model request; preserve completed tool results and files",
@@ -76,6 +77,13 @@ def response_view(reasoning, content, code_theme="ansi_dark"):
 
 def tool_result_view(result, expanded=False):
     parts = []
+    if "agents" in result:
+        for item in result["agents"]:
+            parts.append(Text(f"{item['agent_id']} · {item['role']} · {item['state']}", style="cyan"))
+            if expanded:
+                parts.append(Text(item["output"]))
+    elif "agent_id" in result:
+        parts.append(Text(f"{result['agent_id']} · {result['role']} · {result['state']}", style="cyan"))
     output = result.get("output", "").rstrip()
     if expanded and result.get("output_path"):
         try:
@@ -405,6 +413,20 @@ class Display:
         if self.jsonl:
             print(json.dumps({"version": 1, "type": event, **data}, ensure_ascii=False), flush=True)
             return
+        if event == "agent_finished":
+            label = f"{data['agent_id']} · {data['role']} · {data['state']}"
+            if self.screen:
+                details = "\n".join([data["task"], *data["activity"], data["output"]])
+                self.screen.agent_summary(label, details)
+            else:
+                self.console.print(Text(label, style="dim"))
+            return
+        if event == "agent_usage":
+            if self.interactive:
+                self._emit_terminal(event, data["usage"])
+            else:
+                self.emit("usage", **data["usage"])
+            return
         if event == "connection":
             state = data["state"]
             attempt = f"attempt {data['attempt']}/{data['max_attempts']}"
@@ -591,12 +613,14 @@ class Display:
                 self.tool_count += 1
                 self._tool_started = None
             self._tool_result(data["result"])
-        elif event == "usage":
+        elif event in {"usage", "agent_usage"}:
             for key, field in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
                 value = data.get(key)
                 if type(value) is int and value >= 0:
                     self._reported.add(key)
                     setattr(self, field, getattr(self, field) + value)
+            if event == "agent_usage":
+                return
             prompt = data.get("prompt_tokens")
             self._last_prompt = prompt if type(prompt) is int and prompt > 0 else None
         elif event == "meter":
@@ -701,10 +725,46 @@ async def interactive(agent, display):
         job_actions.add(task)
         task.add_done_callback(job_actions.discard)
 
+    def show_agents(args):
+        team = getattr(agent, "team", None)
+        if not getattr(agent.config, "subagents", False):
+            screen.console.print("Delegation disabled. Start with --subagents to enable it.", style="dim")
+            return
+        if not team or not team.workers:
+            screen.console.print("No agents for this task.", style="dim")
+            return
+        try:
+            if len(args) == 2 and args[0] == "stop":
+                team.stop(args[1])
+                return
+            if len(args) > 1:
+                raise ValueError("Usage: /agents [ID | stop ID | stop all]")
+            for worker in team.select(args[0] if args else "all"):
+                screen.console.print(Text(f"{worker.id} · {worker.role} · {worker.state} · {worker.task}"))
+                if args:
+                    screen.console.print(Text("\n".join([*worker.activity, worker.output]), style="dim"))
+        except ValueError as error:
+            screen.console.print(Text(str(error), style="yellow"))
+
     def background_rows():
-        if not hasattr(agent.shell, "background_jobs") or job_owner != agent.shell.background_jobs.directory:
-            return []
         parts = []
+        team = getattr(agent, "team", None)
+        if team:
+            for worker in team.workers.values():
+                if worker.state != "running":
+                    continue
+                detail = worker.activity[-1] if worker.activity else worker.task
+                label = f"{worker.id} · {worker.role} · {' '.join(detail.split())}"
+
+                def inspect(event, key=worker.id):
+                    if event.event_type == MouseEventType.MOUSE_UP and event.button == MouseButton.LEFT:
+                        show_agents([key])
+
+                width = max(0, screen.app.output.get_size().columns - 1)
+                parts.append(("class:composer-mode", fit_label(label, width), inspect))
+                parts.append(("", "\n"))
+        if not hasattr(agent.shell, "background_jobs") or job_owner != agent.shell.background_jobs.directory:
+            return parts
         store = agent.shell.background_jobs
         for job in [job for job in job_cache if job["state"] in ACTIVE][:3]:
             label = fit_label(job["command"], max(0, screen.app.output.get_size().columns - 58))
@@ -785,6 +845,8 @@ async def interactive(agent, display):
             display.stats()
         elif text == "/status":
             display.status(agent)
+        elif text.partition(" ")[0] == "/agents":
+            show_agents(text.split()[1:])
         elif text.partition(" ")[0] == "/jobs":
             arguments = text.split()[1:]
             if not arguments:
