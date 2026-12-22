@@ -6,7 +6,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.cells import chop_cells
 from rich.text import Text
 
-from .themes import resolve
+from .themes import is_light
 
 
 def edit_label(change, width):
@@ -67,7 +67,7 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
     changes = [row for row in rows if row[1] in {"+", "-"}]
     candidates = changes or rows
     visible = rows if limit is None else candidates[:limit]
-    light = resolve(theme) == "light"
+    light = is_light(theme)
     colors = {"+": "#14532d on #dcfce7" if light else "#b7e4c7 on #203c2b",
               "-": "#881337 on #ffe4e6" if light else "#f2b8bd on #49272b"}
     result = Text()

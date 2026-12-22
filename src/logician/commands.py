@@ -28,6 +28,7 @@ from .config import (
 )
 from .picker import pick_session
 from .session import Session
+from .themes import NAMES as THEME_NAMES
 
 QUEUED = {"/connection", "/context-mode", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
 
@@ -174,7 +175,7 @@ class UserCommands:
             self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
             console.print("Reloaded project instructions, skills and MCP servers.", style="dim")
         elif command == "/theme":
-            value = argument or await self.choose("Theme", ("auto", "dark", "light"), agent.config.theme)
+            value = argument or await self.choose("Theme", ("auto", *THEME_NAMES), agent.config.theme)
             if value is not None:
                 self.save(theme=value)
                 self.display.theme = value

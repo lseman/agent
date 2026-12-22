@@ -9,6 +9,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .themes import NAMES as THEME_NAMES
+
 DEFAULTS = {
     "model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
     "base_url": "http://100.102.123.74:8080/v1",
@@ -71,8 +73,8 @@ def validate(data):
     trace_limit = data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"])
     if type(trace_limit) is not int or not 65536 <= trace_limit <= 1024 * 1024 * 1024:
         raise ValueError("trace_max_bytes must be an integer from 65536 to 1073741824")
-    if data.get("theme", "auto") not in ("auto", "dark", "light"):
-        raise ValueError("theme must be auto, dark or light")
+    if data.get("theme", "auto") not in ("auto", *THEME_NAMES):
+        raise ValueError(f"theme must be auto or one of: {', '.join(THEME_NAMES)}")
     if data.get("reasoning_effort") not in (None, *EFFORTS):
         raise ValueError("Unsupported reasoning_effort")
     if data.get("compaction_strategy", "summary") not in ("summary", "snapcompact"):

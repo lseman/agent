@@ -11,6 +11,7 @@ from .config import CONTEXT_MODES, EFFORTS, Config, restore_session_config
 from .provider import Provider
 from .session import Session
 from .shell import Shell
+from .themes import NAMES as THEME_NAMES
 from .ui import Display, interactive
 
 
@@ -37,7 +38,7 @@ def parser():
     add_connection_arguments(result, default_state_dir())
     result.add_argument("--subagents", action=argparse.BooleanOptionalAction,
                         help="Allow read-only delegation (default on in interactive sessions)")
-    result.add_argument("--theme", choices=["auto", "dark", "light"])
+    result.add_argument("--theme", choices=["auto", *THEME_NAMES])
     result.add_argument("--effort", choices=EFFORTS)
     result.add_argument("--context-mode", choices=CONTEXT_MODES, help="auto summaries, model-managed with overflow recovery, or manual")
     result.add_argument("--retry", action="store_true", help="Retry the failed model request in --resume ID or -c")

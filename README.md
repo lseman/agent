@@ -147,7 +147,7 @@ lock and replace the file atomically with mode 0600.
 /effort default            # omit the API field and use the server default
 /effort none               # request no reasoning, where supported
 /theme                     # choose a theme
-/theme light               # save light appearance; dark and auto also work
+/theme light               # save an appearance; dark, auto and named themes also work
 /thinking                  # toggle and save thinking visibility
 ```
 
@@ -157,8 +157,10 @@ levels depend on the server; unsupported levels may be rejected. `--model`,
 for one run. `--checkpoints` and `--no-checkpoints` override the saved undo setting.
 Themes color controls such as the footer, menus, dialogs and input prompt.
 Conversation messages keep the terminal’s native foreground and background. Auto reads `COLORFGBG`
-when available and otherwise uses dark; `/theme auto` rechecks it. Edit other
-settings in the file and restart to apply them. `/status` shows its path.
+when available and otherwise uses dark; `/theme auto` rechecks it. Beyond `light` and `dark` the
+named themes `ayu-mirage`, `github-dark`, `github-light`, `monokai`, `nord`, `gruvbox`,
+`tokyo-night`, `solarized-light` and `dracula` set the control palette and the syntax colors of
+code blocks. Edit other settings in the file and restart to apply them. `/status` shows its path.
 
 The model protocol is implemented directly in `provider.py`: HTTP requests,
 SSE parsing, streaming text, usage, and fragmented tool calls. There is no OpenAI
@@ -292,7 +294,7 @@ or **Deleted** file rows with added/removed line counts. These remain visible wh
 tool output is folded. Compact previews show changed lines first and fold unchanged
 context. When more content is available, click **Show details** (or the file row) to
 reveal context and wrap long lines. Complete short previews have no expansion control.
-Diff colors follow the selected light or dark theme. These previews survive
+Diff colors follow the selected theme’s light or dark palette. These previews survive
 session resume. Detection compares the actual workspace immediately before and
 after the command, including failed commands, and follows checkpoint ignore rules
 and size limits. External file and directory paths written explicitly in the command

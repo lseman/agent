@@ -28,7 +28,7 @@ from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .markdown import Markdown
 from .shell import command_description
-from .themes import resolve as resolve_theme
+from .themes import NAMES as THEME_NAMES, code_theme as resolve_code_theme, palette
 
 COMMANDS = {
     "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
@@ -37,7 +37,7 @@ COMMANDS = {
     "/retry": "Retry the failed model request; preserve completed tool results and files",
     "/model": "Choose and save a model: /model [NAME]",
     "/effort": "Choose and save reasoning effort: /effort [LEVEL]",
-    "/theme": "Choose and save a theme: /theme [auto|dark|light]",
+    "/theme": "Choose and save a theme: /theme [auto|dark|light|ayu-mirage|github-dark|monokai|...]",
     "/help": "Commands and keyboard shortcuts",
     "/sessions": "Browse/search sessions: /sessions [query]",
     "/resume": "Resume a conversation: /resume ID",
@@ -171,7 +171,7 @@ class Display:
 
     @property
     def code_theme(self):
-        return "ansi_light" if resolve_theme(self.theme) == "light" else "ansi_dark"
+        return resolve_code_theme(self.theme)
 
     def _start(self, renderable, mode, *, transient=False):
         self._stop()
@@ -245,7 +245,7 @@ class Display:
         self.model = agent.config.model
         self.context_limit = getattr(agent.provider, "context_limit", None) if hasattr(agent, "provider") else None
         self.context_characters = len(json.dumps(agent.messages()))
-        accent = "#135fa6" if resolve_theme(self.theme) == "light" else "#85c5ff"
+        accent = palette(self.theme)["accent"]
         self.console.print(Text("╰╱  L O G I C I A N", style=f"bold {accent}"))
         details = Table.grid(padding=(0, 2))
         details.add_column(style="dim", no_wrap=True)
