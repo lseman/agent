@@ -518,3 +518,34 @@ async def test_composer_queue_toggle_and_compact_layout(tmp_path):
         finally:
             screen.app.exit()
             await app
+
+
+async def test_working_line_escape_interrupts_and_preserves_draft(tmp_path):
+    busy = True
+    interrupted = []
+
+    def interrupt():
+        nonlocal busy
+        interrupted.append(True)
+        busy = False
+        return True
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(
+            tmp_path, list, COMMANDS, lambda text: None, interrupt, lambda: None,
+            terminal_input=pipe, terminal_output=ResizableOutput(),
+            working=lambda: [("", " ● Working (25s · esc to interrupt)")] if busy else [],
+        )
+        screen.app.timeoutlen = 0.05
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: any("Working (25s" in row for row in rows(screen)))
+            pipe.send_text("unfinished draft")
+            await until(lambda: screen.input.text == "unfinished draft")
+            pipe.send_text("\x1b")
+            await until(lambda: interrupted)
+            await until(lambda: not any("Working (25s" in row for row in rows(screen)))
+            assert screen.input.text == "unfinished draft"
+        finally:
+            screen.app.exit()
+            await app

@@ -191,3 +191,65 @@ def test_task_stats_clear_missing_measurements_and_reset():
     display.reset_stats()
     assert display.token_counts() == ("?", "?")
     assert display.turns == 0
+
+
+def test_status_bar_icon_stays_still(monkeypatch):
+    import logician.composer as composer
+
+    for state in ("running command", "thinking", "responding", "calling tool", "compacting"):
+        icons = []
+        for now in (0, 0.125, 0.25):
+            monkeypatch.setattr(composer.time, "monotonic", lambda: now)
+            fragments = status_bar(state, "model", 100, 0, 0, 0, width=80)
+            icons.append(fragments[0][1])
+            assert get_cwidth(icons[-1]) == 3
+        assert icons == [" ● "] * 3
+    for now in (0, 0.125):
+        monkeypatch.setattr(composer.time, "monotonic", lambda: now)
+        assert status_bar("ready · 1 pending", "model", 100, 0, 0, 0, width=80)[0][1] == " ● "
+
+
+def test_main_screen_colors_follow_the_theme():
+    from logician.themes import palette
+
+    def rgb(hex_color):
+        digits = hex_color.lstrip("#")
+        return "38;2;" + ";".join(str(int(digits[i:i + 2], 16)) for i in (0, 2, 4))
+
+    def render(theme):
+        stream = io.StringIO()
+        console = Console(file=stream, width=80, force_terminal=True, color_system="truecolor")
+        display = Display(interactive=True, console=console)
+        display.theme = theme
+        display.emit("tool_start", call_id="call", name="bash", arguments='{"command": "ls"}')
+        display.emit("tool_result", call_id="call",
+                     result={"exit_code": 0, "output": "ok", "truncated": True})
+        display.close()
+        return stream.getvalue()
+
+    dracula, nord = palette("dracula"), palette("nord")
+    out = render("dracula")
+    assert rgb(dracula["success"]) in out  # ✓ exit line
+    assert rgb(dracula["busy"]) in out     # truncation warning
+    assert rgb(dracula["accent"]) in out   # tool panel title and spinner
+    out = render("nord")
+    assert rgb(nord["success"]) in out
+    assert rgb(nord["busy"]) in out
+    assert rgb(nord["accent"]) in out
+    assert rgb(dracula["success"]) not in out
+
+
+def test_working_status_pulses_and_hides_when_ready(monkeypatch):
+    import logician.ui as ui
+
+    display = ui.Display(interactive=True)
+    assert display.working_status() == []
+    display.state = "thinking"
+    display._task_started = 100
+    monkeypatch.setattr(ui.time, "monotonic", lambda: 125)
+    first = display.working_status()
+    assert "".join(text for _, text in first) == " ● Working (25s · esc to interrupt)"
+    monkeypatch.setattr(ui.time, "monotonic", lambda: 125.25)
+    assert display.working_status()[0][0] != first[0][0]
+    display.state = "ready"
+    assert display.working_status() == []

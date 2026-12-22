@@ -41,6 +41,7 @@ from rich.text import Text
 from .draft import edit_draft
 from .file_diff import diff_preview, edit_label
 from .picker import PICKER_ESCAPE_TIMEOUT
+from .themes import rich_styles
 from .themes import style as theme_style
 
 
@@ -236,7 +237,8 @@ class TerminalScreen:
     def __init__(self, state_dir, footer, commands, submit, interrupt, exit, *,
                  terminal_input=None, terminal_output=None, workspace=None,
                  take_back=None, paste_image=None, drop_images=None, clear_images=None, theme="auto",
-                 delivery=None, attachments=None, remove_image=None, pending_messages=None, background_jobs=None):
+                 delivery=None, attachments=None, remove_image=None, pending_messages=None, background_jobs=None,
+                 working=None):
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
@@ -444,6 +446,10 @@ class TerminalScreen:
                 text = marker
             self.input.buffer.insert_text(text)
 
+        @bindings.add("escape", filter=Condition(lambda: bool(working and working())))
+        def interrupt_work(event):
+            interrupt()
+
         @bindings.add("c-c")
         def cancel(event):
             if not interrupt():
@@ -519,6 +525,11 @@ class TerminalScreen:
                 jobs_view,
                 pending_view,
                 DynamicContainer(lambda: self._modal if self._modal is not None else empty_picker),
+                ConditionalContainer(
+                    Window(FormattedTextControl(working or list), height=1, wrap_lines=False),
+                    filter=Condition(lambda: self._modal is None and bool(working and working())
+                                     and get_app().output.get_size().rows >= 10),
+                ),
                 header, self.input, shortcuts, self.search, self.footer,
             ]),
             floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6))],
@@ -595,6 +606,10 @@ class TerminalScreen:
             self.app.layout.focus(previous_focus)
             self.invalidate()
 
+    @property
+    def styles(self):
+        return rich_styles(self.theme)
+
     def set_theme(self, name):
         self.theme = name
         self.app.style = theme_style(name)
@@ -635,7 +650,7 @@ class TerminalScreen:
         if "agent" in block:
             opened = block.get("expanded", self.expanded_tools)
             label = ("▾ " if opened else "▸ ") + block["agent"]
-            parts = [(self._encode(Text(label, style="dim")), self._disclosure(block, "expanded", opened))]
+            parts = [(self._encode(Text(label, style=self.styles["muted"])), self._disclosure(block, "expanded", opened))]
             if opened:
                 parts.append((block["full"], None))
             return parts
@@ -682,7 +697,7 @@ class TerminalScreen:
         title = f"{'▾' if opened else '▸'} {'Running' if running else 'Ran'} {count} tool{'s' if count != 1 else ''}"
         if failed:
             title += f" · {failed} failed"
-        yield self._encode(Text(title, style="dim")), self._disclosure(block, "expanded", opened)
+        yield self._encode(Text(title, style=self.styles["muted"])), self._disclosure(block, "expanded", opened)
         width = max(1, self.app.output.get_size().columns)
         for item in commands:
             yield from self._edit_parts(item)
@@ -692,7 +707,7 @@ class TerminalScreen:
             expanded = item.get("expanded", self.expanded_tools) if opened else False
             state = "running" if item["result"] is None else "failed" if failure else "done"
             label = fit_label(f"  {'▾' if expanded else '▸'} {item['label']} · {state}", width)
-            yield self._encode(Text(label, style="yellow" if failure else "dim")), self._disclosure(item, "expanded", expanded, block)
+            yield self._encode(Text(label, style=self.styles["warn"] if failure else self.styles["muted"])), self._disclosure(item, "expanded", expanded, block)
             if expanded:
                 yield item["panel"] + item["detail"], None
             elif failure:
@@ -700,11 +715,11 @@ class TerminalScreen:
 
     def _edit_parts(self, item):
         if (item["result"] or {}).get("file_changes_unavailable"):
-            yield self._encode(Text("File change summary unavailable; use /diff.", style="yellow")), None
+            yield self._encode(Text("File change summary unavailable; use /diff.", style=self.styles["warn"])), None
         for change in (item["result"] or {}).get("file_changes", []):
             expanded = item.setdefault("file_expanded", {}).get(change["path"], False)
             width = max(1, self.app.output.get_size().columns)
-            label = edit_label(change, width)
+            label = edit_label(change, width, self.styles)
             toggle = self._disclosure(item["file_expanded"], change["path"], expanded)
             cache = item.setdefault("diff_cache", {})
             if change["path"] not in cache:
@@ -725,7 +740,7 @@ class TerminalScreen:
             yield self._encode(preview), None
             if has_details:
                 yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
-                                        style="dim")), toggle
+                                        style=self.styles["muted"])), toggle
 
     def _append(self, block):
         for key in ("text", "full"):
@@ -779,7 +794,7 @@ class TerminalScreen:
         item = next((item for block in reversed(self._blocks)
                      for item in reversed(block.get("commands", [])) if item["result"] is None), None)
         if item is not None:
-            notice = Text("Command interrupted.", style="yellow")
+            notice = Text("Command interrupted.", style=self.styles["warn"])
             self.finish_command({"error": "Interrupted"}, notice, notice, item["id"])
 
     def _render_commands(self, block):

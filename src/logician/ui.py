@@ -28,7 +28,7 @@ from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .markdown import Markdown
 from .shell import command_description
-from .themes import NAMES as THEME_NAMES, code_theme as resolve_code_theme, palette
+from .themes import NAMES as THEME_NAMES, code_theme as resolve_code_theme, palette, rich_styles
 
 COMMANDS = {
     "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
@@ -65,25 +65,27 @@ COMMANDS = {
 }
 
 
-def response_view(reasoning, content, code_theme="ansi_dark"):
+def response_view(reasoning, content, code_theme="ansi_dark", styles=None):
     answer = Markdown(content or "", code_theme=code_theme)
     if not reasoning:
         return answer
     return Group(
-        Padding(Markdown(reasoning, code_theme=code_theme, style="dim"), (0, 0, 1, 2)),
+        Padding(Markdown(reasoning, code_theme=code_theme,
+                         style=(styles or {}).get("muted", "dim")), (0, 0, 1, 2)),
         answer,
     )
 
 
-def tool_result_view(result, expanded=False):
+def tool_result_view(result, expanded=False, styles=None):
+    styles = styles or {"tool": "cyan", "success": "green", "warn": "yellow", "muted": "dim"}
     parts = []
     if "agents" in result:
         for item in result["agents"]:
-            parts.append(Text(f"{item['agent_id']} · {item['role']} · {item['state']}", style="cyan"))
+            parts.append(Text(f"{item['agent_id']} · {item['role']} · {item['state']}", style=styles["tool"]))
             if expanded:
                 parts.append(Text(item["output"]))
     elif "agent_id" in result:
-        parts.append(Text(f"{result['agent_id']} · {result['role']} · {result['state']}", style="cyan"))
+        parts.append(Text(f"{result['agent_id']} · {result['role']} · {result['state']}", style=styles["tool"]))
     output = result.get("output", "").rstrip()
     if expanded and result.get("output_path"):
         try:
@@ -93,53 +95,55 @@ def tool_result_view(result, expanded=False):
                 stream.seek(max(0, size - 1_000_000))
                 output = stream.read(1_000_000).decode(errors="replace").rstrip()
             if size > 1_000_000:
-                parts.append(Text("Showing the last 1 MB; the complete output is in the log file.", style="dim"))
+                parts.append(Text("Showing the last 1 MB; the complete output is in the log file.", style=styles["muted"]))
         except OSError:
-            parts.append(Text("Full output log is unavailable; showing the saved preview.", style="yellow"))
+            parts.append(Text("Full output log is unavailable; showing the saved preview.", style=styles["warn"]))
     lines = output.splitlines()
     if lines:
-        parts.append(Text(output if expanded else "\n".join(lines[-6:]), style="dim"))
+        parts.append(Text(output if expanded else "\n".join(lines[-6:]), style=styles["muted"]))
         if not expanded and len(lines) > 6:
-            parts.append(Text(f"  … {len(lines) - 6} earlier lines hidden · /tools to expand", style="dim"))
+            parts.append(Text(f"  … {len(lines) - 6} earlier lines hidden · /tools to expand", style=styles["muted"]))
     if result.get("output_path"):
-        parts.append(Text("  Full output: " + result["output_path"], style="dim"))
+        parts.append(Text("  Full output: " + result["output_path"], style=styles["muted"]))
     elif result.get("truncated"):
-        parts.append(Text("  Output exceeded the capture limit; use a log file.", style="yellow"))
+        parts.append(Text("  Output exceeded the capture limit; use a log file.", style=styles["warn"]))
     if result.get("background"):
         if result.get("job_id"):
-            parts.append(Text(f"  Job {result['job_id']} · {result['state']} · /jobs for logs and stop", style="cyan"))
+            parts.append(Text(f"  Job {result['job_id']} · {result['state']} · /jobs for logs and stop", style=styles["tool"]))
         if result.get("error"):
             parts.append(Text("  × " + result["error"], style="red"))
     elif "answers" in result:
         answers = result["answers"]
         if answers == "__dismissed__":
-            parts.append(Text("  ~ user dismissed the questionnaire", style="yellow"))
+            parts.append(Text("  ~ user dismissed the questionnaire", style=styles["warn"]))
         else:
-            parts.append(Text("  " + json.dumps(answers, ensure_ascii=False), style="cyan"))
+            parts.append(Text("  " + json.dumps(answers, ensure_ascii=False), style=styles["tool"]))
     elif "error" in result:
         parts.append(Text("  × " + result["error"], style="red"))
     elif "is_error" in result:
         failed = result["is_error"]
         parts.append(Text("  × tool failed" if failed else "  ✓ tool completed",
-                          style="red" if failed else "green"))
+                          style="red" if failed else styles["success"]))
     elif result.get("timed_out"):
-        parts.append(Text("  × command timed out", style="yellow"))
+        parts.append(Text("  × command timed out", style=styles["warn"]))
     elif "exit_code" in result:
         code = result["exit_code"]
-        parts.append(Text(f"  {'✓' if code == 0 else '×'} exit {code}", style="green" if code == 0 else "red"))
+        parts.append(Text(f"  {'✓' if code == 0 else '×'} exit {code}",
+                          style=styles["success"] if code == 0 else "red"))
     parts.append(Text(""))
     return Group(*parts)
 
 
-def edit_summary(result):
+def edit_summary(result, styles=None):
+    styles = styles or {"tool": "cyan", "warn": "yellow"}
     rows = []
     for change in result.get("file_changes", []):
         label = f"{change['kind'].capitalize()} {fit_label(change['path'], 4096)}"
         if "added" in change:
             label += f" +{change['added']} −{change['removed']}"
-        rows.append(Text(label, style="cyan"))
+        rows.append(Text(label, style=styles["tool"]))
     if result.get("file_changes_unavailable"):
-        rows.append(Text("File change summary unavailable; use /diff.", style="yellow"))
+        rows.append(Text("File change summary unavailable; use /diff.", style=styles["warn"]))
     return Group(*rows)
 
 
@@ -173,6 +177,10 @@ class Display:
     def code_theme(self):
         return resolve_code_theme(self.theme)
 
+    @property
+    def styles(self):
+        return rich_styles(self.theme)
+
     def _start(self, renderable, mode, *, transient=False):
         self._stop()
         self._mode = mode
@@ -190,7 +198,7 @@ class Display:
             self.screen.finish_live(transient=True)
             if self._mode == "reply":
                 if self._thinking:
-                    self.screen.print_block("thinking", response_view("".join(self._thinking), "", self.code_theme))
+                    self.screen.print_block("thinking", response_view("".join(self._thinking), "", self.code_theme, self.styles))
                 if self._reply:
                     self.screen.print_block("answer", Markdown("".join(self._reply), code_theme=self.code_theme))
         if self._live:
@@ -223,11 +231,20 @@ class Display:
 
     def _response_view(self):
         if not self.show_thinking and not self._reply:
-            return Spinner("dots", text="Thinking… (hidden)", style="cyan")
-        return response_view("".join(self._thinking) if self.show_thinking else "", "".join(self._reply), self.code_theme)
+            return Spinner("dots", text="Thinking… (hidden)", style=self.styles["tool"])
+        return response_view("".join(self._thinking) if self.show_thinking else "", "".join(self._reply), self.code_theme, self.styles)
 
     def close(self):
         self._stop()
+
+    def working_status(self):
+        if self.state == "ready":
+            return []
+        elapsed = max(0, time.monotonic() - self._task_started) if self._task_started is not None else 0
+        # Pulse the dot without changing its width or shifting the label.
+        pulse = "class:status-muted" if int(time.monotonic() * 4) % 2 else "class:status-model"
+        return [(pulse, " ● "), ("class:status-muted", f"Working ({int(elapsed)}s · "),
+                ("class:status-model bold", "esc"), ("class:status-muted", " to interrupt)")]
 
     def footer(self):
         return status_bar(
@@ -245,37 +262,38 @@ class Display:
         self.model = agent.config.model
         self.context_limit = getattr(agent.provider, "context_limit", None) if hasattr(agent, "provider") else None
         self.context_characters = len(json.dumps(agent.messages()))
+        styles = self.styles
         accent = palette(self.theme)["accent"]
         self.console.print(Text("╰╱  L O G I C I A N", style=f"bold {accent}"))
         details = Table.grid(padding=(0, 2))
-        details.add_column(style="dim", no_wrap=True)
+        details.add_column(style=styles["muted"], no_wrap=True)
         details.add_column()
         details.add_row("Workspace", Text(str(agent.config.workspace), style="bold"))
         details.add_row("Model", Text(self.model))
         details.add_row("Session", Text(agent.session.id))
         self.console.print(Padding(details, (0, 0, 0, 2)))
-        self.console.print("  /help for commands · Ctrl+C interrupts · Ctrl+D exits", style="dim")
+        self.console.print("  /help for commands · Ctrl+C interrupts · Ctrl+D exits", style=styles["muted"])
         servers = getattr(agent, "mcp_servers", [])
         if servers:
-            self.console.print(f"  MCP: {len(servers)} servers available through bash · /mcp for details", style="dim")
+            self.console.print(f"  MCP: {len(servers)} servers available through bash · /mcp for details", style=styles["muted"])
         if skills := getattr(agent, "skills", []):
-            self.console.print(f"  Skills: {len(skills)} available · /skills to browse", style="dim")
+            self.console.print(f"  Skills: {len(skills)} available · /skills to browse", style=styles["muted"])
         if agent.session.messages:
-            self.console.print(f"\n  Resumed: {getattr(agent.session, 'name', '')}", style="dim")
+            self.console.print(f"\n  Resumed: {getattr(agent.session, 'name', '')}", style=styles["muted"])
             history = agent.session.history() if hasattr(agent.session, "history") else agent.session.messages
             for message in history[-500:]:
                 if message["role"] == "user":
                     text = str(message.get("content", "")).rsplit("User request:\n", 1)[-1]
-                    self.console.print(Text("\n❯ " + text[:2000], style="bold cyan"))
+                    self.console.print(Text("\n❯ " + text[:2000], style=styles["user"]))
                     for image in message.get("images", []):
                         self.console.print(Text(f"  Image: {image.get('name', 'attachment')} "
-                                                f"({image.get('width', '?')}×{image.get('height', '?')})", style="cyan"))
+                                                f"({image.get('width', '?')}×{image.get('height', '?')})", style=styles["tool"]))
                 elif message["role"] == "assistant":
                     if thought := message.get("reasoning_content"):
                         if self.screen:
-                            self.screen.print_block("thinking", response_view(thought, "", self.code_theme))
+                            self.screen.print_block("thinking", response_view(thought, "", self.code_theme, self.styles))
                         elif self.show_thinking:
-                            self.console.print(response_view(thought, "", self.code_theme))
+                            self.console.print(response_view(thought, "", self.code_theme, self.styles))
                     if message.get("content"):
                         answer = Markdown(message["content"], code_theme=self.code_theme)
                         if self.screen:
@@ -290,13 +308,14 @@ class Display:
                             except (ValueError, AttributeError):
                                 arguments = {}
                                 command = call["function"]["arguments"]
-                            self.screen.begin_command(Text("$ " + command, style="cyan"), call["id"],
+                            self.screen.begin_command(Text("$ " + command, style=styles["tool"]), call["id"],
                                                       description=command_description(arguments))
                 elif message["role"] == "tool":
                     try:
                         result = json.loads(message["content"])
                         if self.screen:
-                            self.screen.finish_command(result, tool_result_view(result), tool_result_view(result, True),
+                            self.screen.finish_command(result, tool_result_view(result, styles=self.styles),
+                                                       tool_result_view(result, True, self.styles),
                                                        message.get("tool_call_id"))
                     except (ValueError, TypeError):
                         self.console.print(Text(str(message.get("content", ""))))
@@ -304,7 +323,7 @@ class Display:
 
     def help(self):
         table = Table(box=None, padding=(0, 2), show_header=False)
-        table.add_column(style="cyan", no_wrap=True)
+        table.add_column(style=palette(self.theme)["accent"], no_wrap=True)
         table.add_column()
         for command, description in COMMANDS.items():
             table.add_row(command, description)
@@ -322,7 +341,7 @@ class Display:
         table.add_row("Ctrl+O", "Expand or collapse command groups and output")
         table.add_row("PageUp / PageDown", "Scroll the transcript")
         table.add_row("Ctrl+End", "Follow the newest output")
-        self.console.print(Panel(table, title="Commands", border_style="dim", box=box.ROUNDED))
+        self.console.print(Panel(table, title="Commands", border_style=palette(self.theme)["muted"], box=box.ROUNDED))
 
     def reset_stats(self):
         self.input_tokens = self.output_tokens = self.elapsed = 0
@@ -367,8 +386,8 @@ class Display:
             ("Generation speed", f"{self.tokens_per_second:.1f} tok/s" if self.tokens_per_second is not None else "not reported"),
             ("Latest task tokens", f"{incoming} input · {outgoing} output"),
         ):
-            table.add_row(Text(label, style="dim"), Text(value))
-        self.console.print(Panel(table, title="Status", border_style="dim", box=box.ROUNDED))
+            table.add_row(Text(label, style=palette(self.theme)["muted"]), Text(value))
+        self.console.print(Panel(table, title="Status", border_style=palette(self.theme)["muted"], box=box.ROUNDED))
 
     def _tool_start(self, data):
         self._stop()
@@ -386,7 +405,8 @@ class Display:
         panel = Panel(
             Syntax(command, "bash" if name == "bash" else "json",
                    background_color="default", word_wrap=True),
-            title=Text(name, style="cyan"), title_align="left", border_style="dim",
+            title=Text(name, style=palette(self.theme)["accent"]), title_align="left",
+            border_style=palette(self.theme)["muted"],
             box=box.ROUNDED, padding=(0, 1),
         )
         if self.screen:
@@ -396,18 +416,19 @@ class Display:
         self.activity = command_description(arguments)
         self.state = "running command" if name == "bash" else "calling tool"
         label = "Running command…" if name == "bash" else f"Running {name}…"
-        self._start(Spinner("dots", text=label, style="cyan"), "tool", transient=True)
+        self._start(Spinner("dots", text=label, style=self.styles["tool"]), "tool", transient=True)
 
     def _tool_result(self, result):
         self._stop()
         self.last_tool_result = result
         self._output = ""
         if self.screen:
-            self.screen.finish_command(result, tool_result_view(result), tool_result_view(result, True))
+            self.screen.finish_command(result, tool_result_view(result, styles=self.styles),
+                                       tool_result_view(result, True, self.styles))
         else:
-            self.console.print(tool_result_view(result, self.show_tools))
+            self.console.print(tool_result_view(result, self.show_tools, self.styles))
             if result.get("file_changes") or result.get("file_changes_unavailable"):
-                self.console.print(edit_summary(result))
+                self.console.print(edit_summary(result, self.styles))
 
     def emit(self, event, **data):
         if self.jsonl:
@@ -419,7 +440,7 @@ class Display:
                 details = "\n".join([data["task"], *data["activity"], data["output"]])
                 self.screen.agent_summary(label, details)
             else:
-                self.console.print(Text(label, style="dim"))
+                self.console.print(Text(label, style=self.styles["muted"]))
             return
         if event == "agent_usage":
             if self.interactive:
@@ -438,33 +459,33 @@ class Display:
                 label = "Waiting for model response"
             if self.interactive:
                 self.state = state
-                self._start(Spinner("dots", text=label + " · Ctrl+C to cancel", style="cyan"),
+                self._start(Spinner("dots", text=label + " · Ctrl+C to cancel", style=self.styles["tool"]),
                             "connection", transient=True)
                 if self.screen:
                     self.screen.invalidate()
             else:
-                self.console.print(Text(label, style="dim"))
+                self.console.print(Text(label, style=self.styles["muted"]))
             return
         if event == "context_overflow":
-            self.console.print("Server context limit reached · trying a shorter history", style="yellow")
+            self.console.print("Server context limit reached · trying a shorter history", style=self.styles["warn"])
             return
         if event == "compacting":
             if self.interactive:
                 self.state = "compacting"
                 label = ("Rendering older context…" if data.get("strategy") == "snapcompact"
                          else "Summarizing older context…")
-                self._start(Spinner("dots", text=label, style="cyan"),
+                self._start(Spinner("dots", text=label, style=self.styles["tool"]),
                             "thinking", transient=True)
             else:
-                self.console.print("Compacting older context…", style="dim")
+                self.console.print("Compacting older context…", style=self.styles["muted"])
             return
         if event == "compaction_fallback":
             if self.interactive:
                 self._stop()
             self.console.print(Text("SnapCompact unavailable: " + data["message"]
-                                    + " · Using text summarization.", style="yellow"))
+                                    + " · Using text summarization.", style=self.styles["warn"]))
             if self.interactive:
-                self._start(Spinner("dots", text="Summarizing older context…", style="cyan"),
+                self._start(Spinner("dots", text="Summarizing older context…", style=self.styles["tool"]),
                             "thinking", transient=True)
             return
         if event in {"context_compacted", "compaction_skipped"}:
@@ -478,21 +499,22 @@ class Display:
                 if "estimated_before" in data:
                     label += f" · estimated tokens {data['estimated_before']:,} → {data['estimated_after']:,}"
                 self.context_tokens = self.tokens_per_second = self.cached_tokens = None
-                self.console.print(Text(label, style="dim"))
+                self.console.print(Text(label, style=self.styles["muted"]))
             else:
-                self.console.print(Text("Summary skipped · " + data["message"], style="yellow"))
+                self.console.print(Text("Summary skipped · " + data["message"], style=self.styles["warn"]))
             if self.interactive:
                 self.state = "thinking"
-                self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
+                self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style=self.styles["tool"]),
                             "thinking", transient=True)
             return
         if event == 'retry_available':
             self._discard_failed_response()
             action = '/retry' if self.interactive else f"logician --resume {data['session_id']} --retry"
-            self.console.print(Text('Request stopped. Use ' + action + ' to continue from saved progress.', style='yellow'))
+            self.console.print(Text('Request stopped. Use ' + action + ' to continue from saved progress.',
+                                   style=self.styles["warn"]))
             return
         if event == "trace_warning":
-            self.console.print(Text(data["message"], style="yellow"))
+            self.console.print(Text(data["message"], style=self.styles["warn"]))
             return
         if self.interactive:
             self._emit_terminal(event, data)
@@ -506,7 +528,7 @@ class Display:
             if not self.show_thinking:
                 return
             self._headless_thinking = True
-            self.console.print(Text(data["text"], style="dim"), end="")
+            self.console.print(Text(data["text"], style=self.styles["muted"]), end="")
         elif event == "text":
             if self._headless_thinking:
                 self.console.print()
@@ -529,7 +551,7 @@ class Display:
                 self.console.print(Text(
                     "[questionnaire dismissed]" if answers == "__dismissed__"
                     else "[answers: " + json.dumps(answers, ensure_ascii=False) + "]",
-                    style="cyan",
+                    style=self.styles["tool"],
                 ))
             elif "is_error" in result:
                 self.console.print(Text(result.get("output", "")))
@@ -538,7 +560,7 @@ class Display:
             else:
                 self.console.print(Text(f"[exit {result['exit_code']}]"))
             if result.get("file_changes") or result.get("file_changes_unavailable"):
-                self.console.print(edit_summary(result))
+                self.console.print(edit_summary(result, self.styles))
         elif event == "error":
             self.console.print(Text(data["message"], style="red"))
         elif event == "mcp_status":
@@ -547,22 +569,22 @@ class Display:
                 + (f" {data['error']}" if data.get("error") else ""),
             ))
         elif event == "image_attached":
-            self.console.print(Text(f"[image: {data['name']} · {data['width']}×{data['height']}]", style="cyan"))
+            self.console.print(Text(f"[image: {data['name']} · {data['width']}×{data['height']}]", style=self.styles["tool"]))
         elif event == "context_rejected":
-            self.console.print(Text("[context edit rejected: " + data["message"] + "]", style="yellow"))
+            self.console.print(Text("[context edit rejected: " + data["message"] + "]", style=self.styles["warn"]))
         elif event == "skill_loaded":
-            self.console.print(Text(f"[skill: {data['name']}]", style="cyan"))
+            self.console.print(Text(f"[skill: {data['name']}]", style=self.styles["tool"]))
         elif event == "usage":
             incoming, outgoing = (f"{value:,}" if type(value) is int and value >= 0 else "?"
                                   for value in (data.get("prompt_tokens"), data.get("completion_tokens")))
             self.console.print(Text(
                 f"[tokens: {incoming} input · {outgoing} output]",
-                style="dim",
+                style=self.styles["muted"],
             ))
         elif event == "meter":
             self.console.print(Text(
                 f"\n[{data['elapsed_seconds']}s · {data['context_characters']:,} context characters]",
-                style="dim",
+                style=self.styles["muted"],
             ))
         elif event == "done":
             print(flush=True)
@@ -579,7 +601,7 @@ class Display:
                 self.reset_stats()
                 self._task_started = time.monotonic()
             self.state = "thinking"
-            self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style="cyan"),
+            self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style=self.styles["tool"]),
                         "thinking", transient=True)
         elif event in {"reasoning", "text"}:
             if event == "reasoning":
@@ -601,12 +623,12 @@ class Display:
             self._output = (self._output + data["text"])[-65536:]
             if self._mode == "tool":
                 lines = self._output.splitlines()[-4:]
-                preview = Spinner("dots", text="Running command…", style="cyan")
+                preview = Spinner("dots", text="Running command…", style=self.styles["tool"])
                 if not self.screen:
-                    preview = Group(preview, Text("\n".join(lines), style="dim"))
+                    preview = Group(preview, Text("\n".join(lines), style=self.styles["muted"]))
                 self._refresh(preview,
-                              full=Group(Spinner("dots", text="Running command…", style="cyan"),
-                                         Text(self._output, style="dim")))
+                              full=Group(Spinner("dots", text="Running command…", style=self.styles["tool"]),
+                                         Text(self._output, style=self.styles["muted"])))
         elif event == "tool_result":
             if self._tool_started is not None:
                 self.tool_seconds += time.monotonic() - self._tool_started
@@ -640,7 +662,7 @@ class Display:
                 incoming, outgoing = self.token_counts()
                 self.console.print(Text(
                     f"\n  ✓ {self.elapsed:.1f}s · {incoming} in / {outgoing} out"
-                    f" · {self.context_characters:,} context chars\n", style="dim",
+                    f" · {self.context_characters:,} context chars\n", style=self.styles["muted"],
                 ))
         elif event == "error":
             self._stop()
@@ -648,13 +670,13 @@ class Display:
             self.activity = None
             self.console.print(Panel(Text(data["message"]), title="Error", border_style="red"))
         elif event == "image_attached":
-            self.console.print(Text(f"  Image attached: {data['name']} · {data['width']}×{data['height']}", style="cyan"))
+            self.console.print(Text(f"  Image attached: {data['name']} · {data['width']}×{data['height']}", style=self.styles["tool"]))
         elif event == "context_rejected":
-            self.console.print(Text("  Context edit rejected: " + data["message"], style="yellow"))
+            self.console.print(Text("  Context edit rejected: " + data["message"], style=self.styles["warn"]))
         elif event == "context_changed":
-            self.console.print(Text(f"  Context updated: {data['groups']} active groups", style="dim"))
+            self.console.print(Text(f"  Context updated: {data['groups']} active groups", style=self.styles["muted"]))
         elif event == "skill_loaded":
-            self.console.print(Text(f"  Skill loaded: {data['name']}", style="cyan"))
+            self.console.print(Text(f"  Skill loaded: {data['name']}", style=self.styles["tool"]))
 
 
 @dataclass(slots=True)
@@ -692,7 +714,7 @@ async def interactive(agent, display):
                     failed = job.get("error") or job.get("exit_code") not in (None, 0)
                     screen.console.print(Text(f"Background job {job['job_id']} · {job['state']}"
                                               f" · exit {job.get('exit_code')} · /jobs logs {job['job_id']}",
-                                              style="yellow" if failed else "dim"))
+                                              style=display.styles["warn"] if failed else display.styles["muted"]))
             job_cache, job_owner = loaded, store.directory
             screen.invalidate()
 
@@ -701,24 +723,24 @@ async def interactive(agent, display):
         try:
             if action == "list":
                 jobs = await store.list()
-                screen.console.print(Text("Background jobs (current session)", style="bold cyan"))
+                screen.console.print(Text("Background jobs (current session)", style=display.styles["heading"]))
                 for job in jobs:
                     screen.console.print(Text(f"{job['job_id']} · {job['state']} · {job['command']}\n"
                                               f"  Log: {job['output_path']}"))
                 if not jobs:
-                    screen.console.print("No background jobs in this session.", style="dim")
-                screen.console.print("/jobs logs JOB_ID · /jobs stop JOB_ID", style="dim")
+                    screen.console.print("No background jobs in this session.", style=display.styles["muted"])
+                screen.console.print("/jobs logs JOB_ID · /jobs stop JOB_ID", style=display.styles["muted"])
             else:
                 info = await getattr(store, action)(job_id)
-                screen.console.print(Text(f"Job {info['job_id']} · {info['state']}", style="cyan"))
+                screen.console.print(Text(f"Job {info['job_id']} · {info['state']}", style=display.styles["tool"]))
                 if action == "logs":
                     screen.console.print(Text(info["output"] or "No output yet."))
         except (ValueError, OSError) as error:
-            screen.console.print(Text(str(error), style="yellow"))
+            screen.console.print(Text(str(error), style=display.styles["warn"]))
         try:
             await refresh_jobs()
         except (OSError, ValueError) as error:
-            screen.console.print(Text(str(error), style="yellow"))
+            screen.console.print(Text(str(error), style=display.styles["warn"]))
 
     def launch_job_action(action, job_id=None, store=None):
         task = asyncio.create_task(job_action(action, job_id, store))
@@ -728,10 +750,10 @@ async def interactive(agent, display):
     def show_agents(args):
         team = getattr(agent, "team", None)
         if not getattr(agent.config, "subagents", False):
-            screen.console.print("Delegation disabled. Start with --subagents to enable it.", style="dim")
+            screen.console.print("Delegation disabled. Start with --subagents to enable it.", style=display.styles["muted"])
             return
         if not team or not team.workers:
-            screen.console.print("No agents for this task.", style="dim")
+            screen.console.print("No agents for this task.", style=display.styles["muted"])
             return
         try:
             if len(args) == 2 and args[0] == "stop":
@@ -742,9 +764,9 @@ async def interactive(agent, display):
             for worker in team.select(args[0] if args else "all"):
                 screen.console.print(Text(f"{worker.id} · {worker.role} · {worker.state} · {worker.task}"))
                 if args:
-                    screen.console.print(Text("\n".join([*worker.activity, worker.output]), style="dim"))
+                    screen.console.print(Text("\n".join([*worker.activity, worker.output]), style=display.styles["muted"]))
         except ValueError as error:
-            screen.console.print(Text(str(error), style="yellow"))
+            screen.console.print(Text(str(error), style=display.styles["warn"]))
 
     def background_rows():
         parts = []
@@ -854,7 +876,7 @@ async def interactive(agent, display):
             elif len(arguments) == 2 and arguments[0] in {"status", "logs", "stop"}:
                 launch_job_action(arguments[0], arguments[1])
             else:
-                screen.console.print("Usage: /jobs [status|logs|stop JOB_ID]", style="yellow")
+                screen.console.print("Usage: /jobs [status|logs|stop JOB_ID]", style=display.styles["warn"])
         elif text == "/mcp":
             try:
                 if hasattr(agent, "reload_mcp"):
@@ -864,7 +886,7 @@ async def interactive(agent, display):
                 return
             servers = getattr(agent, "mcp_servers", [])
             if not servers:
-                display.console.print("No MCP servers configured. Use --mcp-config PATH.", style="dim")
+                display.console.print("No MCP servers configured. Use --mcp-config PATH.", style=display.styles["muted"])
             else:
                 display.console.print(Text("MCP servers: " + ", ".join(server.name for server in servers)))
                 display.console.print("Inspect: logician mcp tools SERVER [TOOL]\n"
@@ -875,7 +897,7 @@ async def interactive(agent, display):
                 display.context_characters = len(json.dumps(agent.messages()))
             skills = getattr(agent, "skills", [])
             if not skills:
-                display.console.print("No skills found in the configured skill directory.", style="dim")
+                display.console.print("No skills found in the configured skill directory.", style=display.styles["muted"])
             else:
                 table = Table("Skill", "Description", box=box.SIMPLE)
                 for skill in skills:
@@ -883,7 +905,7 @@ async def interactive(agent, display):
                     table.add_row(Text(skill.key + suffix), Text(skill.description))
                 display.console.print(table)
         elif text == "/skill":
-            display.console.print("Usage: /skill NAME [task]", style="dim")
+            display.console.print("Usage: /skill NAME [task]", style=display.styles["muted"])
         elif text == "/thinking":
             value = not display.show_thinking
             try:
@@ -902,9 +924,9 @@ async def interactive(agent, display):
             screen.set_expanded_tools(True)
             count = screen.find(text[8:].strip())
             if not count:
-                display.console.print("No matches in the displayed transcript.", style="dim")
+                display.console.print("No matches in the displayed transcript.", style=display.styles["muted"])
         elif text == "/search":
-            display.console.print("Usage: /search TEXT · PageUp/PageDown to browse", style="dim")
+            display.console.print("Usage: /search TEXT · PageUp/PageDown to browse", style=display.styles["muted"])
         elif text in {"/tools", "/tools hide", "/tools show"}:
             if text == "/tools":
                 display.show_tools = not screen.expanded_tools
@@ -913,7 +935,7 @@ async def interactive(agent, display):
             else:
                 screen.set_hidden("tool", text.endswith(" hide"))
         elif text == "/queue":
-            display.console.print("Usage: /queue MESSAGE", style="dim")
+            display.console.print("Usage: /queue MESSAGE", style=display.styles["muted"])
         elif (text.startswith("/") and text.partition(" ")[0] != "/compact" and not text.startswith("/skill ")
               and text.partition(" ")[0] not in QUEUED and not text.startswith("/queue ")):
             display.console.print("Unknown command. Use /help.", style="red")
@@ -949,7 +971,7 @@ async def interactive(agent, display):
                 display.pending_images = 0
         elif text.partition(" ")[0] == "/compact":
             display.state = "compacting"
-            display._start(Spinner("dots", text="Compacting context…", style="cyan"),
+            display._start(Spinner("dots", text="Compacting context…", style=display.styles["tool"]),
                            "thinking", transient=True)
             try:
                 strategy = text.partition(" ")[2].strip()
@@ -965,9 +987,9 @@ async def interactive(agent, display):
                 label = f"Context archived as {receipt['frames']} bitmap pages; full journal preserved."
             else:
                 label = "Context summarized; full journal preserved."
-            display.console.print(label, style="dim")
+            display.console.print(label, style=display.styles["muted"])
         else:
-            display.console.print(Text("\n❯ " + text + "\n", style="bold cyan"))
+            display.console.print(Text("\n❯ " + text + "\n", style=display.styles["user"]))
             commands.flush_shell()
             running_task = True
             try:
@@ -997,7 +1019,7 @@ async def interactive(agent, display):
                 await agent.shell.close()
                 display.state = "ready"
                 display.console.print("\nSteering now; previous work preserved." if steer_requested
-                                      else "\nInterrupted; session saved.", style="yellow")
+                                      else "\nInterrupted; session saved.", style=display.styles["warn"])
             except Exception as error:  # noqa: BLE001 -- UI boundary keeps the composer alive.
                 screen.interrupt_command()
                 display.emit("error", message=str(error))
@@ -1014,7 +1036,7 @@ async def interactive(agent, display):
             agent.add_input(item.text, images=item.images)
             queue.popleft()
             display.close()
-            display.console.print(Text("\n❯ " + item.text + "\n", style="bold cyan"))
+            display.console.print(Text("\n❯ " + item.text + "\n", style=display.styles["user"]))
             consumed = True
         display.pending = len(queue)
         screen.invalidate()
@@ -1025,7 +1047,8 @@ async def interactive(agent, display):
             return False
         item = queue[-1]
         if len(pending_images) + len(item.images) > MAX_BATCH_IMAGES:
-            display.console.print("Clear draft images with Alt+Backspace before taking this message back.", style="yellow")
+            display.console.print("Clear draft images with Alt+Backspace before taking this message back.",
+                                      style=display.styles["warn"])
             return True
         queue.pop()
         pending_images.extend(item.images)
@@ -1042,7 +1065,7 @@ async def interactive(agent, display):
         pending_images.extend(loaded)
         display.pending_images = len(pending_images)
         display.console.print(Text("Images for this message: " + ", ".join(i["name"] for i in pending_images),
-                                   style="cyan"))
+                                   style=display.styles["tool"]))
         screen.invalidate()
 
     async def paste_image():
@@ -1104,7 +1127,7 @@ async def interactive(agent, display):
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
                             delivery=delivery, attachments=pending_images, remove_image=remove_image,
-                            pending_messages=pending_messages,
+                            pending_messages=pending_messages, working=display.working_status,
                             background_jobs=background_rows,
                             clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"))
     previous_before_step = getattr(agent, "before_step", None)
@@ -1140,4 +1163,4 @@ async def interactive(agent, display):
         remaining_jobs = [job["job_id"] for job in job_cache if job["state"] in ACTIVE]
         if remaining_jobs:
             original_console.print(Text("Background jobs remain session-owned: " + ", ".join(remaining_jobs)
-                                        + ". Resume this session and use /jobs to inspect or stop them.", style="cyan"))
+                                        + ". Resume this session and use /jobs to inspect or stop them.", style=display.styles["tool"]))

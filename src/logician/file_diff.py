@@ -6,21 +6,22 @@ from prompt_toolkit.utils import get_cwidth
 from rich.cells import chop_cells
 from rich.text import Text
 
-from .themes import is_light
+from .themes import is_light, palette
 
 
-def edit_label(change, width):
+def edit_label(change, width, styles=None):
+    styles = styles or {"success": "green", "muted": "dim"}
     label = Text()
-    label.append("• ", style="dim")
+    label.append("• ", style=styles["muted"])
     label.append(change["kind"].capitalize(), style="bold")
     label.append(" " + "".join(c for c in change["path"] if c.isprintable()))
     if "added" in change:
         label.append(" (")
-        label.append(f"+{change['added']}", style="green")
+        label.append(f"+{change['added']}", style=styles["success"])
         label.append(f" -{change['removed']}", style="red")
         label.append(")")
     elif change.get("binary"):
-        label.append(" (binary)", style="dim")
+        label.append(" (binary)", style=styles["muted"])
     label.truncate(width, overflow="ellipsis")
     return label
 
@@ -70,6 +71,7 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
     light = is_light(theme)
     colors = {"+": "#14532d on #dcfce7" if light else "#b7e4c7 on #203c2b",
               "-": "#881337 on #ffe4e6" if light else "#f2b8bd on #49272b"}
+    muted = palette(theme)["muted"]
     result = Text()
     for number, marker, content, style in visible:
         prefix = f"  {number:>{gutter}} {marker}"
@@ -86,7 +88,7 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
             row.append(segment)
             row.truncate(width, overflow="ellipsis")
             row.append(" " * max(0, width - get_cwidth(row.plain)))
-            row.stylize(colors.get(marker, style))
+            row.stylize(colors.get(marker, muted if style == "dim" else style))
             result.append_text(row)
     if limit is not None:
         hidden = len(candidates) - len(visible)
@@ -97,5 +99,5 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
         if context:
             notices.append(f"{context} context lines hidden")
         if notices:
-            result.append("\n    … " + " · ".join(notices), style="dim")
+            result.append("\n    … " + " · ".join(notices), style=muted)
     return result

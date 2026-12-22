@@ -72,6 +72,19 @@ def code_theme(name):
     return palette(name)["code"]
 
 
+def rich_styles(name):
+    """Rich transcript styles derived from the palette; errors stay plain red."""
+    colors = palette(name)
+    return {
+        "user": f"bold {colors['accent']}",
+        "heading": f"bold {colors['accent']}",
+        "tool": colors["accent"],
+        "success": colors["success"],
+        "warn": colors["busy"],
+        "muted": colors["muted"],
+    }
+
+
 def style(name):
     colors = palette(name)
     background, foreground = colors["background"], colors["foreground"]

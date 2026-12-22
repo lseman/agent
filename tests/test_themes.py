@@ -56,3 +56,14 @@ def test_config_accepts_named_themes():
         assert "ayu-mirage" in str(error)
     else:
         raise AssertionError("invalid theme accepted")
+
+
+def test_rich_styles_mirror_the_palette():
+    from logician.themes import PALETTES, rich_styles
+    for name, colors in PALETTES.items():
+        styles = rich_styles(name)
+        assert styles["user"] == styles["heading"] == f"bold {colors['accent']}"
+        assert styles["tool"] == colors["accent"]
+        assert styles["success"] == colors["success"]
+        assert styles["warn"] == colors["busy"]
+        assert styles["muted"] == colors["muted"]
