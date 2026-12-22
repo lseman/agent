@@ -28,12 +28,14 @@ from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .markdown import Markdown
 from .shell import command_description
-from .themes import NAMES as THEME_NAMES, code_theme as resolve_code_theme, palette, rich_styles
+from .themes import code_theme as resolve_code_theme
+from .themes import palette, rich_styles
 
 COMMANDS = {
     "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
     "/connection": "Choose a saved model connection for this session",
     "/context-mode": "Choose context handling: auto, model, or manual",
+    "/legroom": "Choose direct context compression: /legroom [on|off]",
     "/retry": "Retry the failed model request; preserve completed tool results and files",
     "/model": "Choose and save a model: /model [NAME]",
     "/effort": "Choose and save reasoning effort: /effort [LEVEL]",
@@ -376,6 +378,7 @@ class Display:
         for label, value in (
             ("Connection", getattr(agent.config, 'connection', None) or 'Flat settings'),
             ("Context mode", context_mode(agent.config)),
+            ("Legroom", "on" if getattr(agent.config, "legroom", False) else "off"),
             ("Model", agent.config.model), ("Endpoint", agent.config.base_url),
             ("Session", agent.session.id), ("Journal", str(agent.session.path)),
             ("Settings", str(getattr(agent.config, "config_path", None) or default_config_path())),

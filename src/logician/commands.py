@@ -30,7 +30,7 @@ from .picker import pick_session
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
-QUEUED = {"/connection", "/context-mode", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
+QUEUED = {"/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
 
 
 def code_blocks(text):
@@ -168,6 +168,23 @@ class UserCommands:
                     raise ValueError('Usage: /context-mode [auto|model|manual]')
                 self.save(context_mode=value)
                 console.print(Text('Context mode: ' + value + ' (this session and new sessions)', style='dim'))
+        elif command == "/legroom":
+            previous = agent.config.legroom
+            current = "on" if previous else "off"
+            value = argument or await self.choose(
+                "Legroom: " + current, ("on", "off"), current,
+                text="Compress model requests directly; the setting is saved in config.json.",
+            )
+            if value is not None:
+                if value not in {"on", "off"}:
+                    raise ValueError("Usage: /legroom [on|off]")
+                agent.provider.set_legroom(value == "on")
+                try:
+                    self.save(legroom=value == "on")
+                except BaseException:
+                    agent.provider.set_legroom(previous)
+                    raise
+                console.print(Text("Legroom: " + value + " (this session and new sessions)", style="dim"))
         elif command == "/refresh":
             if argument:
                 raise ValueError("Usage: /refresh")

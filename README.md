@@ -31,6 +31,37 @@ Override with `--base-url` and `--model`, or `OPENAI_BASE_URL` and
 For an authenticated custom endpoint, save its URL and `api_key_env` together
 in [connection settings](docs/connections-context-retry.md).
 
+### Direct Legroom compression
+
+Enable optional context compression inside Logician, before requests go directly
+to your configured model server:
+
+```bash
+uv sync --extra dev --extra legroom
+uv run --extra legroom logician --legroom -p "Investigate the failing tests"
+uv run --extra legroom logician --no-legroom -p "Investigate the failing tests"
+```
+
+For a standalone installation, use `uv tool install '.[legroom]'` from this
+checkout. Compression defaults to off. Set `"legroom": true` in config.json to
+enable it by default; either CLI flag overrides that setting for the process.
+No proxy is needed. The local checkout uses `ecosystem/legroom` through uv.
+
+In the terminal, `/legroom` opens an **on / off** picker with the current state
+selected. Use `/legroom on` or `/legroom off` to set it directly. The command
+prints the resulting state and saves it for this session and new sessions;
+`/status` also displays `Legroom: on` or `off`. During an active task, the change
+waits in the queue until the task finishes.
+
+Only outgoing message copies are compressed; session history, tool definitions,
+and streaming responses remain intact. Compression runs off the event loop,
+once per request before HTTP retries, and also applies to child-agent requests.
+CCR retrieval and read-lifecycle replacements are disabled because this
+integration has no retrieval tool. Existing context limits and automatic
+compaction still apply. Provider metrics and request traces include Legroom's
+estimated before/after token counts; billing usage still comes from the server.
+An unavailable dependency or compression error stops the request with an error.
+
 ## How the agent works
 
 The system prompt guides the agent to inspect the workspace, preserve existing edits,
@@ -143,6 +174,9 @@ lock and replace the file atomically with mode 0600.
 ```text
 /model                     # choose from the endpoint's model list
 /model MODEL_ID            # switch and save a model by name
+/legroom                   # choose on/off; current state is selected
+/legroom on                # enable and save direct context compression
+/legroom off               # disable and save
 /effort                    # choose a saved reasoning effort
 /effort default            # omit the API field and use the server default
 /effort none               # request no reasoning, where supported
@@ -286,7 +320,7 @@ session journal retains the full conversation.
 [Terminal preview](docs/terminal-preview.svg) (sample conversation).
 Regenerate with `uv run python scripts/preview.py`.
 
-The interactive interface supports `/help`, `/connection`, `/context-mode`, `/retry`, `/context`, `/compact`,
+The interactive interface supports `/help`, `/connection`, `/context-mode`, `/legroom`, `/retry`, `/context`, `/compact`,
 `/status`, `/stats`, `/refresh`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
 Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
 With checkpoints enabled, foreground Bash commands also show **Edited**, **Added**,

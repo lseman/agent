@@ -38,6 +38,8 @@ def parser():
     add_connection_arguments(result, default_state_dir())
     result.add_argument("--subagents", action=argparse.BooleanOptionalAction,
                         help="Allow read-only delegation (default on in interactive sessions)")
+    result.add_argument("--legroom", action=argparse.BooleanOptionalAction,
+                        help="Compress model request context in process with Legroom (default off)")
     result.add_argument("--theme", choices=["auto", *THEME_NAMES])
     result.add_argument("--effort", choices=EFFORTS)
     result.add_argument("--context-mode", choices=CONTEXT_MODES, help="auto summaries, model-managed with overflow recovery, or manual")

@@ -32,8 +32,8 @@ def event(delta=None, finish=None, **extra):
 async def adapter():
     providers = []
 
-    async def create(handler):
-        provider = Provider(SimpleNamespace(base_url="http://local/v1/", api_key="secret", model="test"))
+    async def create(handler, **settings):
+        provider = Provider(SimpleNamespace(base_url="http://local/v1/", api_key="secret", model="test", **settings))
         headers = dict(provider.client.headers)
         await provider.client.aclose()
         provider.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), headers=headers)
@@ -242,6 +242,119 @@ async def test_tool_schemas_are_budgeted_before_any_http_request(adapter):
         await provider.complete([{"role": "user", "content": "hi"}], tools,
                                 lambda *args, **kwargs: None)
     assert not requests
+
+
+async def test_legroom_compresses_direct_request_without_mutating_history_or_tools(adapter):
+    from copy import deepcopy
+
+    legroom = pytest.importorskip("legroom")
+    rows = [{"id": index, "policy": "Never deploy without approval. " * 20} for index in range(40)]
+    messages = [
+        {"role": "system", "content": "Preserve the deployment policy."},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "read_1", "type": "function", "function": {"name": "bash", "arguments": '{}'}}]},
+        {"role": "tool", "tool_call_id": "read_1", "content": json.dumps(rows)},
+        {"role": "assistant", "content": "I have the records."},
+        {"role": "user", "content": "Continue reviewing."},
+        {"role": "assistant", "content": "Review complete."},
+        {"role": "user", "content": "What policy applies to the records?"},
+    ]
+    tools = [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}]
+    original, original_tools = deepcopy(messages), deepcopy(tools)
+    requests = []
+
+    def handler(request):
+        assert request.url == "http://local/v1/chat/completions"
+        requests.append(json.loads(request.content))
+        return response(Stream([event({"content": "Approval is required."}, "stop"), b"data: [DONE]\n\n"]))
+
+    provider = await adapter(handler, legroom=True)
+    reply = await provider.complete(messages, tools, lambda *args, **kwargs: None)
+    assert reply["content"] == "Approval is required."
+    outgoing = requests[0]["messages"]
+    assert provider.metrics["legroom"]["tokens_saved"] > 0
+    assert json.loads(legroom.expand_records(outgoing[2]["content"])) == rows
+    assert outgoing[0] == messages[0] and outgoing[-1] == messages[-1]
+    assert outgoing[1] == messages[1]
+    assert requests[0]["tools"] == tools == original_tools
+    assert messages == original
+    assert not provider._legroom[1].ccr_enabled
+    assert not provider._legroom[1].read_lifecycle_enabled
+
+
+async def test_legroom_runs_once_before_http_retries_and_does_not_block_event_loop(adapter):
+    import threading
+
+    attempts, compressions = [], []
+    loop_thread = threading.get_ident()
+
+    def handler(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx2.Response(503, content=b"busy")
+        return response(Stream([event({"content": "ok"}, "stop"), b"data: [DONE]\n\n"]))
+
+    def compress(messages, *, model, config):
+        compressions.append(threading.get_ident())
+        assert model == "test"
+        return SimpleNamespace(messages=messages, tokens_before=10, tokens_after=10,
+                               tokens_saved=0, warnings=[])
+
+    provider = await adapter(handler)
+    provider._legroom = compress, None
+    await provider.complete([{"role": "user", "content": "hello"}], [], lambda *args, **kwargs: None)
+    assert len(attempts) == 2
+    assert len(compressions) == 1 and compressions[0] != loop_thread
+
+
+async def test_legroom_failure_preserves_history_and_sends_no_request(adapter):
+    attempts = []
+    provider = await adapter(lambda request: attempts.append(request))
+
+    def fail(messages, **kwargs):
+        messages[0]["content"] = "corrupted"
+        raise RuntimeError("compression failed")
+
+    provider._legroom = fail, None
+    messages = [{"role": "user", "content": "original"}]
+    with pytest.raises(RuntimeError, match="compression failed"):
+        await provider.complete(messages, [], lambda *args, **kwargs: None)
+    assert not attempts
+    assert messages == [{"role": "user", "content": "original"}]
+
+
+def test_legroom_is_optional_and_missing_dependency_has_actionable_error(monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def without_legroom(name, *args, **kwargs):
+        if name == "legroom":
+            raise ImportError("not installed")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_legroom)
+    with pytest.raises(ValueError, match=r"logician\[legroom\].*--no-legroom"):
+        Provider(SimpleNamespace(base_url="http://local/v1", api_key="", model="test", legroom=True))
+
+
+async def test_disabled_legroom_does_not_import_optional_dependency(adapter, monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def without_legroom(name, *args, **kwargs):
+        if name == "legroom":
+            pytest.fail("disabled integration must not import Legroom")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_legroom)
+    provider = await adapter(lambda request: response(Stream([
+        event({"content": "ok"}, "stop"), b"data: [DONE]\n\n",
+    ])), legroom=False)
+    reply = await provider.complete([{"role": "user", "content": "hello"}], [], lambda *args, **kwargs: None)
+    assert reply["content"] == "ok"
+    assert "legroom" not in provider.metrics
 
 
 @pytest.mark.parametrize("interactive", [True, False])

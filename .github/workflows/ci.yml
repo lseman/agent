@@ -18,12 +18,14 @@ jobs:
         python: ['3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --frozen --extra dev
+      - run: uv sync --frozen --extra dev --extra legroom
       - run: uv run ruff check src tests
-      - run: uv run pytest -q
+      - run: uv run --extra legroom pytest -q
       - run: uv build
       - name: Verify installed command
         run: |

@@ -149,3 +149,23 @@ def test_trace_settings_are_opt_in_and_limits_are_validated(tmp_path):
                 {'trace_max_bytes': 2 ** 31}):
         with pytest.raises(ValueError):
             settings.update(bad)
+
+
+def test_legroom_flags_override_saved_setting_without_rewriting_it(tmp_path):
+    import pytest
+
+    from logician.config import Settings
+
+    arguments = ["--workspace", str(tmp_path), "--state-dir", str(tmp_path)]
+    initial = Config.load(parser().parse_args(arguments))
+    assert initial.legroom is False
+    settings = Settings(initial.config_path)
+    settings.update({"legroom": True})
+    assert Config.load(parser().parse_args(arguments)).legroom is True
+    assert Config.load(parser().parse_args([*arguments, "--no-legroom"])).legroom is False
+    assert settings.read()["legroom"] is True
+    settings.update({"legroom": False})
+    assert Config.load(parser().parse_args([*arguments, "--legroom"])).legroom is True
+    for invalid in ("true", 1, None):
+        with pytest.raises(ValueError, match="legroom must be a boolean"):
+            settings.update({"legroom": invalid})

@@ -1,6 +1,7 @@
 import io
 from types import SimpleNamespace
 
+import pytest
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 from rich.text import Text
@@ -16,6 +17,89 @@ from logician.ui import COMMANDS, Display
 
 def quiet(*args, **kwargs):
     pass
+
+
+async def test_legroom_picker_displays_state_saves_toggle_and_can_be_cancelled(tmp_path, monkeypatch):
+    pytest.importorskip("legroom")
+    from logician.commands import QUEUED
+    from logician.config import Settings
+    from logician.provider import Provider
+
+    settings = Settings(tmp_path / "config.json")
+    settings.update({"legroom": False, "max_turns": 17})
+    config = Config("test", "http://local/v1", "", tmp_path, tmp_path,
+                    checkpoints=False, config_path=settings.path)
+    provider = Provider(config)
+    session = Session(tmp_path, tmp_path)
+    shell = Shell(tmp_path, quiet)
+    agent = Agent(config, session, provider, shell, quiet)
+    output = io.StringIO()
+    display = Display(interactive=True, console=Console(file=output))
+    screen = TerminalScreen(tmp_path, display.footer, COMMANDS, quiet, lambda: False, quiet,
+                            terminal_output=DummyOutput())
+    commands = UserCommands(agent, display, screen)
+    history = list(session.messages)
+    choices = []
+
+    async def choose(title, values, current, **kwargs):
+        choices.append((title, values, current))
+        return "on" if len(choices) == 1 else None
+
+    monkeypatch.setattr(commands, "choose", choose)
+    try:
+        assert "/legroom" in COMMANDS and "/legroom" in QUEUED
+        await commands.execute("/legroom")
+        assert choices[0] == ("Legroom: off", ("on", "off"), "off")
+        assert agent.config.legroom and provider._legroom is not None
+        assert settings.read() == {"legroom": True, "max_turns": 17}
+        display.status(agent)
+        assert "Legroom: on" in output.getvalue()
+        assert "Legroom" in output.getvalue()
+        await commands.execute("/legroom off")
+        assert not agent.config.legroom and provider._legroom is None
+        assert settings.read()["legroom"] is False
+        assert "Legroom: off" in output.getvalue()
+        await commands.execute("/legroom")
+        assert not agent.config.legroom and provider._legroom is None
+        assert choices[-1][-1] == "off"
+        with pytest.raises(ValueError, match="Usage: /legroom"):
+            await commands.execute("/legroom maybe")
+        assert session.messages == history
+    finally:
+        await provider.close()
+        await shell.close()
+        session.close()
+
+
+async def test_legroom_setting_failure_rolls_back_provider(tmp_path, monkeypatch):
+    pytest.importorskip("legroom")
+    from logician.config import Settings
+    from logician.provider import Provider
+
+    settings = Settings(tmp_path / "config.json")
+    settings.update({"legroom": True})
+    config = Config("test", "http://local/v1", "", tmp_path, tmp_path,
+                    checkpoints=False, config_path=settings.path, legroom=True)
+    provider = Provider(config)
+    session = Session(tmp_path, tmp_path)
+    shell = Shell(tmp_path, quiet)
+    agent = Agent(config, session, provider, shell, quiet)
+    display = Display(interactive=True, console=Console(file=io.StringIO()))
+    commands = UserCommands(agent, display, None)
+
+    def fail(**changes):
+        raise OSError("settings are read-only")
+
+    monkeypatch.setattr(commands, "save", fail)
+    try:
+        with pytest.raises(OSError, match="read-only"):
+            await commands.execute("/legroom off")
+        assert agent.config.legroom and provider._legroom is not None
+        assert settings.read()["legroom"] is True
+    finally:
+        await provider.close()
+        await shell.close()
+        session.close()
 
 
 async def test_sessions_can_be_renamed_forked_switched_and_searched(tmp_path):

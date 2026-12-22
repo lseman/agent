@@ -16,6 +16,7 @@ DEFAULTS = {
     "base_url": "http://100.102.123.74:8080/v1",
     "theme": "auto", "max_turns": 100, "checkpoints": True,
     "trace_requests": False, "trace_max_bytes": 32 * 1024 * 1024,
+    "legroom": False,
     "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
     "compaction_strategy": "summary",
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
@@ -67,7 +68,7 @@ def validate(data):
     limit = data.get("max_subagents", 2)
     if type(limit) is not int or not 1 <= limit <= 4:
         raise ValueError("max_subagents must be an integer from 1 to 4")
-    for key in ("subagents", "checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests"):
+    for key in ("subagents", "checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests", "legroom"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
     trace_limit = data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"])
@@ -273,6 +274,7 @@ class Config:
     retry_budget_s: float = 30
     stream_idle_timeout_s: float = 120
     trace_requests: bool = False
+    legroom: bool = False
     trace_max_bytes: int = 32 * 1024 * 1024
     connection: str | None = None
     api_key_env: str | None = None
@@ -305,7 +307,7 @@ class Config:
             options["base_url"] = os.getenv("OPENAI_BASE_URL") or configured_url
 
         # None means omitted. Keep explicit zero values for validation.
-        for key in ("model", "base_url", "max_turns", "theme", "context_window", "context_mode"):
+        for key in ("model", "base_url", "max_turns", "theme", "context_window", "context_mode", "legroom"):
             override = getattr(args, key, None)
             if override is not None and override != "":
                 options[key] = override

@@ -6,6 +6,7 @@ import math
 import re
 import time
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -54,6 +55,8 @@ class Provider:
         self.request_max_retries = getattr(config, "request_max_retries", 2)
         self.retry_budget_s = getattr(config, "retry_budget_s", 30)
         self.stream_idle_timeout_s = getattr(config, "stream_idle_timeout_s", 120)
+        self.metrics = {}
+        self.set_legroom(getattr(config, "legroom", False))
         headers = {"Accept": "text/event-stream"}
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
@@ -64,11 +67,28 @@ class Provider:
         self.model = config.model
         self.reasoning_effort = getattr(config, "reasoning_effort", None)
         self.context_limit = getattr(config, "context_window", None)
-        self.metrics = {}
         self.trace = None
         self._trace_request = None
         self._trace_started = 0
         self.image_store = ImageStore(config.state_dir) if getattr(config, "state_dir", None) else None
+
+    def set_legroom(self, enabled):
+        """Switch compression between requests without reconnecting the provider."""
+        integration = None
+        if enabled:
+            try:
+                from legroom import CompressConfig, compress
+            except ImportError as error:
+                raise ValueError(
+                    "Legroom is enabled but unavailable. Install 'logician[legroom]' "
+                    "(uv sync --extra legroom from this checkout), or use --no-legroom."
+                ) from error
+            # This provider has no CCR retrieval tool; retain inline evidence.
+            integration = (compress, CompressConfig(
+                ccr_enabled=False, read_lifecycle_enabled=False, strict=True,
+            ))
+        self._legroom = integration
+        self.metrics.pop("legroom", None)
 
     async def catalog(self, timeout=10):
         response = await self.client.get(self.base_url + "/models", timeout=timeout)
@@ -239,6 +259,16 @@ class Provider:
 
     async def _complete(self, messages, tools, emit):
         self.metrics = {"context_limit": self.context_limit, "cached_tokens": None}
+        if self._legroom is not None:
+            compressor, config = self._legroom
+            result = await asyncio.to_thread(
+                compressor, deepcopy(messages), model=self.model, config=config,
+            )
+            messages = result.messages
+            self.metrics["legroom"] = {
+                "tokens_before": result.tokens_before, "tokens_after": result.tokens_after,
+                "tokens_saved": result.tokens_saved, "warnings": result.warnings,
+            }
         check_budget(messages, tools, self.context_limit)
         if any(message.get("images") for message in messages):
             if self.image_store is None:

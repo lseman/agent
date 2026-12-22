@@ -59,6 +59,18 @@ def invoke(tmp_path, url, *extra):
     ], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15, check=False)
 
 
+@pytest.mark.parametrize("flag", ["--legroom", "--no-legroom"])
+def test_cli_legroom_toggle_uses_direct_endpoint(tmp_path, flag):
+    pytest.importorskip("legroom")
+    with endpoint([[({"content": "Direct request completed."}, "stop")]]) as (url, requests):
+        result = invoke(tmp_path, url, flag)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert len(requests) == 1
+    assert requests[0]["messages"][-1] == {"role": "user", "content": "Create a file"}
+    assert not any(tool["function"]["name"] == "ccr_retrieve" for tool in requests[0]["tools"])
+    assert "Direct request completed." in result.stdout
+
+
 def test_cli_streams_fragmented_calls_executes_and_resumes(tmp_path):
     command = json.dumps({"command": "printf verified > result.txt; cat result.txt"})
     responses = [[

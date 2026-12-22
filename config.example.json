@@ -5,6 +5,7 @@
   "reasoning_effort": "default",
   "show_thinking": true,
   "auto_compact": true,
+  "legroom": false,
   "context_mode": null,
   "connections": {},
   "active_connection": null,
