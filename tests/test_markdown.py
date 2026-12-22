@@ -63,7 +63,8 @@ def test_inline_code_has_no_background_and_preserves_emphasis():
     segments = rendered(Markdown("`running` **`logs`** *`/tmp/demo.txt`* `#fff`"))
     for value in ("running", "logs", "/tmp/demo.txt"):
         segment = next(item for item in segments if value in item.text)
-        assert segment.style.color.name == "cyan"
+        from logician.themes import palette
+        assert segment.style.color.name == palette("monokai")["accent"]
         assert segment.style.bold
         assert segment.style.bgcolor is None
     assert next(item for item in segments if "/tmp/demo.txt" in item.text).style.italic

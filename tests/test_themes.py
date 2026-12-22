@@ -67,3 +67,30 @@ def test_rich_styles_mirror_the_palette():
         assert styles["success"] == colors["success"]
         assert styles["warn"] == colors["busy"]
         assert styles["muted"] == colors["muted"]
+
+
+def test_agent_markdown_recolors_on_theme_change(tmp_path):
+    from prompt_toolkit.input import create_pipe_input
+    from rich.text import Text
+    from logician.composer import TerminalScreen
+    from logician.markdown import Markdown
+    from test_terminal import ResizableOutput
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, {}, lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe,
+                                terminal_output=ResizableOutput(), theme="dracula")
+        message = Markdown("Run `example` and [docs](https://example.com).")
+        screen.print_block("answer", message)
+        before = Text.from_ansi(screen._blocks[-1]["text"])
+        screen.set_theme("nord")
+        after = Text.from_ansi(screen._blocks[-1]["text"])
+        assert before.plain == after.plain
+        assert screen._characters == sum(block["size"] for block in screen._blocks)
+        for text, name in ((before, "dracula"), (after, "nord")):
+            for word in ("example", "docs"):
+                position = text.plain.index(word)
+                spans = [span for span in text.spans if span.start <= position < span.end]
+                assert any(span.style.color and span.style.color.name == palette(name)["accent"]
+                           for span in spans)
+        assert message.code_theme == code_theme("nord")

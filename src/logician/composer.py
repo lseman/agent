@@ -613,6 +613,15 @@ class TerminalScreen:
     def set_theme(self, name):
         self.theme = name
         self.app.style = theme_style(name)
+        for block in self._blocks:
+            if "renderable" in block:
+                block["text"] = self._encode(block["renderable"])[-1_000_000:]
+                full = block["full_renderable"]
+                block["full"] = self._encode(full)[-1_000_000:] if full is not None else None
+                block["size"] = max(len(block["text"]), len(block["full"] or ""))
+        self._characters = sum(block["size"] for block in self._blocks)
+        while self._characters > 1_000_000 and len(self._blocks) > 1:
+            self._characters -= self._blocks.pop(0)["size"]
         self._version += 1
         self.invalidate()
 
@@ -760,8 +769,10 @@ class TerminalScreen:
 
     def _encode(self, renderable, *, end="\n"):
         stream = io.StringIO()
-        Console(file=stream, width=max(1, self.app.output.get_size().columns),
-                force_terminal=True, color_system="truecolor").print(renderable, end=end, soft_wrap=True)
+        renderer = Console(file=stream, width=max(1, self.app.output.get_size().columns),
+                           force_terminal=True, color_system="truecolor")
+        renderer.logician_theme = self.theme
+        renderer.print(renderable, end=end, soft_wrap=True)
         return stream.getvalue()
 
     def begin_command(self, panel, call_id=None, *, description=None):
@@ -820,7 +831,9 @@ class TerminalScreen:
 
     def print_block(self, kind, renderable, full=None):
         self._append({"kind": kind, "text": self._encode(renderable),
-                      "full": self._encode(full) if full is not None else None})
+                      "full": self._encode(full) if full is not None else None,
+                      **({"renderable": renderable, "full_renderable": full}
+                         if kind in {"answer", "thinking"} else {})})
 
     def set_hidden(self, kind, hidden):
         if hidden:
@@ -907,6 +920,7 @@ class TerminalScreen:
                 stream = io.StringIO()
                 renderer = Console(file=stream, width=width, force_terminal=True,
                                    color_system="truecolor")
+                renderer.logician_theme = self.theme
                 show_full = tool_open if self.live_kind == "tool" else self.expanded_tools
                 live = self.live_full if show_full and self.live_full is not None else self.live
                 renderer.print(live, end="")

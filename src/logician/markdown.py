@@ -7,6 +7,8 @@ from rich.markdown import Markdown as RichMarkdown
 from rich.style import Style
 from rich.theme import Theme
 
+from .themes import NAMES, code_theme, palette
+
 HEX_COLOR = re.compile(r"(?<![\w/#])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?!\w)")
 
 
@@ -64,6 +66,17 @@ class Markdown(RichMarkdown):
         return result
 
     def __rich_console__(self, console, options):
-        styles = {"markdown.code": Style(color="cyan", bold=True), **self.color_styles}
+        fallback = next((name for name in NAMES if code_theme(name) == self.code_theme), "auto")
+        theme = getattr(console, "logician_theme", fallback)
+        colors = palette(theme)
+        self.code_theme = code_theme(theme)
+        styles = {
+            "markdown.code": Style(color=colors["accent"], bold=True),
+            "markdown.link": Style(color=colors["accent"], underline=True),
+            "markdown.link_url": Style(color=colors["accent"], underline=True),
+            "markdown.h1": Style(color=colors["accent"], bold=True),
+            "markdown.h2": Style(color=colors["accent"], bold=True),
+            **self.color_styles,
+        }
         with console.use_theme(Theme(styles)):
             yield from super().__rich_console__(console, options)
