@@ -8,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-from .config import Settings, settings_path
+from .config import Settings, mcp_settings_path, settings_path, validate_mcp
 from .mcp import MCP, load_servers, parse_servers, tool_name
 
 
@@ -53,16 +53,8 @@ def assignments(values):
     return result
 
 
-def edit_server(args, config_path, path, servers):
-    target = path if args.mcp_config else config_path
-    legacy = bool(args.mcp_config and "mcpServers" in json.loads(target.read_text()))
-    key = "mcpServers" if legacy else "mcp_servers"
-
-    def validate_legacy(data):
-        parse_servers(data)
-        return data
-
-    store = Settings(target, validator=validate_legacy) if legacy else Settings(target)
+def edit_server(args, path):
+    store = Settings(path, validator=validate_mcp)
     options = {}
     if args.action == "add":
         if bool(args.url) == bool(args.command):
@@ -80,7 +72,8 @@ def edit_server(args, config_path, path, servers):
         parse_servers({"mcpServers": {args.name: options}})
 
     def change(data):
-        catalog = dict(data.get(key, {server.name: server.options for server in servers}))
+        key = "mcp_servers" if "mcp_servers" in data else "mcpServers"
+        catalog = dict(data.get(key, {}))
         if args.action == "add":
             if args.name in catalog and not args.replace:
                 raise ValueError(f"Server {args.name} already exists; use --replace to update it")
@@ -94,7 +87,7 @@ def edit_server(args, config_path, path, servers):
 
     store.update(change)
     return {"server": args.name, "action": "added" if args.action == "add" else "removed",
-            "config": str(target)}, 0
+            "config": str(path)}, 0
 
 
 async def run(args):
@@ -103,16 +96,10 @@ async def run(args):
     if not workspace.is_dir():
         raise ValueError(f"Workspace is not a directory: {workspace}")
     config_path = settings_path(args.config, state_dir=state_dir)
-    settings = Settings(config_path).read()
-    path = Path(args.mcp_config).expanduser().resolve() if args.mcp_config else state_dir / "mcp.json"
-    if args.mcp_config and not path.is_file():
-        raise ValueError(f"MCP configuration not found: {path}")
-    if not args.mcp_config and "mcp_servers" in settings:
-        path = config_path
-    path = path if path.is_file() else None
-    servers = load_servers(path)
+    path = mcp_settings_path(config_path, state_dir, args.mcp_config)
     if args.action in {"add", "remove"}:
-        return edit_server(args, config_path, path, servers)
+        return edit_server(args, path)
+    servers = load_servers(path)
     if args.action in {None, "list"}:
         return [{"name": server.name, "disabled": server.options.get("disabled", False),
                  "transport": "stdio" if "command" in server.options else "http"}

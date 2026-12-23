@@ -135,9 +135,9 @@ def test_add_stdio_and_http_servers_and_remove_without_connecting(tmp_path, monk
                    "--", sys.executable, str(FIXTURE))
     assert added.returncode == 0, added.stderr
     path = Path(json.loads(added.stdout)["config"])
-    assert path.parent.name == "logician"
+    assert path.parent.name == "logician" and path.name == "mcp.json"
     assert not (tmp_path / "mcp-logs").exists()
-    assert json.loads(path.read_text())["mcp_servers"]["math"]["env"]["LOGICIAN_MCP_TEST"] == "${MCP_LITERAL_TOKEN}"
+    assert json.loads(path.read_text())["mcpServers"]["math"]["env"]["LOGICIAN_MCP_TEST"] == "${MCP_LITERAL_TOKEN}"
     called = invoke(tmp_path, "call", "math", "add", '{"a":10,"b":20}')
     assert called.returncode == 0, called.stderr
     receipt = json.loads(called.stdout)
@@ -147,10 +147,10 @@ def test_add_stdio_and_http_servers_and_remove_without_connecting(tmp_path, monk
                   "--header", "Authorization=Bearer ${MCP_LITERAL_TOKEN}")
     assert http.returncode == 0, http.stderr
     assert "expanded-value" not in http.stdout
-    assert json.loads(path.read_text())["mcp_servers"]["docs"]["headers"]["Authorization"] == "Bearer ${MCP_LITERAL_TOKEN}"
+    assert json.loads(path.read_text())["mcpServers"]["docs"]["headers"]["Authorization"] == "Bearer ${MCP_LITERAL_TOKEN}"
     removed = invoke(tmp_path, "remove", "docs")
     assert removed.returncode == 0, removed.stderr
-    assert "docs" not in json.loads(path.read_text())["mcp_servers"]
+    assert "docs" not in json.loads(path.read_text())["mcpServers"]
     assert path.stat().st_mode & 0o777 == 0o600
 
 
@@ -163,8 +163,9 @@ def test_mutation_preserves_preferences_and_legacy_catalog_and_rejects_invalid_e
     assert result.returncode == 0, result.stderr
     path = Path(json.loads(result.stdout)["config"])
     data = json.loads(path.read_text())
-    assert data["model"] == "keep-model" and data["theme"] == "light"
-    assert set(data["mcp_servers"]) == {"extra", "math", "broken", "off"}
+    assert Settings(default_config_path()).read() == {"model": "keep-model", "theme": "light"}
+    assert set(data) == {"mcpServers"}
+    assert set(data["mcpServers"]) == {"extra", "math", "broken", "off"}
     before = path.read_text()
     for arguments in [("add", "extra", "--url", "https://other.example/mcp"),
                       ("remove", "missing"), ("add", "invalid", "--url", "ftp://invalid"),
@@ -174,7 +175,7 @@ def test_mutation_preserves_preferences_and_legacy_catalog_and_rejects_invalid_e
         assert path.read_text() == before
     replaced = invoke(tmp_path, "add", "extra", "--replace", "--url", "https://other.example/mcp")
     assert replaced.returncode == 0, replaced.stderr
-    assert json.loads(path.read_text())["mcp_servers"]["extra"]["url"] == "https://other.example/mcp"
+    assert json.loads(path.read_text())["mcpServers"]["extra"]["url"] == "https://other.example/mcp"
 
 
 def test_explicit_legacy_mcp_config_can_be_edited(tmp_path):
@@ -199,3 +200,43 @@ def test_concurrent_additions_do_not_lose_servers(tmp_path):
         list(executor.map(add, ["one", "two", "three", "four"]))
     result = invoke(tmp_path, "list")
     assert {item["name"] for item in json.loads(result.stdout)} == {"one", "two", "three", "four"}
+
+
+def test_split_existing_catalog_preserves_settings_and_literal_secrets(tmp_path):
+    path = tmp_path / "config.json"
+    catalog = {"docs": {"url": "https://example.com/mcp", "headers": {"Authorization": "${TOKEN}"}}}
+    preferences = {"model": "my-model", "theme": "light", "hooks": {}}
+    path.write_text(json.dumps({**preferences, "mcp_servers": catalog}))
+    listed = invoke(tmp_path, "--config", str(path), "list")
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout)[0]["name"] == "docs"
+    assert json.loads(path.read_text()) == preferences
+    separate = path.with_name("mcp.json")
+    assert json.loads(separate.read_text()) == {"mcpServers": catalog}
+    assert separate.stat().st_mode & 0o777 == 0o600
+    before = path.read_bytes()
+    assert invoke(tmp_path, "--config", str(path), "remove", "docs").returncode == 0
+    assert json.loads(separate.read_text()) == {"mcpServers": {}}
+    assert path.read_bytes() == before
+
+
+def test_existing_mcp_file_wins_without_overwriting_either_file(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"mcp_servers": {"old": {"command": "old"}}}))
+    separate = path.with_name("mcp.json")
+    separate.write_text('{"mcpServers": {}}')
+    before = path.read_bytes(), separate.read_bytes()
+    listed = invoke(tmp_path, "--config", str(path), "list")
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout) == []
+    assert (path.read_bytes(), separate.read_bytes()) == before
+
+
+def test_invalid_inline_servers_do_not_get_removed(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"mcp_servers": {"invalid": {}}}')
+    before = path.read_bytes()
+    result = invoke(tmp_path, "--config", str(path), "list")
+    assert result.returncode != 0
+    assert path.read_bytes() == before
+    assert not path.with_name("mcp.json").exists()

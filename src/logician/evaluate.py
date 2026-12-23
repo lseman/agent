@@ -299,7 +299,8 @@ async def run_trial(options, case, seed, folder, *, provider_factory=Provider):
                                 env=env, capture_output=True, check=True)
     settings = {key: value for key, value in asdict(options).items()
                 if key not in {'trials', 'seed', 'timeout_s', 'api_key_env'}}
-    settings.update(no_skills=True, mcp_servers={})
+    settings.update(no_skills=True)
+    save(state / 'mcp.json', {'mcpServers': {}})
     save(state / 'config.json', settings)
     save(folder / 'task.json', {'schema_version': SCHEMA, 'task': case.name, 'seed': seed,
                               'prompt': case.prompt, 'input_sha256': digest([case.files, case.prompt, case.history]),

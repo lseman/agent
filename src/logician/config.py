@@ -212,7 +212,7 @@ class Settings:
         except ValueError as error:
             raise ValueError(f"{self.path}: {error}") from error
 
-    def update(self, changes, *, initialize=False):
+    def update(self, changes, *, initialize=False, remove=()):
         """Merge under a lock, preserving settings written by another session."""
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock_path = self.path.with_name(self.path.name + ".lock")
@@ -223,6 +223,8 @@ class Settings:
             if initialize and self.path.exists():
                 return data
             updates = changes(dict(data)) if callable(changes) else changes
+            for key in remove:
+                data.pop(key, None)
             data = self.validator({**data, **updates})
             temporary = None
             try:
@@ -251,6 +253,48 @@ def settings_path(selected=None, *, state_dir=None):
         if legacy.is_file() and legacy.resolve() != path:
             # Keep the old file as a backup; only the new path is used afterward.
             Settings(path).update(Settings(legacy).read(), initialize=True)
+    return path
+
+
+def validate_mcp(data):
+    from .mcp import parse_servers
+
+    parse_servers(data)
+    return data
+
+
+def mcp_settings_path(config_path, state_dir, selected=None):
+    """Resolve one server catalog for the agent, its shell and the standalone CLI."""
+    selected = selected or os.getenv("LOGICIAN_MCP_CONFIG")
+    if selected:
+        path = Path(selected).expanduser().resolve()
+        if not path.is_file():
+            raise ValueError(f"MCP configuration not found: {path}")
+        return path
+
+    path = config_path.with_name("mcp.json")
+    if path == config_path:
+        raise ValueError("Choose different files for --config and --mcp-config")
+    if path.is_file():
+        return path
+
+    store = Settings(path, validator=validate_mcp)
+    settings = Settings(config_path)
+    if "mcp_servers" in settings.read():
+        def migrate(current):
+            # Re-read under the config lock. Another process may have finished first.
+            if "mcp_servers" in current:
+                catalog = {"mcpServers": current["mcp_servers"]}
+                if store.update(catalog, initialize=True) != catalog:
+                    raise ValueError(f"{path} changed during migration. Original settings preserved.")
+            return {}
+
+        settings.update(migrate, remove=("mcp_servers",))
+    else:
+        legacy = state_dir / "mcp.json"
+        catalog = Settings(legacy, validator=validate_mcp).read() if legacy.is_file() else {}
+        store.update({"mcpServers": catalog.get("mcpServers", catalog.get("mcp_servers", {}))},
+                     initialize=True)
     return path
 
 
@@ -325,15 +369,7 @@ class Config:
             options["checkpoints"] = not disabled
         validate(options)
 
-        mcp_path = getattr(args, "mcp_config", None)
-        mcp_config = Path(mcp_path).expanduser().resolve() if mcp_path else None
-        if mcp_config is not None and not mcp_config.is_file():
-            raise ValueError(f"MCP configuration not found: {mcp_config}")
-        if mcp_config is None:
-            if "mcp_servers" in data:
-                mcp_config = config_path
-            elif (state_dir / "mcp.json").is_file():
-                mcp_config = state_dir / "mcp.json"
+        mcp_config = mcp_settings_path(config_path, state_dir, getattr(args, "mcp_config", None))
         skills_path = getattr(args, "skills_dir", None)
         no_skills = getattr(args, "no_skills", None)
         if no_skills is None:

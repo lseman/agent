@@ -64,6 +64,10 @@ An unavailable dependency or compression error stops the request with an error.
 
 ## How the agent works
 
+![Logician runtime architecture](docs/architecture.svg)
+
+*[Interactive version](docs/architecture.html) — click nodes for source citations and details.*
+
 The system prompt guides the agent to inspect the workspace, preserve existing edits,
 verify changes, and report failed or missing checks. The model chooses the checks.
 Put project-specific instructions such as the preferred test command in the workspace
@@ -152,13 +156,19 @@ retains normal shell access.
 
 ## Configuration and appearance
 
-Settings live in `~/.config/logician/config.json`, or
-`$XDG_CONFIG_HOME/logician/config.json` when `XDG_CONFIG_HOME` is set. The first run creates this file
-with defaults. Use `--config PATH` or `LOGICIAN_CONFIG` to choose another file.
+Logician keeps two files in `~/.config/logician/`, or `$XDG_CONFIG_HOME/logician/`
+when `XDG_CONFIG_HOME` is set. The first run creates both files.
+
+- [config.json](config.example.json) stores preferences, model connections and hooks.
+- [mcp.json](mcp.example.json) stores [MCP servers](#mcp-servers) under `mcpServers`.
+
+Use `--config PATH` or `LOGICIAN_CONFIG` to select a settings file. Logician looks
+for `mcp.json` in the same directory. Use `--mcp-config PATH` or `LOGICIAN_MCP_CONFIG`
+to choose a different server file. `/status` shows both paths.
+
 An existing `<state-dir>/config.json` is copied to the new location only when the
 new file is absent; the original is retained as a backup. `--state-dir` controls
 sessions and snapshots, independently of the settings path.
-See [config.example.json](config.example.json).
 
 ```json
 {
@@ -880,20 +890,14 @@ server path with your server's launch command:
 uv run logician --workspace . --mcp-config ./mcp.json
 ```
 
-MCP servers can also live under `mcp_servers` in the shared `config.json`:
+An explicit `--mcp-config` takes precedence over `LOGICIAN_MCP_CONFIG`, followed
+by the `mcp.json` alongside your settings. An existing server file wins even
+when its catalog is empty. Logician does not search the workspace for servers.
 
-```json
-{
-  "mcp_servers": {
-    "local": {"command": "python", "args": ["/path/to/server.py"]}
-  }
-}
-```
-
-An explicit `--mcp-config` takes precedence. The earlier `<state-dir>/mcp.json`
-format remains a fallback when `mcp_servers` is absent from config.json. A present
-empty `mcp_servers` object disables that fallback. Workspace configuration files
-are loaded only when explicitly passed.
+When the server file is missing, Logician moves any legacy `mcp_servers` entries
+out of `config.json` after validating and saving them in `mcp.json`. Otherwise it
+copies the catalog from `<state-dir>/mcp.json` if present, leaving the original
+as a backup. A fresh installation starts with `{"mcpServers": {}}`.
 
 MCP tools are accessed through Bash. The model receives the enabled
 server names and shell command syntax; schemas are fetched only when requested:
@@ -914,11 +918,9 @@ and their flags after `--`. Environment references are stored literally when
 single-quoted and expanded at call time. An existing name requires `--replace`,
 which replaces that server's entire entry. `remove` deletes only the named entry.
 
-Edits are validated and merged under the settings lock, preserving other servers
-and preferences. By default they go to `~/.config/logician/config.json`; servers
-from a legacy fallback file are preserved on the first edit. An explicit
-`--mcp-config` edits that file instead. `--config` chooses a different shared
-settings file. Open sessions refresh server names before the next model request;
+Edits are validated and merged under the server file's lock. By default,
+`add` and `remove` edit `~/.config/logician/mcp.json` without rewriting preferences.
+An explicit `--mcp-config` edits that file instead. Open sessions refresh server names before the next model request;
 `/mcp` also refreshes the displayed names.
 
 These commands work without a model connection. `list` reads configuration without

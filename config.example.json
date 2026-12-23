@@ -20,6 +20,5 @@
   "max_turns": 100,
   "max_subagents": 2,
   "subagent_scheduling": "auto",
-  "mcp_servers": {},
   "hooks": {}
 }

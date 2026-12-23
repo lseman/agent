@@ -144,7 +144,9 @@ def test_tool_names_are_stable_valid_and_namespaced():
 def test_default_and_explicit_configuration_paths(tmp_path):
     configuration(tmp_path, local=stdio())
     args = parser().parse_args(["--state-dir", str(tmp_path)])
-    assert Config.load(args).mcp_config == tmp_path / "mcp.json"
+    config = Config.load(args)
+    assert config.mcp_config == config.config_path.with_name("mcp.json")
+    assert json.loads(config.mcp_config.read_text()) == json.loads((tmp_path / "mcp.json").read_text())
     args.mcp_config = str(tmp_path / "missing.json")
     with pytest.raises(ValueError, match="configuration not found"):
         Config.load(args)
@@ -162,19 +164,18 @@ def test_open_session_refreshes_server_names_without_loading_schemas(tmp_path):
     from types import SimpleNamespace
 
     from logician.agent import Agent
-    from logician.config import Settings
     from logician.session import Session
     from logician.shell import Shell
 
-    settings = Settings(tmp_path / "config.json")
-    settings.update({"mcp_servers": {}})
-    config = Config("test", "http://local/v1", "local", tmp_path, tmp_path,
-                    checkpoints=False, config_path=settings.path)
+    config = Config.load(parser().parse_args([
+        "--config", str(tmp_path / "config.json"), "--state-dir", str(tmp_path),
+        "--workspace", str(tmp_path), "--no-checkpoints",
+    ]))
     session = Session(tmp_path, tmp_path)
     agent = Agent(config, session, SimpleNamespace(), Shell(tmp_path, quiet), quiet)
     try:
         assert not agent.mcp_servers
-        settings.update({"mcp_servers": {"new": {"command": "not-started"}}})
+        configuration(tmp_path, new={"command": "not-started"})
         agent.reload_mcp()
         assert [server.name for server in agent.mcp_servers] == ["new"]
         assert "MCP servers: new" in agent.system
@@ -200,3 +201,18 @@ async def test_tool_timeout_does_not_shorten_discovery(tmp_path, monkeypatch):
         assert mcp.statuses["local"]["state"] == "connected", mcp.statuses
         result = await mcp.execute("mcp__local__slow", {"seconds": 2})
         assert "TimeoutError" in result["error"]
+
+
+def test_mcp_path_precedence_and_fresh_files(tmp_path, monkeypatch):
+    root = tmp_path / "settings"
+    args = parser().parse_args(["--config", str(root / "config.json"), "--state-dir", str(tmp_path / "state")])
+    config = Config.load(args)
+    assert config.mcp_config == root / "mcp.json"
+    assert json.loads(config.mcp_config.read_text()) == {"mcpServers": {}}
+    assert "mcp_servers" not in json.loads(config.config_path.read_text())
+    other = tmp_path / "other.json"
+    other.write_text('{"mcpServers": {}}')
+    monkeypatch.setenv("LOGICIAN_MCP_CONFIG", str(other))
+    assert Config.load(args).mcp_config == other
+    args.mcp_config = str(config.mcp_config)
+    assert Config.load(args).mcp_config == config.mcp_config

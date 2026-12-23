@@ -416,6 +416,7 @@ class Display:
             ("Model", agent.config.model), ("Endpoint", agent.config.base_url),
             ("Session", agent.session.id), ("Journal", str(agent.session.path)),
             ("Settings", str(getattr(agent.config, "config_path", None) or default_config_path())),
+            ("MCP settings", str(getattr(agent.config, "mcp_config", None) or "None")),
             ("Theme", self.theme),
             ("Context (last request)", (f"{self.context_tokens if self.context_tokens is not None else '?'} / "
              f"{self.context_limit or '?'} tokens")),

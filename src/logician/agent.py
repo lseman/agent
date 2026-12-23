@@ -116,7 +116,8 @@ class Agent:
         self.review = None
         if getattr(self.config, "checkpoints", False):
             self.review = Review(self.config.workspace, self.config.state_dir, self.session.id,
-                                 exclude=(getattr(self.config, "config_path", None),))
+                                 exclude=(getattr(self.config, "config_path", None),
+                                          getattr(self.config, "mcp_config", None)))
 
     async def begin(self):
         """Announce the open session to user hooks once, however the session was reached."""
@@ -200,14 +201,6 @@ class Agent:
 
     def reload_mcp(self):
         path = getattr(self.config, "mcp_config", None)
-        config_path = getattr(self.config, "config_path", None)
-        if config_path and (path is None or path == config_path):
-            settings = Settings(config_path).read()
-            if "mcp_servers" in settings:
-                path = config_path
-            else:
-                legacy = self.config.state_dir / "mcp.json"
-                path = legacy if legacy.is_file() else None
         self.mcp_servers = [server for server in load_servers(path) if not server.options.get("disabled")]
         text = ""
         if self.mcp_servers:
