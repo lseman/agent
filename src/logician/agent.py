@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, suppress
 
 import httpx2
 
+from . import hooks
 from .ask import ASK_TOOL, AskUser
 from .config import (
     Config,
@@ -18,7 +19,6 @@ from .config import (
     new_session_config,
     restore_session_config,
 )
-from . import hooks
 from .context import check_budget, estimate, estimate_request, partition, prompt_budget
 from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers

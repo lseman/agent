@@ -18,14 +18,14 @@ jobs:
         python: ['3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
+      - name: Check out the pinned Legroom dependency
+        run: git submodule update --init -- ecosystem/legroom
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --frozen --extra dev --extra legroom
-      - run: uv run ruff check src tests
-      - run: uv run --extra legroom pytest -q
+      - run: uv run --no-sync ruff check src tests
+      - run: uv run --no-sync pytest -q
       - run: uv build
       - name: Verify installed command
         run: |

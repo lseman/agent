@@ -72,9 +72,10 @@ def test_rich_styles_mirror_the_palette():
 def test_agent_markdown_recolors_on_theme_change(tmp_path):
     from prompt_toolkit.input import create_pipe_input
     from rich.text import Text
+    from test_terminal import ResizableOutput
+
     from logician.composer import TerminalScreen
     from logician.markdown import Markdown
-    from test_terminal import ResizableOutput
 
     with create_pipe_input() as pipe:
         screen = TerminalScreen(tmp_path, list, {}, lambda text: None, lambda: False,

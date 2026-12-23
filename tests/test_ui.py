@@ -194,18 +194,18 @@ def test_task_stats_clear_missing_measurements_and_reset():
 
 
 def test_status_bar_icon_stays_still(monkeypatch):
-    import logician.composer as composer
+    from logician import composer
 
     for state in ("running command", "thinking", "responding", "calling tool", "compacting"):
         icons = []
         for now in (0, 0.125, 0.25):
-            monkeypatch.setattr(composer.time, "monotonic", lambda: now)
+            monkeypatch.setattr(composer.time, "monotonic", lambda now=now: now)
             fragments = status_bar(state, "model", 100, 0, 0, 0, width=80)
             icons.append(fragments[0][1])
             assert get_cwidth(icons[-1]) == 3
         assert icons == [" ● "] * 3
     for now in (0, 0.125):
-        monkeypatch.setattr(composer.time, "monotonic", lambda: now)
+        monkeypatch.setattr(composer.time, "monotonic", lambda now=now: now)
         assert status_bar("ready · 1 pending", "model", 100, 0, 0, 0, width=80)[0][1] == " ● "
 
 
@@ -240,7 +240,7 @@ def test_main_screen_colors_follow_the_theme():
 
 
 def test_working_status_pulses_and_hides_when_ready(monkeypatch):
-    import logician.ui as ui
+    from logician import ui
 
     display = ui.Display(interactive=True)
     assert display.working_status() == []
