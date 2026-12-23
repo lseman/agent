@@ -407,3 +407,18 @@ async def test_native_results_preserve_embedded_resources_and_images(tmp_path):
     assert len(result["images"]) == 1
     assert result["images"][0]["width"] == 4
     assert result["images"][0]["height"] == 3
+
+
+async def test_stdio_shutdown_handles_retired_process_group(tmp_path, monkeypatch):
+    client = stdio(tmp_path)
+    async with client:
+        process = client.transport.process
+        process.stdin.close()
+        await asyncio.wait_for(process.wait(), 2)
+
+        def retired_group(pid, sig):
+            assert pid == process.pid
+            raise PermissionError("group already retired")
+
+        monkeypatch.setattr(os, "killpg", retired_group)
+    assert client.transport.reader.done()

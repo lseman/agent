@@ -142,6 +142,17 @@ class StdioTransport:
                 if not future.done():
                     future.set_exception(error)
 
+    def _signal_group(self, sig):
+        try:
+            os.killpg(self.process.pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            # A reaped server no longer owns its group ID. Cleanup of any
+            # remaining descendants is best effort, but a live server must stop.
+            if self.process.returncode is None:
+                raise
+
     async def __aexit__(self, *_exc):
         if self.process is None:
             return
@@ -151,13 +162,11 @@ class StdioTransport:
         with suppress(TimeoutError):
             async with asyncio.timeout(.2):
                 await self.process.wait()
-        with suppress(ProcessLookupError):
-            os.killpg(self.process.pid, signal.SIGTERM)
+        self._signal_group(signal.SIGTERM)
         with suppress(TimeoutError):
             async with asyncio.timeout(1):
                 await self.process.wait()
-        with suppress(ProcessLookupError):
-            os.killpg(self.process.pid, signal.SIGKILL)
+        self._signal_group(signal.SIGKILL)
         await self.process.wait()
         self.reader.cancel()
         with suppress(asyncio.CancelledError):
