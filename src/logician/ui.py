@@ -179,6 +179,7 @@ class Display:
         self.pending = 0
         self.pending_images = 0
         self._mode = None
+        self._running_command = None
         self._reply = []
         self._thinking = []
         self._headless_thinking = False
@@ -206,6 +207,7 @@ class Display:
         self._live.start()
 
     def _stop(self):
+        self._running_command = None
         if self.screen and self._mode:
             self.screen.finish_live(transient=True)
             if self._mode == "reply":
@@ -238,6 +240,7 @@ class Display:
             self._live.stop()
             self._live = None
         self._mode = None
+        self._running_command = None
         self._reply = []
         self._thinking = []
 
@@ -252,11 +255,30 @@ class Display:
     def working_status(self):
         if self.state == "ready":
             return []
-        elapsed = max(0, time.monotonic() - self._task_started) if self._task_started is not None else 0
+        now = time.monotonic()
+        started = self._task_started
+        if self._running_command and self._tool_started is None:
+            started = self._running_command[1]  # A user shell command has no model turn.
+        elapsed = max(0, int(now - started)) if started is not None else 0
         # Pulse the dot without changing its width or shifting the label.
-        pulse = "class:status-muted" if int(time.monotonic() * 4) % 2 else "class:status-model"
-        return [(pulse, " ● "), ("class:status-muted", f"Working ({int(elapsed)}s · "),
-                ("class:status-model bold", "esc"), ("class:status-muted", " to interrupt)")]
+        pulse = "class:status-muted" if int(now * 4) % 2 else "class:status-model"
+        status = [(pulse, " ● "), ("class:status-muted", f"Working ({elapsed}s · "),
+                  ("class:status-model bold", "esc"), ("class:status-muted", " to interrupt)")]
+        if self._running_command and self.screen and "tool" not in self.screen.hidden_kinds:
+            command, start = self._running_command
+            seconds = int(now - start)
+            # Avoid flashing a second row for quick commands.
+            if seconds >= 1:
+                minutes, seconds = divmod(seconds, 60)
+                duration = f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
+                suffix = f" · {duration}"
+                width = self.screen.app.output.get_size().columns
+                available = width - 5 - len(suffix)
+                if available > 0:
+                    status.extend([("class:status-muted", "\n │ "), ("class:prompt", "$ "),
+                                   ("class:status-model", fit_label(command, available)),
+                                   ("class:status-muted", suffix)])
+        return status
 
     def footer(self):
         return status_bar(
@@ -430,6 +452,10 @@ class Display:
         self.state = "running command" if name == "bash" else "calling tool"
         label = "Running command…" if name == "bash" else f"Running {name}…"
         self._start(Spinner("dots", text=label, style=self.styles["tool"]), "tool", transient=True)
+        if name == "bash" and isinstance(arguments, dict) and arguments.get("command"):
+            preview = " ↵ ".join(command.replace("\t", " ").splitlines())
+            started = self._tool_started if self._tool_started is not None else time.monotonic()
+            self._running_command = (preview, started)
 
     def _tool_result(self, result):
         self._stop()
@@ -768,6 +794,13 @@ async def interactive(agent, display):
         if not getattr(agent.config, "subagents", False):
             screen.console.print("Delegation disabled. Start with --subagents to enable it.", style=display.styles["muted"])
             return
+        if not args:
+            mode = getattr(agent.config, "subagent_scheduling", "auto")
+            slots = getattr(agent.provider, "total_slots", None)
+            capacity = "server capacity unknown" if mode == "auto" else "server capacity ignored"
+            if slots:
+                capacity = f"{slots} shared inference slot{'s' if slots != 1 else ''}"
+            screen.console.print(Text(f"Scheduling {mode} · {capacity} · child limit {agent.config.max_subagents}"))
         if not team or not team.workers:
             screen.console.print("No agents for this task.", style=display.styles["muted"])
             return

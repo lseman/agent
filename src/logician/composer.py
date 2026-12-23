@@ -537,7 +537,8 @@ class TerminalScreen:
                 pending_view,
                 DynamicContainer(lambda: self._modal if self._modal is not None else empty_picker),
                 ConditionalContainer(
-                    Window(FormattedTextControl(working or list), height=1, wrap_lines=False),
+                    Window(FormattedTextControl(working or list), height=Dimension(min=1, max=2),
+                           dont_extend_height=True, wrap_lines=False),
                     filter=Condition(lambda: self._modal is None and bool(working and working())
                                      and get_app().output.get_size().rows >= 10),
                 ),

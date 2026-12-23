@@ -375,3 +375,103 @@ async def test_partial_usage_does_not_discard_reply(adapter, interactive):
             assert display.token_counts() == ("18", "?")
     finally:
         display.close()
+
+
+@pytest.mark.parametrize("slots", [1, 2, 4, None, 0, -1, True, "2"])
+async def test_adaptive_capacity_preserves_explicit_context(adapter, slots):
+    def handler(request):
+        assert request.url.path == "/props"
+        return httpx2.Response(200, json={"total_slots": slots, "default_generation_settings": {"n_ctx": 8192}})
+
+    provider = await adapter(handler, subagents=True, context_window=4096)
+    await provider.initialize()
+    assert provider.context_limit == 4096
+    assert provider.total_slots == (slots if type(slots) is int and slots > 0 else None)
+
+
+@pytest.mark.parametrize("enabled,mode", [(False, "auto"), (True, "fixed")])
+async def test_disabled_scheduling_skips_capacity_probe(adapter, enabled, mode):
+    def unexpected(request):
+        pytest.fail(f"Unexpected discovery request: {request.url}")
+
+    provider = await adapter(unexpected, context_window=4096, subagents=enabled, subagent_scheduling=mode)
+    await provider.initialize()
+    assert provider.total_slots is None
+
+
+@pytest.mark.parametrize("slots,expected", [(1, 1), (2, 2), (None, 3)])
+async def test_parent_and_children_share_stream_capacity(adapter, slots, expected):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    active = peak = probes = 0
+
+    class BlockingStream(httpx2.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if active == expected:
+                entered.set()
+            try:
+                await release.wait()
+                yield event({"content": "ok"}, "stop")
+                yield b"data: [DONE]\n\n"
+            finally:
+                active -= 1
+
+    def handler(request):
+        nonlocal probes
+        if request.url.path == "/props":
+            probes += 1
+            return httpx2.Response(200, json={"total_slots": slots})
+        return response(BlockingStream())
+
+    parent = await adapter(handler, subagents=True, context_window=4096)
+    await parent.initialize()
+    children = [await adapter(handler) for _ in range(2)]
+    for child in children:
+        child.inherit_capacity(parent)
+        assert child.context_limit == 4096
+    tasks = [asyncio.create_task(p.complete([], [], lambda *a, **kw: None)) for p in [parent, *children]]
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert peak == expected
+        if slots == 1:
+            tasks[1].cancel()  # queued
+            tasks[0].cancel()  # streaming
+    finally:
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
+    assert results[-1]["content"] == "ok"
+    assert probes == 1
+    if slots == 1:
+        assert all(isinstance(result, asyncio.CancelledError) for result in results[:2])
+    else:
+        assert all(result["content"] == "ok" for result in results)
+
+
+async def test_child_can_use_only_slot_during_parent_retry_backoff(adapter, monkeypatch):
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        if request.url.path == "/props":
+            return httpx2.Response(200, json={"total_slots": 1})
+        attempts += 1
+        if attempts == 1:
+            return httpx2.Response(503)
+        return response(Stream([event({"content": "ok"}, "stop"), b"data: [DONE]\n\n"]))
+
+    parent = await adapter(handler, subagents=True, context_window=4096)
+    await parent.initialize()
+    child = await adapter(handler)
+    child.inherit_capacity(parent)
+
+    async def backoff(emit, attempt, waited, delay, reason):
+        result = await asyncio.wait_for(child.complete([], [], emit), 2)
+        assert result["content"] == "ok"
+        return waited + delay
+
+    monkeypatch.setattr(parent, "_retry", backoff)
+    await parent.complete([], [], lambda *a, **kw: None)
+    assert attempts == 3

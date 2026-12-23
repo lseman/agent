@@ -549,3 +549,53 @@ async def test_working_line_escape_interrupts_and_preserves_draft(tmp_path):
         finally:
             screen.app.exit()
             await app
+
+
+async def test_command_timer_ticks_without_output_and_clears_on_finish(tmp_path, monkeypatch):
+    from logician import ui
+
+    now = 100
+    monkeypatch.setattr(ui, "time", SimpleNamespace(monotonic=lambda: now))
+    output = ResizableOutput()
+    display = Display(interactive=True)
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(
+            tmp_path, display.footer, COMMANDS, lambda text: None, lambda: False, lambda: None,
+            working=display.working_status, terminal_input=pipe, terminal_output=output,
+        )
+        display.screen, display.console = screen, screen.console
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: screen.app.is_running)
+            display.emit("turn", turn=1)
+            now += 30
+            display.emit("tool_start", call_id="a", name="bash",
+                         arguments='{"command":"pytest -q tests/test_terminal.py","description":"Testing"}')
+            pipe.send_text("my draft")
+            await until(lambda: "my draft" in "\n".join(rows(screen)))
+            assert "pytest" not in "\n".join(rows(screen))
+            now += 1
+            await until(lambda: "$ pytest -q tests/test_terminal.py · 1s" in "\n".join(rows(screen)))
+            frame = rows(screen)
+            index = next(i for i, line in enumerate(frame) if "$ pytest" in line)
+            assert "Working (31s" in frame[index - 1]
+            now += 1
+            await until(lambda: "test_terminal.py · 2s" in "\n".join(rows(screen)))
+            display.emit("shell_output", text="progress\n")
+            now += 61
+            output.size = Size(rows=18, columns=32)
+            screen.app._on_resize()
+            await until(lambda: "… · 1m 03s" in "\n".join(rows(screen)))
+            assert "$ pytest" in "\n".join(rows(screen))
+            display.emit("tool_result", result={"exit_code": 0, "output": ""})
+            await until(lambda: "$ pytest" not in "\n".join(rows(screen)))
+            assert "my draft" in "\n".join(rows(screen))
+            display.emit("tool_start", call_id="user-shell", name="bash", arguments='{"command":"sleep 10"}')
+            now += 3
+            await until(lambda: "$ sleep 10 · 3s" in "\n".join(rows(screen)))
+            display.close()
+            await until(lambda: "$ sleep" not in "\n".join(rows(screen)))
+        finally:
+            display.close()
+            screen.app.exit()
+            await app

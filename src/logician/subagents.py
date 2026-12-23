@@ -154,7 +154,8 @@ class Worker:
 
 
 class Team:
-    def __init__(self, config, session, emit):
+    def __init__(self, config, session, emit, *, provider=None):
+        self.provider = provider
         self.config = config
         self.directory = session.path.parent / session.id / "agents"
         self.emit = emit
@@ -231,7 +232,10 @@ class Team:
         provider = Provider(config)
         try:
             async with asyncio.timeout(300):
-                await provider.initialize()
+                if isinstance(self.provider, Provider):
+                    provider.inherit_capacity(self.provider)
+                else:
+                    await provider.initialize()
                 session = Session(self.directory, config.workspace)
                 try:
                     child = Agent(config, session, provider, None, observe, reader=Workspace(self.config),

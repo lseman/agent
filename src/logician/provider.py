@@ -5,7 +5,7 @@ import json
 import math
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -67,6 +67,10 @@ class Provider:
         self.model = config.model
         self.reasoning_effort = getattr(config, "reasoning_effort", None)
         self.context_limit = getattr(config, "context_window", None)
+        self._adaptive = (getattr(config, "subagents", False)
+                          and getattr(config, "subagent_scheduling", "auto") == "auto")
+        self.total_slots = None
+        self._slots = None
         self.trace = None
         self._trace_request = None
         self._trace_started = 0
@@ -102,25 +106,31 @@ class Provider:
         return sorted({item["id"] for item in await self.catalog()})
 
     async def initialize(self, *, catalog=None):
-        """Discover the served context limit, never the model's training-window limit."""
+        """Discover served context and optional inference capacity in one probe."""
         self.supports_vision = None
-        if self.context_limit:
+        if self.context_limit and not self._adaptive:
             return
         root = self.base_url.removesuffix("/v1")
         try:
             response = await self.client.get(root + "/props", params={"model": self.model}, timeout=3)
             if response.status_code == 200:
                 properties = response.json()
+                slots = properties.get("total_slots")
+                if self._adaptive and type(slots) is int and slots > 0:
+                    self.total_slots = slots
+                    self._slots = asyncio.Semaphore(slots)
                 modalities = properties.get("modalities", {})
                 if isinstance(modalities, dict) and type(modalities.get("vision")) is bool:
                     self.supports_vision = modalities["vision"]
                 settings = properties.get("default_generation_settings", {})
                 limit = settings.get("n_ctx")
-                if type(limit) is int and limit > 0:
+                if not self.context_limit and type(limit) is int and limit > 0:
                     self.context_limit = limit
                     return
         except (httpx2.HTTPError, ValueError, TypeError, AttributeError):
             pass
+        if self.context_limit:
+            return
         try:
             if catalog is None:
                 catalog = await self.catalog(timeout=3)
@@ -133,65 +143,76 @@ class Provider:
         except (httpx2.HTTPError, ValueError, TypeError, AttributeError, KeyError):
             pass
 
+    def inherit_capacity(self, parent):
+        """Same-model children share inference permits, never clients or metrics."""
+        self.context_limit = parent.context_limit
+        self.supports_vision = getattr(parent, "supports_vision", None)
+        self.total_slots = parent.total_slots
+        self._slots = parent._slots
+
     @asynccontextmanager
     async def _response(self, payload, emit):
         # Retry connection failures and transient HTTP statuses before consuming any output.
         # Once streaming starts, never replay a request that may already have produced tool calls.
         waited = 0
         for attempt in range(self.request_max_retries + 1):
-            self._trace_started = time.monotonic()
-            if self.trace:
-                self._trace_request = self.trace.request(payload, endpoint=self.url, settings={
-                    "attempt": attempt + 1, "request_max_retries": self.request_max_retries,
-                    "retry_budget_s": self.retry_budget_s, "stream_idle_timeout_s": self.stream_idle_timeout_s,
-                })
-            emit("connection", state="connecting", attempt=attempt + 1,
-                 max_attempts=self.request_max_retries + 1)
-            request = self.client.build_request("POST", self.url, json=payload)
-            try:
-                response = await self.client.send(request, stream=True)
-            except (httpx2.ConnectError, httpx2.ConnectTimeout) as error:
-                if attempt == self.request_max_retries:
-                    raise httpx2.ConnectError(
-                        f"Cannot reach the model server after {attempt + 1} attempt(s). "
-                        "Check base_url, your connection, and whether the server is running; then try again.",
-                        request=request,
-                    ) from error
-                self._finish_trace(status="connection_error", error_type=type(error).__name__)
-                waited = await self._retry(emit, attempt, waited, 0.5 * (attempt + 1), "Connection failed")
-                continue
-            except httpx2.TimeoutException as error:
-                raise httpx2.TimeoutException(
-                    "Timed out waiting for model response headers. The request was not retried. "
-                    "Check the server and stream_idle_timeout_s; then try again.", request=request,
-                ) from error
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < self.request_max_retries:
-                delay = retry_delay(response.headers.get("retry-after"), 0.5 * (attempt + 1))
-                reason = f"Model HTTP {response.status_code}"
-                self._finish_trace(status="http_error", http_status=response.status_code)
-                await response.aclose()
-                waited = await self._retry(emit, attempt, waited, delay, reason)
-                continue
-            try:
-                if response.status_code != 200:
-                    body = b""
-                    async for part in response.aiter_bytes():
-                        body += part[:4096 - len(body)]
-                        if len(body) >= 4096:
-                            break
-                    hint = ("Check your API key and server permissions." if response.status_code in {401, 403}
-                            else "Check base_url and the configured model." if response.status_code == 404
-                            else "The server is rate limiting requests; try again later." if response.status_code == 429
-                            else "Check the model server and try again.")
-                    raise RequestError(response.status_code, body.decode(errors="replace") + " · " + hint)
-                if "text/event-stream" not in response.headers.get("content-type", ""):
-                    raise RuntimeError("Model server did not return a text/event-stream response")
-                emit("connection", state="waiting", attempt=attempt + 1,
+            # Only hold capacity during a request, never during backoff or tool work.
+            async with self._slots or nullcontext():
+                self._trace_started = time.monotonic()
+                if self.trace:
+                    self._trace_request = self.trace.request(payload, endpoint=self.url, settings={
+                        "attempt": attempt + 1, "request_max_retries": self.request_max_retries,
+                        "retry_budget_s": self.retry_budget_s, "stream_idle_timeout_s": self.stream_idle_timeout_s,
+                    })
+                emit("connection", state="connecting", attempt=attempt + 1,
                      max_attempts=self.request_max_retries + 1)
-                yield response
-            finally:
-                await response.aclose()
-            return
+                request = self.client.build_request("POST", self.url, json=payload)
+                try:
+                    response = await self.client.send(request, stream=True)
+                except (httpx2.ConnectError, httpx2.ConnectTimeout) as error:
+                    if attempt == self.request_max_retries:
+                        raise httpx2.ConnectError(
+                            f"Cannot reach the model server after {attempt + 1} attempt(s). "
+                            "Check base_url, your connection, and whether the server is running; then try again.",
+                            request=request,
+                        ) from error
+                    self._finish_trace(status="connection_error", error_type=type(error).__name__)
+                    delay, reason = 0.5 * (attempt + 1), "Connection failed"
+                except httpx2.TimeoutException as error:
+                    raise httpx2.TimeoutException(
+                        "Timed out waiting for model response headers. The request was not retried. "
+                        "Check the server and stream_idle_timeout_s; then try again.", request=request,
+                    ) from error
+                else:
+                    try:
+                        if response.status_code not in {429, 500, 502, 503, 504} or attempt == self.request_max_retries:
+                            await self._check_response(response)
+                            emit("connection", state="waiting", attempt=attempt + 1,
+                                 max_attempts=self.request_max_retries + 1)
+                            yield response
+                            return
+                        delay = retry_delay(response.headers.get("retry-after"), 0.5 * (attempt + 1))
+                        reason = f"Model HTTP {response.status_code}"
+                        self._finish_trace(status="http_error", http_status=response.status_code)
+                    finally:
+                        await response.aclose()
+            waited = await self._retry(emit, attempt, waited, delay, reason)
+
+    @staticmethod
+    async def _check_response(response):
+        if response.status_code != 200:
+            body = b""
+            async for part in response.aiter_bytes():
+                body += part[:4096 - len(body)]
+                if len(body) >= 4096:
+                    break
+            hint = ("Check your API key and server permissions." if response.status_code in {401, 403}
+                    else "Check base_url and the configured model." if response.status_code == 404
+                    else "The server is rate limiting requests; try again later." if response.status_code == 429
+                    else "Check the model server and try again.")
+            raise RequestError(response.status_code, body.decode(errors="replace") + " · " + hint)
+        if "text/event-stream" not in response.headers.get("content-type", ""):
+            raise RuntimeError("Model server did not return a text/event-stream response")
 
     async def _retry(self, emit, attempt, waited, delay, reason):
         if waited + delay > self.retry_budget_s:

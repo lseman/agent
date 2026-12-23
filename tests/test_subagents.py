@@ -204,6 +204,8 @@ async def test_interactive_stop_all_releases_parent_wait(tmp_path, monkeypatch):
             screen = display.screen
             pipe.send_text("Please delegate\n")
             await until(lambda: "a1 · explorer · Inspect parser" in str(rows(screen)))
+            pipe.send_text("/agents\n")
+            await until(lambda: "Scheduling auto · server capacity unknown" in str(rows(screen)))
             pipe.send_text("/agents a1\n")
             await until(lambda: "running · Inspect parser" in str(rows(screen)))
             pipe.send_text("/agents stop all\n")
@@ -216,3 +218,55 @@ async def test_interactive_stop_all_releases_parent_wait(tmp_path, monkeypatch):
             await running
             await shell.close()
             session.close()
+
+
+def test_scheduling_modes():
+    for mode in ("auto", "fixed"):
+        validate({"subagent_scheduling": mode})
+    for mode in ("other", False, None, 1):
+        with pytest.raises(ValueError, match="subagent_scheduling"):
+            validate({"subagent_scheduling": mode})
+
+
+async def test_children_reuse_single_slot_discovery_and_parent_can_wait(tmp_path, monkeypatch):
+    import httpx2
+    from test_provider import Stream, event, response
+
+    from logician.provider import Provider
+
+    probes = 0
+    requests = []
+
+    async def send(client, request, **kwargs):
+        nonlocal probes
+        if request.url.path == "/props":
+            probes += 1
+            return httpx2.Response(200, json={"total_slots": 1})
+        messages = json.loads(request.content)["messages"]
+        requests.append(messages)
+        if len(requests) == 1:
+            delta = {"tool_calls": [
+                call("spawn_agent", role="reviewer", task="Inspect code"),
+                dict(call("wait_agent", agent_id="all"), index=1),
+            ]}
+            return response(Stream([event(delta, "tool_calls"), b"data: [DONE]\n\n"]))
+        return response(Stream([event({"content": "Reviewed"}, "stop"), b"data: [DONE]\n\n"]))
+
+    monkeypatch.setattr(httpx2.AsyncClient, "send", send)
+    config = Config("test", "http://localhost/v1", "", tmp_path, tmp_path / "state",
+                    subagents=True, checkpoints=False, context_window=16384)
+    session = Session(config.state_dir, tmp_path)
+    provider = Provider(config)
+    shell = Shell(tmp_path, lambda *a, **kw: None)
+    try:
+        await provider.initialize()
+        agent = Agent(config, session, provider, shell, lambda *a, **kw: None)
+        await asyncio.wait_for(agent.run("Delegate"), 3)
+        assert probes == 1
+        assert len(requests) == 3
+        assert "one inference slot" in requests[0][0]["content"]
+        assert "Reviewed" in requests[-1][-1]["content"]
+    finally:
+        await provider.close()
+        await shell.close()
+        session.close()
