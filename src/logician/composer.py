@@ -5,7 +5,7 @@ import difflib
 import io
 import re
 import time
-from itertools import islice
+from itertools import chain, groupby, islice
 from pathlib import Path
 
 from prompt_toolkit.application import Application, get_app
@@ -36,6 +36,7 @@ from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import Label, RadioList, SearchToolbar, TextArea
 from rich.console import Console
+from rich.spinner import Spinner
 from rich.text import Text
 
 from .draft import edit_draft
@@ -202,13 +203,21 @@ class TranscriptControl(FormattedTextControl):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._history_lines = [[]]
         self._transcript_fragments = None
         self._transcript_lines = [[]]
+
+    def set_history(self, fragments):
+        self._history_lines = list(split_lines(fragments))
+        self._transcript_fragments = None
 
     def create_content(self, width, height):
         fragments = self.text()
         if fragments is not self._transcript_fragments:
-            self._transcript_lines = list(split_lines(fragments))
+            # Only the last history line can share a row with live output.
+            tail = list(split_lines(fragments))
+            tail[0] = self._history_lines[-1] + tail[0]
+            self._transcript_lines = self._history_lines[:-1] + tail
             self._transcript_fragments = fragments
 
         lines = self._transcript_lines
@@ -255,12 +264,14 @@ class TerminalScreen:
         self.scroll_offset = 0
         self._reading_top = None
         self._cache_key = None
-        self._rendered = ""
+        self._history_text = self._live_text = ""
+        self._history_plain = [""]
         self._plain_lines = [""]
         self.theme = theme
-        self._fragments = []
-        self._history_parts_key = None
-        self._history_parts = []
+        self._history_fragments = []
+        self._live_query = ""
+        self._live_fragments = []
+        self._history_width = None
         self._fragment_parts_cache = {}
         self._keep_view = False
         self._modal = None
@@ -537,7 +548,7 @@ class TerminalScreen:
         self.app = Application(
             layout=Layout(self._layout, focused_element=self.input), full_screen=True, mouse_support=True,
             key_bindings=ConditionalKeyBindings(bindings, Condition(lambda: self._modal is None)),
-            refresh_interval=0.125, min_redraw_interval=0.05,
+            refresh_interval=0.125, min_redraw_interval=1 / 60,
             input=terminal_input, output=terminal_output,
             style=theme_style(theme),
         )
@@ -622,8 +633,7 @@ class TerminalScreen:
         self._characters = sum(block["size"] for block in self._blocks)
         while self._characters > 1_000_000 and len(self._blocks) > 1:
             self._characters -= self._blocks.pop(0)["size"]
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def expand_pastes(self, text):
         for marker, content in self._pastes.items():
@@ -684,8 +694,7 @@ class TerminalScreen:
             if group is not None:
                 group["expanded"] = True
             self._keep_view = True
-            self._version += 1
-            self.invalidate()
+            self._history_changed()
         return click
 
     @staticmethod
@@ -760,8 +769,7 @@ class TerminalScreen:
         self._characters += block["size"]
         while self._characters > 1_000_000 and len(self._blocks) > 1:
             self._characters -= self._blocks.pop(0)["size"]
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def write(self, text):
         self._append({"kind": "output", "text": text})
@@ -822,8 +830,7 @@ class TerminalScreen:
         self._characters += block["size"] - previous
         while self._characters > 1_000_000 and len(self._blocks) > 1:
             self._characters -= self._blocks.pop(0)["size"]
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def agent_summary(self, label, details):
         self._append({"kind": "tool", "agent": label, "text": label + "\n",
@@ -840,8 +847,7 @@ class TerminalScreen:
             self.hidden_kinds.add(kind)
         else:
             self.hidden_kinds.discard(kind)
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def set_expanded_tools(self, expanded):
         self._keep_view = True
@@ -850,16 +856,14 @@ class TerminalScreen:
             block.pop("expanded", None)
             for item in block.get("commands", []):
                 item.pop("expanded", None)
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def clear(self):
         self._blocks.clear()
         self._characters = self.scroll_offset = 0
         self._reading_top = None
         self.search_query = ""
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
 
     def find(self, query):
         self.search_query = query
@@ -868,8 +872,7 @@ class TerminalScreen:
         plain = Text.from_ansi(self.visible_transcript).plain
         hits = [index for index, line in enumerate(plain.splitlines()) if query.casefold() in line.casefold()]
         self.scroll_offset = max(0, plain.count("\n") - hits[-1]) if hits else 0
-        self._version += 1
-        self.invalidate()
+        self._history_changed()
         return len(hits)
 
     def flush(self):
@@ -877,6 +880,11 @@ class TerminalScreen:
 
     def invalidate(self):
         self.app.invalidate()
+
+    def _history_changed(self):
+        self._history_width = None
+        self._version += 1
+        self.invalidate()
 
     def show_live(self, renderable, *, kind="reply", full=None):
         self.live_kind = kind
@@ -906,10 +914,53 @@ class TerminalScreen:
                 return min(new_start + line - old_start, max(new_start, new_end - 1), len(after) - 1)
         return min(line, len(after) - 1)
 
+    @property
+    def _rendered(self):
+        return self._history_text + self._live_text
+
+    @property
+    def _fragments(self):
+        return chain(self._history_fragments, self._live_fragments)
+
+    def _format_part(self, text, handler=None):
+        # ANSI emits one tuple per character. Keep style runs together for
+        # line indexing, mouse handling and multi-character search matches.
+        fragments = []
+        for style, run in groupby(to_formatted_text(ANSI(text)), key=lambda part: part[0]):
+            value = "".join(part[1] for part in run)
+            pieces = re.split(f"({re.escape(self.search_query)})", value,
+                              flags=re.IGNORECASE) if self.search_query else [value]
+            for index, piece in enumerate(pieces):
+                fragment = (style + (" reverse" if index % 2 else ""), piece)
+                fragments.append((*fragment, handler) if handler is not None else fragment)
+        return fragments
+
+    def _index_history(self):
+        cache = {}
+        texts, fragments = [], []
+        for block in self._blocks:
+            if block["kind"] in self.hidden_kinds:
+                continue
+            for text, handler in self._block_parts(block):
+                key = (text, handler, self.search_query)
+                part = self._fragment_parts_cache.get(key)
+                if part is None:
+                    part = self._format_part(text, handler)
+                cache[key] = part
+                texts.append(text)
+                fragments.extend(part)
+        self._fragment_parts_cache = cache
+        self._history_text = "".join(texts)
+        self._history_fragments = fragments
+        self._history_plain = "".join(part[1] for part in fragments).split("\n")
+        self.output.content.set_history(fragments)
+
     def _content(self):
+        """Refresh completed history when needed and return just the live tail."""
         width = max(1, self.app.output.get_size().columns)
         self.console.width = width
-        key = (self._version, width, int(time.monotonic() * 8) if self.live else 0)
+        animated = isinstance(self.live, Spinner) or (self.live is not None and self.live_kind == "tool")
+        key = (self._version, width, int(time.monotonic() * 8) if animated else 0)
         if key != self._cache_key:
             active = ""
             tool_group = (self._blocks[-1] if self._blocks and
@@ -925,36 +976,17 @@ class TerminalScreen:
                 live = self.live_full if show_full and self.live_full is not None else self.live
                 renderer.print(live, end="")
                 active = stream.getvalue()
-            history_key = (self._version, width)
-            if history_key != self._history_parts_key:
-                self._history_parts = []
-                for block in self._blocks:
-                    if block["kind"] not in self.hidden_kinds:
-                        self._history_parts.extend(self._block_parts(block))
-                self._history_parts_key = history_key
-            parts = [*self._history_parts, (active, None)]
-            # Retain only current parts, so old streaming frames do not accumulate.
-            fragment_cache = {}
-            self._rendered = "".join(text for text, _ in parts)
-            self._fragments = []
-            for text, handler in parts:
-                part_key = (text, handler, self.search_query)
-                fragments = self._fragment_parts_cache.get(part_key)
-                if fragments is None:
-                    fragments = []
-                    for style, value, *_ in to_formatted_text(ANSI(text)):
-                        # Keep disclosure handlers attached through search highlighting.
-                        pieces = re.split(f"({re.escape(self.search_query)})", value,
-                                          flags=re.IGNORECASE) if self.search_query else [value]
-                        for index, piece in enumerate(pieces):
-                            fragment = (style + (" reverse" if index % 2 else ""), piece)
-                            fragments.append((*fragment, handler) if handler is not None
-                                             else fragment)
-                fragment_cache[part_key] = fragments
-                self._fragments.extend(fragments)
-            self._fragment_parts_cache = fragment_cache
+            if width != self._history_width:
+                self._index_history()
+                self._history_width = width
+            if active != self._live_text or self.search_query != self._live_query:
+                self._live_text = active
+                self._live_query = self.search_query
+                self._live_fragments = self._format_part(active)
             previous_rows = self._rows
-            lines = "".join(fragment[1] for fragment in self._fragments).split("\n")
+            tail = "".join(part[1] for part in self._live_fragments).split("\n")
+            tail[0] = self._history_plain[-1] + tail[0]
+            lines = self._history_plain[:-1] + tail
             self._rows = len(lines)
             info = self.output.render_info
             if self._keep_view and self._reading_top is None and info:
@@ -977,4 +1009,4 @@ class TerminalScreen:
             self._plain_lines = lines
             self._keep_view = False
             self._cache_key = key
-        return self._fragments
+        return self._live_fragments

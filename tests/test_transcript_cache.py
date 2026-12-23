@@ -8,7 +8,7 @@ from logician.composer import TerminalScreen
 
 
 def test_streaming_reuses_history_fragments_and_evicts_old_frames(tmp_path, monkeypatch):
-    import logician.composer as composer
+    from logician import composer
 
     with create_pipe_input() as pipe:
         screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
@@ -39,8 +39,9 @@ def test_streaming_reuses_history_fragments_and_evicts_old_frames(tmp_path, monk
 
 
 def test_viewport_reuses_line_index_and_updates_after_changes(monkeypatch):
-    import logician.composer as composer
     from prompt_toolkit.data_structures import Point
+
+    from logician import composer
 
     fragments = [("", f"history {index}\n") for index in range(20_000)]
     control = composer.TranscriptControl(lambda: fragments,
@@ -65,3 +66,63 @@ def test_viewport_reuses_line_index_and_updates_after_changes(monkeypatch):
     content = control.create_content(80, 24)
     assert content.get_line(20_000) == [("", ""), ("reverse", "new reply")]
     assert len(indexed) == 2
+
+
+def test_live_updates_only_index_tail_and_share_unfinished_line(tmp_path, monkeypatch):
+    from logician import composer
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe,
+                                terminal_output=ResizableOutput())
+        screen.write("history\n" * 5000 + "prefix ")
+        control = screen.output.content
+        control.create_content(80, 24)
+        original = composer.split_lines
+        indexed = []
+
+        def tracked(parts):
+            indexed.append("".join(part[1] for part in parts))
+            return original(parts)
+
+        monkeypatch.setattr(composer, "split_lines", tracked)
+        for reply in ("one", "two"):
+            screen.show_live(Text(reply))
+            content = control.create_content(80, 24)
+            assert content.line_count == 5001
+            assert "".join(text for _, text in content.get_line(5000)) == "prefix " + reply
+        assert indexed == ["one", "two"]
+        screen.finish_live(transient=True)
+        content = control.create_content(80, 24)
+        assert "".join(text for _, text in content.get_line(5000)) == "prefix "
+
+
+def test_streamed_markdown_parsed_once_per_changed_frame(tmp_path, monkeypatch):
+    from logician.ui import Display
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe,
+                                terminal_output=ResizableOutput())
+        display = Display(interactive=True)
+        display.screen, display.console = screen, screen.console
+        original = display._response_view
+        parsed = []
+
+        def tracked():
+            parsed.append("".join(display._reply))
+            return original()
+
+        monkeypatch.setattr(display, "_response_view", tracked)
+        display.emit("turn", turn=1)
+        for chunk in ("**he", "llo", "**"):
+            display.emit("text", text=chunk)
+        assert not parsed
+        screen._content()
+        assert "hello" in screen._rendered
+        screen._content()
+        assert parsed == ["**hello**"]
+        display.emit("text", text=" world")
+        screen._content()
+        assert parsed == ["**hello**", "**hello** world"]
+        display.close()

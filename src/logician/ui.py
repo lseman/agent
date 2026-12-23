@@ -149,6 +149,16 @@ def edit_summary(result, styles=None):
     return Group(*rows)
 
 
+class _PendingReply:
+    """Let Rich parse only the latest reply when the terminal draws a frame."""
+
+    def __init__(self, display):
+        self.display = display
+
+    def __rich__(self):
+        return self.display._response_view()
+
+
 class Display:
     def __init__(self, jsonl=False, *, interactive=False, console=None):
         self.jsonl = jsonl
@@ -613,7 +623,10 @@ class Display:
             else:
                 self._reply.append(data["text"])
                 self.state = "responding"
-            rendered = self._response_view()
+            if self.screen and (self.show_thinking or self._reply):
+                rendered = _PendingReply(self)
+            else:
+                rendered = self._response_view()
             if self._mode != "reply":
                 self._start(rendered, "reply")
             else:

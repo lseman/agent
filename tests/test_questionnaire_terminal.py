@@ -51,6 +51,7 @@ async def test_questionnaire_renders_and_returns_choice_or_dismissal(tmp_path, m
             await until(lambda: screen._modal is not None)
             screen.input.text = "unfinished draft"
             await until(lambda: "SnapCompact quality" in "\n".join(rows(screen)))
+            await until(lambda: "unfinished draft" in "\n".join(rows(screen)))
             assert "Interface <polish>" in "\n".join(rows(screen))
             if description:
                 assert description in "\n".join(rows(screen))
