@@ -12,11 +12,19 @@ from contextlib import contextmanager
 import pytest
 
 
+def terminal_settings(fd):
+    attrs = termios.tcgetattr(fd)
+    if sys.platform == "darwin":
+        # Restoring canonical mode can set PENDIN, a kernel input-queue state.
+        attrs[3] &= ~termios.PENDIN
+    return attrs
+
+
 @contextmanager
 def terminal(root):
     master, slave = os.openpty()
     termios.tcsetwinsize(slave, (28, 100))
-    original = termios.tcgetattr(slave)
+    original = terminal_settings(slave)
     output = bytearray()
 
     def wait_for(condition):
@@ -40,7 +48,7 @@ def terminal(root):
             os.write(master, b"\x04")
             wait_for(lambda: proc.poll() is not None)
             assert proc.returncode == 0, output[-500:]
-            assert termios.tcgetattr(slave) == original
+            assert terminal_settings(slave) == original
             assert output.rfind(b"\x1b[?25h") > output.rfind(b"\x1b[?25l") >= 0
         finally:
             if proc.poll() is None:

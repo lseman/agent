@@ -67,11 +67,11 @@ async def test_prefix_stays_identical_as_usage_changes(agent):
 def test_catalog_compact_paths_and_hints(tmp_path):
     skills = [Skill("check", key, "Detailed description " * 20,
                     tmp_path / key / "SKILL.md") for key in ("one/check", "two/check")]
-    skills.append(Skill("hidden", "hidden", "", tmp_path / "private/SKILL.md", False))
+    skills.append(Skill("hidden", "hidden", "", tmp_path / "excluded-skill/SKILL.md", False))
     listing = catalog(skills)
     assert listing.count(str(tmp_path)) == 1
     assert "one/check" in listing and "two/check" in listing
-    assert "private" not in listing and "hidden" not in listing
+    assert "excluded-skill" not in listing and "hidden" not in listing
     assert len(listing) < len(skills[0].description) + len(str(tmp_path))
 
 

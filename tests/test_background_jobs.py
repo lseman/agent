@@ -76,10 +76,13 @@ async def test_stop_escalates_when_command_ignores_term(shell):
 
 async def test_real_webserver_is_checked_separately_from_launch(shell, tmp_path):
     script = (
-        "from http.server import HTTPServer,SimpleHTTPRequestHandler; "
+        # HTTPServer.server_bind performs a reverse DNS lookup before serving.
+        "from http.server import SimpleHTTPRequestHandler; "
+        "from socketserver import TCPServer; "
         "from pathlib import Path; "
-        "server=HTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler); "
-        "Path('port').write_text(str(server.server_port)); server.serve_forever()"
+        "server=TCPServer(('127.0.0.1',0),SimpleHTTPRequestHandler); "
+        "Path('port.tmp').write_text(str(server.server_address[1])); "
+        "Path('port.tmp').rename('port'); server.serve_forever()"
     )
     result = await shell.execute({"command": f"{shlex.quote(sys.executable)} -u -c {shlex.quote(script)}",
                                   "background": True})
