@@ -167,10 +167,12 @@ class MCP:
             )
         else:
             transport = HTTPTransport(
-                expand(options["url"]), timeout=server.timeout,
+                expand(options["url"]), timeout=None,
                 headers={key: expand(value) for key, value in options.get("headers", {}).items()},
             )
-        return await resources.enter_async_context(Client(transport, timeout=server.timeout))
+        # Discovery and tool calls already have separate outer deadlines.
+        # A short tool timeout must not cut off server startup or tools/list.
+        return await resources.enter_async_context(Client(transport, timeout=None))
 
     async def _discover(self, client, server):
         tools, names, cursors = [], set(), set()

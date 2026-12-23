@@ -182,3 +182,21 @@ def test_open_session_refreshes_server_names_without_loading_schemas(tmp_path):
         assert not (tmp_path / "mcp-logs").exists()
     finally:
         session.close()
+
+
+async def test_tool_timeout_does_not_shorten_discovery(tmp_path, monkeypatch):
+    from logician.mcp_protocol import StdioTransport
+
+    request = StdioTransport.request
+
+    async def delayed(self, message):
+        if message["method"] == "tools/list":
+            await asyncio.sleep(0.1)
+        return await request(self, message)
+
+    monkeypatch.setattr(StdioTransport, "request", delayed)
+    path = configuration(tmp_path, local=stdio(timeout=0.05, connectTimeout=5))
+    async with MCP(path, tmp_path, tmp_path, quiet) as mcp:
+        assert mcp.statuses["local"]["state"] == "connected", mcp.statuses
+        result = await mcp.execute("mcp__local__slow", {"seconds": 2})
+        assert "TimeoutError" in result["error"]
