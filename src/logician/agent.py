@@ -18,6 +18,7 @@ from .config import (
     new_session_config,
     restore_session_config,
 )
+from . import hooks
 from .context import check_budget, estimate, estimate_request, partition, prompt_budget
 from .images import MAX_CONTEXT_IMAGES, ImageStore
 from .mcp import load_servers
@@ -64,6 +65,8 @@ class Agent:
         self._checkpoint_task = None
         self._running = False
         self.before_step = lambda: False
+        self.hooks = getattr(config, "hooks", None) or {}
+        self._started = None
         self._configure_session()
         self._bind_session_config()
 
@@ -96,6 +99,8 @@ class Agent:
             self.trace.record("session", session_id=self.session.id, settings=settings)
         if hasattr(self.shell, "output_dir") and getattr(self.config, "state_dir", None):
             self.shell.output_dir = self.config.state_dir / "sessions" / self.session.id / "outputs"
+        if hasattr(self.shell, "session_id"):
+            self.shell.session_id = self.session.id
         if hasattr(self.provider, "metrics"):
             self.provider.metrics = {"context_limit": getattr(self.provider, "context_limit", None)}
         self._usage = None
@@ -113,6 +118,16 @@ class Agent:
             self.review = Review(self.config.workspace, self.config.state_dir, self.session.id,
                                  exclude=(getattr(self.config, "config_path", None),))
 
+    async def begin(self):
+        """Announce the open session to user hooks once, however the session was reached."""
+        if self._started == self.session.id:
+            return
+        self._started = self.session.id
+        await hooks.run_event("on_session_start", self._session_event(), self.config.workspace, self.hooks)
+
+    def _session_event(self):
+        return {"session": self.session.id, "cwd": str(self.config.workspace)}
+
     async def switch_session(self, session):
         """Take ownership of the open session, releasing its lock on failure."""
         try:
@@ -121,6 +136,7 @@ class Agent:
         finally:
             if session is not self.session:
                 session.close()
+            await self.begin()
 
     async def change_config(self, config, *, session=None):
         """Prepare the provider before switching, then commit the session and settings together."""
@@ -159,6 +175,12 @@ class Agent:
     def refresh(self):
         # Stage all three reads so a bad MCP configuration cannot leave a mixed prompt.
         staged = copy.copy(self)
+        config_path = getattr(self.config, "config_path", None)
+        if config_path is not None:
+            try:
+                staged.hooks = Settings(config_path).read().get("hooks") or {}
+            except (ValueError, OSError):
+                pass  # Keep the hooks already in force when the file cannot be read.
         staged._base_system = PROMPT.format(workspace=self.config.workspace)
         instructions = self.config.workspace / "AGENTS.md"
         if instructions.is_file():
@@ -166,6 +188,9 @@ class Agent:
         staged.reload_skills()
         self._base_system, self._catalog = staged._base_system, staged._catalog
         self.skills, self.mcp_servers, self.system = staged.skills, staged.mcp_servers, staged.system
+        self.hooks = staged.hooks
+        if hasattr(self.shell, "hooks"):
+            self.shell.hooks = self.hooks
         self._usage = None
 
     def reload_skills(self):
@@ -190,9 +215,14 @@ class Agent:
                     "Use `logician mcp tools SERVER [TOOL]` to inspect tools and "
                     "`logician mcp call SERVER TOOL '{\"key\":\"value\"}'` to call one through bash.\n")
         if getattr(self.config, "subagents", False):
-            text += (f"\nFor independent investigations, spawn up to {self.config.max_subagents} read-only "
+            slots = getattr(self.provider, "total_slots", None)
+            limit = min(self.config.max_subagents, slots) if slots else self.config.max_subagents
+            text += (f"\nFor independent investigations, spawn up to {limit} read-only "
                      "explorers or reviewers concurrently. They receive only the task you supply. "
-                     "Work in parallel, then use wait_agent before answering. Avoid delegation for simple tasks.\n")
+                     "Use wait_agent before answering. Avoid delegation for simple tasks.\n")
+            if slots == 1:
+                text += ("You share one inference slot. Prefer direct work unless delegation is requested "
+                         "or an independent review is useful. Wait promptly after delegating.\n")
         self.system = self._base_system + self._catalog + text + self._paths
 
     def messages(self):
@@ -408,22 +438,33 @@ class Agent:
 
     async def _run_task(self, title):
         self._running = True
+        started = time.monotonic()
+        status, turns = "error", 0
         if getattr(self.config, "subagents", False) and self.reader is None:
-            self.team = Team(self.config, self.session, self.emit)
+            self.team = Team(self.config, self.session, self.emit, provider=self.provider)
         try:
-            async with self.checkpoint(title):
-                try:
-                    turns = await self._run()
-                except asyncio.CancelledError:
-                    if self.shell is not None:
-                        await self.shell.close()
-                    raise
-                finally:
-                    if self.team:
-                        await self.team.close()
-            self.emit("done", session_id=self.session.id, turns=turns)
+            await self.begin()
+            try:
+                async with self.checkpoint(title):
+                    try:
+                        turns = await self._run()
+                    except asyncio.CancelledError:
+                        if self.shell is not None:
+                            await self.shell.close()
+                        raise
+                    finally:
+                        if self.team:
+                            await self.team.close()
+                self.emit("done", session_id=self.session.id, turns=turns)
+                status = "done"
+            except asyncio.CancelledError:
+                status = "interrupted"
+                raise
         finally:
             self._running = False
+            await hooks.run_event("post_turn", {**self._session_event(), "status": status, "turns": turns,
+                                                "elapsed_s": round(time.monotonic() - started, 3)},
+                                  self.config.workspace, self.hooks)
 
     async def _run(self):
         started = time.monotonic()

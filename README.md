@@ -114,8 +114,20 @@ Delegation defaults to on interactively and off in headless runs. Use
 `--subagents` or `--no-subagents` to override either mode. A boolean
 `subagents` in config.json sets the default for both. Set `max_subagents` to
 1–4 (default 2) to limit concurrent children, independently of the parent.
-Each child makes separate model requests. On a server with one generation slot,
-requests may queue. Reported child tokens count toward terminal task totals.
+Reported child tokens count toward terminal task totals.
+
+With `"subagent_scheduling": "auto"` (default), Logician checks the server's
+`/props` endpoint for `total_slots` when delegation is enabled, even with an
+explicit context window. The parent and its children share that many concurrent
+model requests. On a one-slot server they take turns, and Logician encourages
+the parent to handle routine work directly. File reads and searches can still
+overlap. The limit applies within this Logician instance. Other clients may
+also use the server.
+
+Run `/agents` to see the scheduling mode, detected capacity and child limit.
+If capacity is unknown, only the configured child limit applies. Set
+`"subagent_scheduling": "fixed"` to ignore server capacity and use that limit
+alone. Neither mode changes the server's settings.
 
 ```sh
 logician --subagents -p "Use a reviewer to check src/logician/session.py for data loss."
@@ -342,7 +354,9 @@ arguments and output independently. Each group remembers its own expanded tools.
 Collapsed groups stay compact during execution. When you scroll back to read, the
 viewport stays anchored while output arrives or earlier tools expand; Ctrl+End
 resumes following new output.
-Expand a group to inspect active commands. Failed and interrupted commands keep
+After one second, a running Bash command appears below the working indicator
+with its own elapsed time. The preview disappears when the command ends.
+Expand a group to inspect the full command. Failed and interrupted commands keep
 their details visible even when the group is collapsed.
 **Ctrl+O** or `/tools` remains a shortcut to switch earlier
 and future command groups between compact and expanded; `/tools hide` and `/tools show`
@@ -415,6 +429,40 @@ bash timeout, stream output, and can be interrupted with Ctrl+C. They wait behin
 an active task so shell execution and undo checkpoints do not overlap. Each user
 shell command also gets a file checkpoint when undo is enabled. Pending draft
 images are kept for your next model message.
+
+## Lifecycle hooks
+
+Hooks let you wire notifications, audit logs or policy checks around the agent
+without changing its tools or prompt. They are read only from your user
+`config.json`, never from a repository, so a checkout cannot run your programs.
+
+```json
+{
+  "hooks": {
+    "on_session_start": ["~/.config/logician/hooks/start.sh"],
+    "pre_bash": [{"command": "~/.config/logician/hooks/check.sh", "timeout_s": 10}],
+    "post_bash": "~/.config/logician/hooks/log.sh",
+    "post_turn": "~/.config/logician/hooks/notify.sh"
+  }
+}
+```
+
+Every hook runs in the workspace and receives one JSON event on stdin:
+`on_session_start` gets `session` and `cwd`; `pre_bash` and `post_bash` add
+`command` and `background`, and `post_bash` also reports `exit_code`,
+`duration_s`, or `job_id` for a background launch; `post_turn` adds `status`
+(`done`, `error` or `interrupted`), `turns` and `elapsed_s`.
+
+`pre_bash` runs before any command, including background jobs and your own `!`
+commands. A non-zero exit blocks the command and returns its stderr, or stdout
+when stderr is empty, to the model as the refusal reason; the command never runs.
+A timeout or a program that cannot start also blocks, with the reason reported.
+The other three events are observational: a slow, failing or missing hook never
+fails a task. Each hook waits up to `timeout_s` (default 15, maximum 120);
+processes a hook starts in the background keep running after it exits.
+
+Hooks are read when Logician starts and again on `/refresh`, so editing a script
+or the configuration needs no restart.
 
 ## Sessions and context
 

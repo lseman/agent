@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .hooks import validate as validate_hooks
 from .themes import NAMES as THEME_NAMES
 
 DEFAULTS = {
@@ -16,7 +17,7 @@ DEFAULTS = {
     "base_url": "http://100.102.123.74:8080/v1",
     "theme": "auto", "max_turns": 100, "checkpoints": True,
     "trace_requests": False, "trace_max_bytes": 32 * 1024 * 1024,
-    "legroom": False,
+    "legroom": False, "subagent_scheduling": "auto",
     "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
     "compaction_strategy": "summary",
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
@@ -31,7 +32,8 @@ EFFORTS = ("default", "none", "low", "medium", "high", "xhigh", "max")
 
 def validate(data):
     allowed = {*DEFAULTS, "api_key_env", "skills_dir", "no_skills", "context_window",
-               "reasoning_effort", "mcp_servers", "subagents", "max_subagents", "connections", "active_connection", "context_mode"}
+               "reasoning_effort", "mcp_servers", "subagents", "max_subagents", "connections", "active_connection",
+               "context_mode", "hooks"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("config.json must be an object containing supported settings only")
     if data.get("context_mode") not in (None, *CONTEXT_MODES):
@@ -65,6 +67,8 @@ def validate(data):
         value = data.get(key, DEFAULTS[key])
         if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= 86400:
             raise ValueError(f"{key} must be a finite number from {minimum} to 86400")
+    if data.get("subagent_scheduling", "auto") not in ("auto", "fixed"):
+        raise ValueError("subagent_scheduling must be auto or fixed")
     limit = data.get("max_subagents", 2)
     if type(limit) is not int or not 1 <= limit <= 4:
         raise ValueError("max_subagents must be an integer from 1 to 4")
@@ -87,6 +91,7 @@ def validate(data):
         raise ValueError("snapcompact_frame_size must be an integer from 64 to 2576")
     if "mcp_servers" in data and not isinstance(data["mcp_servers"], dict):
         raise ValueError("mcp_servers must be an object")
+    validate_hooks(data)
     return data
 
 
@@ -281,6 +286,8 @@ class Config:
     context_mode: str | None = None
     subagents: bool = False
     max_subagents: int = 2
+    subagent_scheduling: str = "auto"
+    hooks: dict | None = None
 
     @classmethod
     def load(cls, args):
@@ -345,4 +352,5 @@ class Config:
             connection=connection,
             api_key_env=env,
             api_key=credential(url, env),
+            hooks=data.get("hooks") or {},
         )

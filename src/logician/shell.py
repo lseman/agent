@@ -7,8 +7,10 @@ import json
 import os
 import signal
 import tempfile
+import time
 from pathlib import Path
 
+from . import hooks
 from .background import ACTIVE, BackgroundJobs, signal_group
 
 OUTPUT_LIMIT = 16 * 1024
@@ -62,8 +64,10 @@ def command_description(arguments):
 
 
 class Shell:
-    def __init__(self, workspace: Path, emit, *, env=None, timeout_s=120, output_dir=None):
+    def __init__(self, workspace: Path, emit, *, env=None, timeout_s=120, output_dir=None, hooks_config=None):
         self.workspace, self.emit, self.env = workspace, emit, env
+        self.hooks = hooks_config or {}
+        self.session_id = None
         self.timeout_s = timeout_s
         environment = env if env is not None else os.environ
         state = environment.get("LOGICIAN_STATE_DIR") or str(
@@ -75,6 +79,10 @@ class Shell:
     @property
     def background_jobs(self):
         return BackgroundJobs(self.output_dir / "jobs")
+
+    def _event(self, command, *, background):
+        return {"session": self.session_id, "cwd": str(self.workspace), "command": command,
+                "background": background}
 
     async def _terminate(self, process):
         signal_group(process.pid, signal.SIGTERM)
@@ -127,8 +135,14 @@ class Shell:
         background = arguments.get("background", False)
         if type(background) is not bool:
             raise ValueError("background must be a boolean")
+        blocked = await hooks.run_event("pre_bash", self._event(command, background=background),
+                                        self.workspace, self.hooks, blocking=True)
+        if blocked:
+            raise ValueError(f"Blocked by the pre_bash hook: {blocked}")
         if background:
             result = await self.background_jobs.start(command, self.workspace, self.env, arguments.get("timeout_s"))
+            await hooks.run_event("post_bash", {**self._event(command, background=True),
+                                                "job_id": result["job_id"]}, self.workspace, self.hooks)
             return {**result, "background": True,
                     "running": None if result["state"] == "unknown" else result["state"] in ACTIVE,
                     "output": f"Background job {result['job_id']}: {result['state']}. "
@@ -137,7 +151,13 @@ class Shell:
             raise ValueError("A bash command is already running")
         self.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.NamedTemporaryFile(prefix="bash-", suffix=".log", dir=self.output_dir, delete=False) as log:
-            return await self._execute(command, timeout, log)
+            started = time.monotonic()
+            result = await self._execute(command, timeout, log)
+            await hooks.run_event("post_bash", {**self._event(command, background=False),
+                                                "exit_code": result["exit_code"],
+                                                "duration_s": round(time.monotonic() - started, 3)},
+                                  self.workspace, self.hooks)
+            return result
 
     async def _execute(self, command, timeout, log):
         process = await asyncio.create_subprocess_exec(

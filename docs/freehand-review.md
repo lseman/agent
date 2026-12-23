@@ -129,3 +129,28 @@ and manual compaction. Request retry resumes saved progress without automaticall
 replaying completed tool calls. See [the feature guide](connections-context-retry.md).
 These changes have offline lifecycle coverage; live policy comparisons remain
 separate evaluation work.
+
+## FreeHand 0.1.5 delta
+
+Reviewed 2026-12-23 against the installed [freehand-ai 0.1.5](https://github.com/microsoft/FreeHand)
+package (22,231 lines, `runtime/` 5,315) and the Logician working tree. The six
+findings above are implemented; this section lists what upstream has that
+Logician still does not, in the order worth doing. Each entry names the upstream
+file, the current Logician state, and the acceptance check.
+
+| Priority | Upstream evidence | Current Logician | Proposed increment and acceptance |
+| --- | --- | --- | --- |
+| 1 | [Progress updates](https://github.com/microsoft/FreeHand/blob/main/src/freehand/runtime/progress.py) are 52 lines: a prompt block appended when `progress_updates` is true (interactive default), plus a bounded reminder injected on an existing request after 5 silent responses or 60 seconds, at most 3 per turn, journalled as `progress_reminder`. | No equivalent. `agent.py` and `ui.py` contain neither the prompt text nor any reminder; long turns stay silent. | Add the config flag, append the prompt block, and inject the reminder into the next real request only. Never start a request for a reminder. Test the silence thresholds, the cap, headless runs, and that a reminder survives retry without duplicating. |
+| 2 | **Implemented.** [Hooks](https://github.com/microsoft/FreeHand/blob/main/src/freehand/hooks.py) are 113 lines, configured only in the user config and never read from a repository. Events `on_session_start`, `pre_bash`, `post_bash`, `post_turn` receive a JSON event on stdin; a non-zero `pre_bash` exit blocks the command and returns its output to the model as the refusal reason, other hooks are observational. | No hook support anywhere in `src/logician`. | `src/logician/hooks.py` validates and runs the four events; `shell.py` fires `pre_bash` before every command, including background jobs and user `!` commands, and `post_bash` after each; `agent.py` fires `on_session_start` once per session and `post_turn` with its status. `/refresh` reloads them. See [the guide](../README.md#lifecycle-hooks) and `tests/test_hooks.py`. |
+| 3 | [User commands](https://github.com/microsoft/FreeHand/blob/main/src/freehand/usercommands.py) are 106 lines: `~/.freehand/commands/NAME.md` and `<repo>/.freehand/commands/NAME.md`, a front-matter `description` for the menu, `$ARGUMENTS` substitution, and two builtins `/init` and `/review`. Skills are reachable by name from the same menu. | `commands.py` is a fixed dictionary of about twenty builtins; skills are a separate model-invoked catalog and appear in no `/` menu. | Merge file-backed commands and skills into the composer's command list, later files replacing earlier ones of the same name, and add `/init` and `/review`. A command must send its text to the model and decide nothing itself. Test name collisions with builtins, missing description, `$ARGUMENTS` absent, and an untrusted repository. |
+| 4 | [Shell environment policy](https://github.com/microsoft/FreeHand/blob/main/src/freehand/runtime/shellenv.py) is 43 lines: `inherit` all, core or none, with optional exclusion of `*KEY*`, `*SECRET*` and `*TOKEN*`. It is explicitly not a sandbox. | `shell.py` passes the parent environment through unchanged, so an inherited key can appear in a command's output and reach the model. | Add an opt-in policy applied to background and foreground commands alike. Keep the default permissive so existing workflows keep working. Test each inherit mode, that the policy never touches the agent's own credentials, and that background jobs use the same filter. |
+| 5 | [Stats](https://github.com/microsoft/FreeHand/blob/main/src/freehand/stats.py) reads token use over a period from local session logs, separates cached tokens, and prices with a table that omits unknown models rather than estimating. | Measured tokens live in the display only; `evaluate.py` records `cost_usd: None` and nothing aggregates across sessions. | Add a usage reader over the session journals with a small price table, reported per session and per period, marking estimates as estimates. Test empty periods, sessions without usage records, and that no price is invented for an unknown model. |
+| 6 | [Export](https://github.com/microsoft/FreeHand/blob/main/src/freehand/export.py) rebuilds a session from its journal into HTML, including attached images and what the model later cut from its context. | `/copy` and `/open` cover the text; there is no export and no image inclusion. | Lower priority. A single-file HTML export from the journal would reuse `images.py` and the existing transcript rendering. Test attachments, trashed sessions, and a journal with a torn final line. |
+
+### Not worth porting now
+
+The web app and its server, the daemon, ACP and the Copilot bridge, `gitflow.py`,
+`limits.py` (it reads another program's plan limits), the meter animation and
+`suggestions.py`. The last needs a second background model call per turn, which
+only pays off once the progress work above is measured. Keep the runtime small:
+items 1 to 4 together are under 350 upstream lines and cover the observed gaps.

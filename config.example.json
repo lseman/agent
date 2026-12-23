@@ -19,5 +19,7 @@
   "checkpoints": true,
   "max_turns": 100,
   "max_subagents": 2,
-  "mcp_servers": {}
+  "subagent_scheduling": "auto",
+  "mcp_servers": {},
+  "hooks": {}
 }

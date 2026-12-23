@@ -76,7 +76,8 @@ async def run(args, display):
     display.show_thinking = config.show_thinking
     display.theme = config.theme
     provider = Provider(config)
-    shell = Shell(config.workspace, display.emit, timeout_s=config.bash_timeout_s, env={
+    shell = Shell(config.workspace, display.emit, timeout_s=config.bash_timeout_s,
+                     hooks_config=config.hooks, env={
         **os.environ,
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.getenv("PATH", ""),
         "LOGICIAN_CONFIG": str(config.config_path),
