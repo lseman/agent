@@ -189,8 +189,9 @@ class UserCommands:
             if argument:
                 raise ValueError("Usage: /refresh")
             agent.refresh()
+            getattr(self.display, "refresh_commands", lambda: None)()
             self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
-            console.print("Reloaded project instructions, skills and MCP servers.", style="dim")
+            console.print("Reloaded project instructions, skills, commands and MCP servers.", style="dim")
         elif command == "/theme":
             value = argument or await self.choose("Theme", ("auto", *THEME_NAMES), agent.config.theme)
             if value is not None:

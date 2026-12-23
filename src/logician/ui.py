@@ -20,6 +20,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from . import usercommands
 from .background import ACTIVE
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, fit_label, status_bar
@@ -359,7 +360,7 @@ class Display:
         table = Table(box=None, padding=(0, 2), show_header=False)
         table.add_column(style=palette(self.theme)["accent"], no_wrap=True)
         table.add_column()
-        for command, description in COMMANDS.items():
+        for command, description in getattr(self, "command_menu", COMMANDS).items():
             table.add_row(command, description)
         table.add_row("!command / !!command", "Run shell; share output with next message / keep private")
         table.add_row("Enter / Alt+Enter", "Send or steer at next step / insert a new line")
@@ -452,8 +453,9 @@ class Display:
         self.state = "running command" if name == "bash" else "calling tool"
         label = "Running command…" if name == "bash" else f"Running {name}…"
         self._start(Spinner("dots", text=label, style=self.styles["tool"]), "tool", transient=True)
-        if name == "bash" and isinstance(arguments, dict) and arguments.get("command"):
-            preview = " ↵ ".join(command.replace("\t", " ").splitlines())
+        if self.screen and name == "bash" and isinstance(arguments, dict) and arguments.get("command"):
+            # Bound redraw work even for large scripts and heredocs.
+            preview = " ↵ ".join(command[:4096].replace("\t", " ").splitlines())
             started = self._tool_started if self._tool_started is not None else time.monotonic()
             self._running_command = (preview, started)
 
@@ -658,8 +660,7 @@ class Display:
             else:
                 self._refresh(rendered)
         elif event == "tool_start":
-            if data.get("call_id") != "user-shell":
-                self._tool_started = time.monotonic()
+            self._tool_started = None if data.get("call_id") == "user-shell" else time.monotonic()
             self._tool_start(data)
         elif event == "shell_output":
             self._output = (self._output + data["text"])[-65536:]
@@ -908,6 +909,13 @@ async def interactive(agent, display):
     def submit(text):
         if drop_images(text):
             return
+        if text.startswith("/") and text.partition(" ")[0] not in COMMANDS:
+            # A user command is the message the person would have typed; expand it before anything else decides.
+            expanded = usercommands.expand(text, agent.config.workspace,
+                                           getattr(agent.config, "config_path", None),
+                                           getattr(agent, "skills", []), taken)
+            if expanded is not None:
+                text = expanded
         if text in {"/exit", "/quit"}:
             exit_screen()
         elif text == "/help":
@@ -943,6 +951,7 @@ async def interactive(agent, display):
         elif text in {"/skills", "/skills reload"}:
             if text.endswith(" reload"):
                 agent.reload_skills()
+                refresh_commands()
                 display.context_characters = len(json.dumps(agent.messages()))
             skills = getattr(agent, "skills", [])
             if not skills:
@@ -1172,7 +1181,19 @@ async def interactive(agent, display):
             answers[item["id"]] = answer
         return answers
 
-    screen = TerminalScreen(agent.config.state_dir, display.footer, COMMANDS,
+    taken = set(COMMANDS)
+    command_menu = dict(COMMANDS)
+
+    def refresh_commands():
+        command_menu.clear()
+        command_menu.update(COMMANDS)
+        command_menu.update(usercommands.menu(agent.config.workspace, getattr(agent.config, "config_path", None),
+                                              getattr(agent, "skills", []), taken))
+
+    refresh_commands()
+    display.command_menu = command_menu
+    display.refresh_commands = refresh_commands
+    screen = TerminalScreen(agent.config.state_dir, display.footer, command_menu,
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
                             delivery=delivery, attachments=pending_images, remove_image=remove_image,

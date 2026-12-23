@@ -430,6 +430,33 @@ an active task so shell execution and undo checkpoints do not overlap. Each user
 shell command also gets a file checkpoint when undo is enabled. Pending draft
 images are kept for your next model message.
 
+## Your own slash commands
+
+A command file is a message you keep. Put one in `~/.config/logician/commands/`
+for yourself or in `<repository>/.logician/commands/` for the project, and typing
+`/name more words` sends its text to the model with the words placed at
+`$ARGUMENTS`, or appended after the body when the file has no placeholder.
+
+```markdown
+---
+description: Deploy the site
+---
+Deploy the $ARGUMENTS environment. Run the test suite first and report the result.
+```
+
+The front-matter `description` is what the completion menu and `/help` show; the
+first line of the body is used when there is none. Logician's own commands keep
+their meaning and are never shadowed, and a project file replaces your file of
+the same name. Commands are found from a subdirectory too, through the repository
+root. A command decides nothing for the model: it is what you would have typed,
+so it steers, queues, and carries draft images like any other message.
+
+Two commands come with Logician: `/init` writes or improves this repository's
+`AGENTS.md`, and `/review` reviews the uncommitted changes without editing them.
+Every discovered skill is also callable by name as `/skill-name task`; it tells
+the model to read that skill first and follow it. `/refresh` reloads the command
+list after you add or edit a file.
+
 ## Lifecycle hooks
 
 Hooks let you wire notifications, audit logs or policy checks around the agent

@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from . import usercommands
 from .agent import Agent
 from .config import CONTEXT_MODES, EFFORTS, Config, restore_session_config
 from .provider import Provider
@@ -94,7 +95,12 @@ async def run(args, display):
             if args.retry:
                 await agent.retry()
             else:
-                await agent.run(args.prompt)
+                prompt = args.prompt
+                if prompt.startswith("/"):
+                    # A user command is the message the person would have typed; expand it before sending.
+                    prompt = usercommands.expand(prompt, config.workspace, config.config_path,
+                                                 agent.skills, set()) or prompt
+                await agent.run(prompt)
         else:
             await interactive(agent, display)
     finally:
