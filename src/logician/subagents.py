@@ -20,13 +20,6 @@ def _tool(name, description, **properties):
 
 
 STRING = {"type": "string"}
-PARENT_TOOLS = [
-    _tool("spawn_agent", "Start an independent read-only investigation. Give a self-contained task. "
-          "Wait for its findings before finishing. No edits, commands or nested agents.",
-          role={"type": "string", "enum": ["explorer", "reviewer"]}, task=STRING),
-    _tool("wait_agent", "Collect one agent's findings by ID, or use all for every agent.", agent_id=STRING),
-    _tool("stop_agent", "Cancel a running agent by ID, or use all.", agent_id=STRING),
-]
 CHILD_TOOLS = [
     _tool("list_files", "List one workspace directory. Start with .", path=STRING),
     _tool("read_file", "Read numbered lines starting at line 1 or later.", path=STRING,
@@ -181,7 +174,7 @@ class Team:
     async def call(self, name, args):
         if not isinstance(args, dict):
             raise ValueError("Expected an object")  # noqa: TRY004
-        if name == "spawn_agent":
+        if name == "spawn":
             role, task = args.get("role"), args.get("task")
             if (not isinstance(role, str) or role not in ROLES
                     or not isinstance(task, str) or not 0 < len(task.strip()) <= 4000):
@@ -196,9 +189,17 @@ class Team:
             worker.job.add_done_callback(lambda job: self.finished(worker, job))
             self.emit("agent_started", agent_id=worker.id, role=role, task=task)
             return worker.result()
+        if name == "list":
+            return {"agents": [{"agent_id": w.id, "role": w.role, "task": w.task, "state": w.state}
+                               for w in self.workers.values()]}
         key = args.get("agent_id")
+        if name == "show" and key != "all":
+            worker, = self.select(key)
+            return {**worker.result(), "task": worker.task, "activity": worker.activity[-20:]}
+        if name not in ("wait", "stop"):
+            raise ValueError("Expected spawn, list, show ID, wait or stop")
         workers = self.select(key)
-        if name == "stop_agent":
+        if name == "stop":
             self.stop(key)
         if workers:
             await asyncio.wait([w.job for w in workers])

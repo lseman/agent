@@ -137,8 +137,27 @@ alone. Neither mode changes the server's settings.
 logician --subagents -p "Use a reviewer to check src/logician/session.py for data loss."
 ```
 
-The parent calls `spawn_agent` with a role and task, then `wait_agent` or
-`stop_agent` with an agent ID or `all`. IDs start at a1 for each task.
+The parent delegates through Bash. These commands run inside an active
+Logician task with subagents enabled.
+
+```bash
+logician agent spawn explorer 'Map the session recovery code'
+logician agent spawn reviewer 'Check cancellation paths for resource leaks'
+logician agent list
+logician agent show a1
+logician agent stop a2
+logician agent wait all
+```
+
+Each command returns JSON. Command errors return a nonzero exit code.
+`list` and `show` return immediately. Both `wait` and `stop` accept an ID or
+`all` and report each child's final state and findings. For long investigations,
+set the Bash tool's `timeout_s` to 310 when waiting. If Bash times out, the
+child keeps running and the parent can wait again.
+
+Logician sets `LOGICIAN_AGENT_SOCKET` in the task's shell to connect commands
+to the parent over a private Unix socket. The socket closes when the task
+ends. IDs start at a1 for each task.
 Each task can start up to eight children. A child has five minutes and at most
 15 turns, further limited by the parent's configured turn limit. Returning a
 final answer, interrupting, or exiting cancels outstanding children. A retry

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +23,11 @@ from logician.subagents import Team, Workspace
 from logician.ui import COMMANDS, Display
 
 
+@pytest.fixture(autouse=True)
+def cli_path(monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+
+
 def call(name, **args):
     return {"index": 0, "id": name, "type": "function",
             "function": {"name": name, "arguments": json.dumps(args)}}
@@ -33,7 +40,7 @@ def batch(*calls):
 def test_cli_delegates_with_separate_read_only_context_and_collects_findings(tmp_path):
     (tmp_path / "target.py").write_text("def example(): pass")
     responses = [
-        batch(call("spawn_agent", role="reviewer", task="Inspect target.py"), call("wait_agent", agent_id="a1")),
+        batch(call("bash", command="logician agent spawn reviewer 'Inspect target.py' && logician agent wait a1")),
         batch(call("bash", command="touch escaped"), call("spawn_agent", role="reviewer", task="nested"),
               call("read_file", path="target.py", start_line=1)),
         [({"content": "target.py:1 is a stub"}, "stop")],
@@ -44,6 +51,8 @@ def test_cli_delegates_with_separate_read_only_context_and_collects_findings(tmp
                         "--config", str(tmp_path / "settings.json"))
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(requests) == 4
+    assert [t["function"]["name"] for t in requests[0]["tools"]] == ["bash"]
+    assert "logician agent spawn" in requests[0]["messages"][0]["content"]
     assert not (tmp_path / "escaped").exists()
     assert {t["function"]["name"] for t in requests[1]["tools"]} == {"list_files", "read_file", "search_text"}
     assert requests[1]["messages"][1]["content"] == "Inspect target.py"
@@ -103,14 +112,14 @@ async def test_concurrent_limit_stop_and_failure_are_independent(tmp_path, monke
                 lambda event, **data: events.append((event, data)))
     monkeypatch.setattr(team, "run", run)
     for role in ("explorer", "reviewer"):
-        await team.call("spawn_agent", {"role": role, "task": "check"})
+        await team.call("spawn", {"role": role, "task": "check"})
     await asyncio.wait_for(started.wait(), 2)
     with pytest.raises(ValueError, match="limit"):
-        await team.call("spawn_agent", {"role": "reviewer", "task": "extra"})
-    stopped = await team.call("stop_agent", {"agent_id": "a1"})
+        await team.call("spawn", {"role": "reviewer", "task": "extra"})
+    stopped = await team.call("stop", {"agent_id": "a1"})
     assert stopped["agents"][0]["state"] == "stopped"
     release.set()
-    results = await team.call("wait_agent", {"agent_id": "all"})
+    results = await team.call("wait", {"agent_id": "all"})
     assert [w["state"] for w in results["agents"]] == ["stopped", "failed"]
     assert "private response" not in str(events)
     await team.close()
@@ -136,7 +145,7 @@ async def test_interrupt_while_waiting_closes_child_provider_and_keeps_tool_pair
                     subagents=True, checkpoints=False, config_path=tmp_path / "config.json")
     session = Session(config.state_dir, tmp_path)
     provider = ScriptedProvider({"role": "assistant", "content": None, "tool_calls": [
-        call("spawn_agent", role="explorer", task="inspect"), call("wait_agent", agent_id="all")]})
+        call("bash", command="logician agent spawn explorer 'inspect' >/dev/null && logician agent wait all")]})
     shell = Shell(tmp_path, lambda *a, **kw: None)
     agent = Agent(config, session, provider, shell, lambda *a, **kw: None)
     task = asyncio.create_task(agent.run("delegate"))
@@ -188,7 +197,7 @@ async def test_interactive_stop_all_releases_parent_wait(tmp_path, monkeypatch):
                     subagents=True, checkpoints=False, config_path=tmp_path / "settings.json")
     session = Session(config.state_dir, tmp_path)
     provider = ScriptedProvider({"role": "assistant", "content": None, "tool_calls": [
-        call("spawn_agent", role="explorer", task="Inspect parser"), call("wait_agent", agent_id="all")]},
+        call("bash", command="logician agent spawn explorer 'Inspect parser' >/dev/null && logician agent wait all")]},
         {"role": "assistant", "content": "Parent continued"})
     display = Display(interactive=True)
     shell = Shell(tmp_path, display.emit)
@@ -210,7 +219,8 @@ async def test_interactive_stop_all_releases_parent_wait(tmp_path, monkeypatch):
             await until(lambda: "running · Inspect parser" in str(rows(screen)))
             pipe.send_text("/agents stop all\n")
             await until(lambda: len(provider.requests) == 2 and display.state == "ready")
-            assert json.loads(provider.requests[1][-1]["content"])["agents"][0]["state"] == "stopped"
+            receipt = json.loads(provider.requests[1][-1]["content"])
+            assert json.loads(receipt["output"])["agents"][0]["state"] == "stopped"
             assert session.messages[-1]["content"] == "Parent continued"
         finally:
             if display.screen:
@@ -246,8 +256,7 @@ async def test_children_reuse_single_slot_discovery_and_parent_can_wait(tmp_path
         requests.append(messages)
         if len(requests) == 1:
             delta = {"tool_calls": [
-                call("spawn_agent", role="reviewer", task="Inspect code"),
-                dict(call("wait_agent", agent_id="all"), index=1),
+                call("bash", command="logician agent spawn reviewer 'Inspect code' && logician agent wait all"),
             ]}
             return response(Stream([event(delta, "tool_calls"), b"data: [DONE]\n\n"]))
         return response(Stream([event({"content": "Reviewed"}, "stop"), b"data: [DONE]\n\n"]))
@@ -270,3 +279,54 @@ async def test_children_reuse_single_slot_discovery_and_parent_can_wait(tmp_path
         await provider.close()
         await shell.close()
         session.close()
+
+
+async def test_agent_commands_are_scoped_to_the_task(tmp_path, monkeypatch):
+    from logician.agent_cli import SOCKET_ENV, serve
+
+    async def block(worker):
+        worker.activity.append("reading parser")
+        await asyncio.Event().wait()
+
+    monkeypatch.delenv(SOCKET_ENV, raising=False)
+    team = Team(SimpleNamespace(max_subagents=2), SimpleNamespace(path=tmp_path / "a", id="a"),
+                lambda *a, **kw: None)
+    monkeypatch.setattr(team, "run", block)
+    shell = Shell(tmp_path, lambda *a, **kw: None, output_dir=tmp_path)
+
+    async def command(args, code=0):
+        receipt = await shell.execute({"command": f"cd / && logician agent {args}", "timeout_s": 5})
+        assert receipt["exit_code"] == code, receipt
+        return json.loads(receipt["output"])
+
+    try:
+        assert "error" in await command("list", 1)
+        async with serve(team, shell):
+            path = Path(shell.env[SOCKET_ENV])
+            assert path.is_socket()
+            assert SOCKET_ENV not in os.environ
+            assert await command("list") == {"agents": []}
+            assert "error" in await command("spawn explorer '   '", 1)
+            assert "error" in await command("wait a9", 1)
+            assert (await command("spawn explorer 'Inspect parser'"))["agent_id"] == "a1"
+            assert (await command("list"))["agents"][0]["state"] == "running"
+            detail = await command("show a1")
+            assert detail["activity"] == ["reading parser"]
+            assert detail["task"] == "Inspect parser"
+            stopped = await command("stop a1")
+            assert stopped["agents"][0]["state"] == "stopped"
+            assert await command("wait all") == stopped
+            # A client can connect just as the parent finishes the task.
+            reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            assert await asyncio.wait_for(reader.read(), 1) == b""
+        finally:
+            writer.close()
+            await writer.wait_closed()
+        assert shell.env is None
+        assert not path.exists()
+        shell.env = {**os.environ, SOCKET_ENV: str(path)}
+        assert "error" in await command("list", 1)
+    finally:
+        await team.close()
+        await shell.close()

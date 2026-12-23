@@ -32,7 +32,7 @@ def add_connection_arguments(result, state_dir):
 
 def parser():
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
-        epilog="Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
+        epilog="Agents: logician agent [spawn | list | show | wait | stop]. Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
     prompts = result.add_mutually_exclusive_group()
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
@@ -81,6 +81,7 @@ async def run(args, display):
                      hooks_config=config.hooks, env={
         **os.environ,
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.getenv("PATH", ""),
+        "LOGICIAN_AGENT_SOCKET": "",  # Never inherit another task’s team.
         "LOGICIAN_CONFIG": str(config.config_path),
         "LOGICIAN_WORKSPACE": str(config.workspace),
         "LOGICIAN_STATE_DIR": str(config.state_dir),
@@ -111,6 +112,10 @@ async def run(args, display):
 
 
 def main():
+    if sys.argv[1:2] == ["agent"]:
+        from .agent_cli import main as agent_main
+
+        raise SystemExit(agent_main(sys.argv[2:]))
     if sys.argv[1:2] == ["doctor"]:
         from .doctor import main as doctor_main
 

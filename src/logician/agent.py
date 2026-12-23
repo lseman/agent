@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager, suppress
 
 import httpx2
 
-from . import hooks
+from . import agent_cli, hooks
 from .ask import ASK_TOOL, AskUser
 from .config import (
     Config,
@@ -27,7 +27,7 @@ from .review import Review
 from .shell import tool_schema
 from .skills import catalog, discover, prepare_prompt
 from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
-from .subagents import CHILD_TOOLS, PARENT_TOOLS, ROLES, Team
+from .subagents import CHILD_TOOLS, ROLES, Team
 from .trace import Trace, endpoint_url
 
 PROMPT = """You are Logician, a coding agent working in {workspace}. Use bash to complete the task.
@@ -212,7 +212,10 @@ class Agent:
             limit = min(self.config.max_subagents, slots) if slots else self.config.max_subagents
             text += (f"\nFor independent investigations, spawn up to {limit} read-only "
                      "explorers or reviewers concurrently. They receive only the task you supply. "
-                     "Use wait_agent before answering. Avoid delegation for simple tasks.\n")
+                     "Through bash run `logician agent spawn explorer 'task'` (or reviewer), "
+                     "`logician agent list`, `logician agent show a1`, or `logician agent stop a1`. "
+                     "Collect findings with `logician agent wait all` before answering (timeout_s 310). "
+                     "Wait and stop accept an ID or all. Avoid delegation for simple tasks.\n")
             if slots == 1:
                 text += ("You share one inference slot. Prefer direct work unless delegation is requested "
                          "or an independent review is useful. Wait promptly after delegating.\n")
@@ -226,10 +229,7 @@ class Agent:
             return CHILD_TOOLS
         interactive = self.ask.handler is not None
         shell = tool_schema(interactive=interactive)
-        tools = [shell, ASK_TOOL] if interactive else [shell]
-        if getattr(self.config, "subagents", False):
-            tools.extend(PARENT_TOOLS)
-        return tools
+        return [shell, ASK_TOOL] if interactive else [shell]
 
     def _context_size(self):
         messages = self.session.messages
@@ -435,12 +435,15 @@ class Agent:
         status, turns = "error", 0
         if getattr(self.config, "subagents", False) and self.reader is None:
             self.team = Team(self.config, self.session, self.emit, provider=self.provider)
+        else:
+            self.team = None
         try:
             await self.begin()
             try:
                 async with self.checkpoint(title):
                     try:
-                        turns = await self._run()
+                        async with agent_cli.serve(self.team, self.shell):
+                            turns = await self._run()
                     except asyncio.CancelledError:
                         if self.shell is not None:
                             await self.shell.close()
@@ -539,8 +542,6 @@ class Agent:
                         arguments = json.loads(call["function"]["arguments"])
                         if self.reader is not None:
                             result = await asyncio.to_thread(self.reader.inspect, name, arguments)
-                        elif self.team and name in {"spawn_agent", "wait_agent", "stop_agent"}:
-                            result = await self.team.call(name, arguments)
                         elif name == "bash":
                             result = await self._execute_bash(arguments)
                         elif name == "ask_user":
