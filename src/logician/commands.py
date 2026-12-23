@@ -26,11 +26,12 @@ from .config import (
     credential,
     settings_path,
 )
+from .export import write_html
 from .picker import pick_session
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
-QUEUED = {"/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme"}
+QUEUED = {"/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
 
 
 def code_blocks(text):
@@ -284,6 +285,17 @@ class UserCommands:
                 raise ValueError("Usage: /context")
             await self.execute("/open " + str(agent.session.context_path))
             agent._adopt_context()
+        elif command == "/export":
+            target = Path(argument).expanduser() if argument else None
+            if target is None:
+                target = agent.session.state_dir / "sessions" / f"{agent.session.id}.html"
+            elif not target.is_absolute():
+                target = agent.config.workspace / target
+            try:
+                written = await asyncio.to_thread(write_html, agent.session, target)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"Export failed: {error}") from error
+            console.print(Text(f"Exported to {written}", style="dim"))
         elif command == "/open":
             if not argument:
                 raise ValueError("Usage: /open PATH[:LINE] (uses VISUAL or EDITOR)")

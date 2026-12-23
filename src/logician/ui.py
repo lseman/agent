@@ -52,6 +52,7 @@ COMMANDS = {
     "/thinking": "Show or hide thinking throughout the transcript",
     "/search": "Find text in the transcript",
     "/copy": "Copy the last response, or /copy code [number]",
+    "/export": "Save this conversation as one HTML file: /export [PATH]",
     "/open": "Open a file in EDITOR: /open PATH[:LINE]",
     "/context": "Open the editable context file in EDITOR",
     "/queue": "Queue a separate follow-up: /queue MESSAGE",

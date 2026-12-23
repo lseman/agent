@@ -613,6 +613,19 @@ source. These are limited diagnostics, not proof of general task quality; keep
 summaries selected for dependable exact recall. See [port details](docs/snapcompact.md)
 and [verification results](docs/snapcompact-port-results.md).
 
+## Exporting a conversation
+
+`/export` writes the whole session as one self-contained HTML file: every message
+in order, tool calls with their arguments, each tool result collapsed and bounded
+to its last 400 lines, and attached images inlined so the file travels alone. It
+shows the conversation as it was lived, including what the model later cut from
+its own context, which the journal keeps and the active context does not.
+
+Without an argument the file is `<state directory>/sessions/SESSION_ID.html`.
+Give a path to choose another: `/export report.html` writes into the workspace,
+and an absolute path is used as given. Re-exporting replaces the earlier file.
+The command waits behind a running task like the other session commands.
+
 ## Images
 
 Paste an image with **Ctrl+V**, or drag image files into the input. Images are
