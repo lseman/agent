@@ -520,6 +520,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.110.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "httpx", marker = "extra == 'server'", specifier = ">=0.27.0" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.12,<2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.0" },
     { name = "numpy", marker = "extra == 'ml'", specifier = ">=1.26.0" },
     { name = "onnxruntime", marker = "extra == 'ml'", specifier = ">=1.19.0" },
@@ -534,7 +535,7 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.29.0" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.29.0" },
 ]
-provides-extras = ["ml", "dev", "server"]
+provides-extras = ["mcp", "ml", "dev", "server"]
 
 [[package]]
 name = "logician"

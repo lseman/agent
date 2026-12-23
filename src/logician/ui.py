@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import shlex
 import time
 from collections import deque
@@ -20,10 +21,10 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from . import usercommands
+from . import brand, usercommands
 from .background import ACTIVE
 from .commands import QUEUED, UserCommands
-from .composer import TerminalScreen, fit_label, status_bar
+from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import Settings, context_mode, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
@@ -324,28 +325,64 @@ class Display:
             activity=self.activity if self.state != "ready" else None,
         )
 
+    def connection(self, agent, room):
+        """The model, effort, context window, server and key state: what this session talks to, one row per line
+        that fits *room* columns, broken between the details rather than inside one."""
+        colors = palette(self.theme)
+        config = agent.config
+        model = getattr(config, "model", "").rsplit("/", 1)[-1].split(":", 1)[0].removesuffix("-GGUF")
+        parts = [model]
+        if effort := getattr(config, "reasoning_effort", None):
+            parts.append(effort)
+        parts.append(f"{compact_count(self.context_limit)} ctx" if self.context_limit else "auto ctx")
+        parts.extend([getattr(config, "base_url", ""), "API key" if getattr(config, "api_key", "") else "no API key"])
+        rows, current = [], []
+        for part in parts:
+            if current and len(" · ".join([*current, part])) > room:
+                rows.append(current)
+                current = [part]
+            else:
+                current.append(part)
+        rows.append(current)
+        lines = []
+        for row in rows:
+            line = Text()
+            line.append(row[0], style="bold")
+            for part in row[1:]:
+                line.append(" · " + part, style=colors["muted"])
+            lines.append(line)
+        return lines
+
+    def placement(self, agent):
+        """The workspace under the home directory, and the journal this conversation appends to."""
+        path = str(agent.config.workspace)
+        home = str(Path.home())
+        if path == home:
+            path = "~"
+        elif path.startswith(home + os.sep):
+            path = "~" + path[len(home):]
+        return Text(f"{path} · session {agent.session.id}", style=palette(self.theme)["muted"])
+
     def welcome(self, agent):
         self.model = agent.config.model
         self.context_limit = getattr(agent.provider, "context_limit", None) if hasattr(agent, "provider") else None
         self.context_characters = len(json.dumps(agent.messages()))
         styles = self.styles
-        accent = palette(self.theme)["accent"]
-        self.console.print(Text("╰╱  L O G I C I A N", style=f"bold {accent}"))
-        details = Table.grid(padding=(0, 2))
-        details.add_column(style=styles["muted"], no_wrap=True)
-        details.add_column()
-        details.add_row("Workspace", Text(str(agent.config.workspace), style="bold"))
-        details.add_row("Model", Text(self.model))
-        details.add_row("Session", Text(agent.session.id))
-        self.console.print(Padding(details, (0, 0, 0, 2)))
-        self.console.print("  /help for commands · Ctrl+C interrupts · Ctrl+D exits", style=styles["muted"])
+        colors = palette(self.theme)
+        # The mark needs its columns plus room for the longest detail line beside it.
+        drawn = self.console.width >= 2 * brand.WIDTH + len(brand.GAP) + 46
+        column = brand.indent(drawn)
+        lines = [*self.connection(agent, max(24, self.console.width - len(column))), self.placement(agent), Text(),
+                 Text("/help for commands · Ctrl+C interrupts · Ctrl+D exits", style=colors["muted"])]
+        for row in brand.banner(colors, lines, drawn=drawn):
+            self.console.print(row)
         servers = getattr(agent, "mcp_servers", [])
         if servers:
-            self.console.print(f"  MCP: {len(servers)} servers available through bash · /mcp for details", style=styles["muted"])
+            self.console.print(f"{column}MCP: {len(servers)} servers available through bash · /mcp for details", style=styles["muted"])
         if skills := getattr(agent, "skills", []):
-            self.console.print(f"  Skills: {len(skills)} available · /skills to browse", style=styles["muted"])
+            self.console.print(f"{column}Skills: {len(skills)} available · /skills to browse", style=styles["muted"])
         if agent.session.messages:
-            self.console.print(f"\n  Resumed: {getattr(agent.session, 'name', '')}", style=styles["muted"])
+            self.console.print(f"\n{column}Resumed: {getattr(agent.session, 'name', '')}", style=styles["muted"])
             history = agent.session.history() if hasattr(agent.session, "history") else agent.session.messages
             for message in history[-500:]:
                 if message["role"] == "user":

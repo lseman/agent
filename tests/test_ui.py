@@ -7,6 +7,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 
+from logician import brand
 from logician.composer import CommandCompleter, status_bar
 from logician.ui import COMMANDS, Display
 
@@ -140,15 +141,31 @@ def test_slash_completion_only_activates_for_commands():
     assert not list(completer.get_completions(Document("/context extra"), None))
 
 
-def test_header_handles_narrow_terminals_and_literal_workspace(tmp_path):
-    display, stream = terminal(width=40)
-    agent = SimpleNamespace(
-        config=SimpleNamespace(model="a-long-model-name", workspace="[project]"),
+def agent_at(workspace, **config):
+    return SimpleNamespace(
+        config=SimpleNamespace(model="unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", workspace=workspace,
+                               base_url="http://server:8080/v1", api_key="", **config),
         session=SimpleNamespace(id="abc", messages=[]), messages=list,
     )
-    display.welcome(agent)
-    assert "L O G I C I A N" in stream.getvalue()
-    assert "[project]" in stream.getvalue()
+
+
+def test_header_handles_narrow_terminals_and_literal_workspace(tmp_path):
+    display, stream = terminal(width=40)
+    display.welcome(agent_at("[project]"))
+    output = stream.getvalue()
+    assert "Logician" in output and brand.SLOGAN in output
+    assert "[project]" in output  # a literal workspace is shown as it is, not folded under ~
+    assert brand.MARK[0] not in output  # too narrow for the mark beside the text
+
+
+def test_header_draws_the_owl_beside_the_session_details():
+    display, stream = terminal(width=110)
+    display.welcome(agent_at("/tmp", reasoning_effort="high"))
+    output = stream.getvalue()
+    rows = output.splitlines()
+    assert rows[1].startswith("  " + brand.MARK[0] + brand.GAP + "Logician")
+    assert rows[3].startswith("  " + brand.MARK[2])
+    assert "high · " in output and "no API key" in output
 
 
 @pytest.mark.parametrize("width", [0, 1, 8, 20, 40, 60, 80, 120])
