@@ -43,8 +43,10 @@ def tail(path):
 
 
 def running(process):
-    # Keep the group leader unreaped until cleanup, preventing its PID being reused.
-    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+    # Darwin exposes waitid from Python 3.13, but observing exits with
+    # WNOWAIT can strand the supervisor. Keep using Popen.poll there.
+    if sys.platform != "darwin" and hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        # Keep the group leader unreaped until cleanup to prevent PID reuse.
         return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
     return process.poll() is None
 

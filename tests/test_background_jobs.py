@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import httpx2
@@ -204,3 +205,20 @@ async def test_stop_cleans_up_child_process_group(shell, tmp_path):
 async def test_invalid_background_arguments_are_rejected(shell, arguments):
     with pytest.raises(ValueError):
         await shell.execute(arguments)
+
+
+def test_darwin_supervisor_reaps_exit_without_waitid(monkeypatch):
+    from logician.background import running
+
+    def unexpected(*args):
+        pytest.fail("Darwin should monitor jobs with Popen.poll")
+
+    with subprocess.Popen([sys.executable, "-c", "raise SystemExit(7)"]) as process:
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(os, "waitid", unexpected, raising=False)
+        monkeypatch.setattr(os, "WNOWAIT", 1, raising=False)
+        deadline = time.monotonic() + 3
+        while running(process):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert process.returncode == 7
