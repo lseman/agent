@@ -126,3 +126,73 @@ def test_streamed_markdown_parsed_once_per_changed_frame(tmp_path, monkeypatch):
         screen._content()
         assert parsed == ["**hello**", "**hello** world"]
         display.close()
+
+
+def test_answer_reuses_reasoning_until_content_or_layout_changes(tmp_path, monkeypatch):
+    from logician import ui
+
+    output = ResizableOutput()
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=output)
+        display = ui.Display(interactive=True)
+        display.screen, display.console = screen, screen.console
+        display.emit("turn", turn=1)
+        display.emit("reasoning", text="Check **this** first. " * 8)
+        original = ui._reasoning_view
+        calls = []
+
+        def tracked(text, *args):
+            calls.append(text)
+            return original(text, *args)
+
+        monkeypatch.setattr(ui, "_reasoning_view", tracked)
+        for chunk in ("The ", "**answer**", " follows."):
+            display.emit("text", text=chunk)
+            screen._content()
+        assert len(calls) == 1
+        output.size = output.size._replace(columns=42)
+        screen._content()
+        assert len(calls) == 2
+        display.emit("reasoning", text="Recheck.")
+        screen._content()
+        assert len(calls) == 3
+        assert screen._rendered == screen._render_live(display._response_view(), 42)
+        screen.find("Recheck")
+        screen._content()
+        assert any("reverse" in style and text == "Recheck" for style, text in screen._live_fragments)
+        display.show_thinking = False
+        display.emit("text", text=" Done.")
+        screen._content()
+        assert "Recheck" not in screen._rendered
+        assert "Done." in screen._rendered
+        display.close()
+        assert screen._prefix_cache is None
+
+
+def test_shell_output_formats_latest_tail_only_when_expanded(tmp_path, monkeypatch):
+    from logician import ui
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=ResizableOutput())
+        display = ui.Display(interactive=True)
+        display.screen, display.console = screen, screen.console
+        display.emit("tool_start", name="bash", arguments='{"command": "echo ok"}')
+        original = ui._PendingOutput.__rich__
+        calls = []
+
+        def tracked(self):
+            calls.append(self.display._output)
+            return original(self)
+
+        monkeypatch.setattr(ui._PendingOutput, "__rich__", tracked)
+        for chunk in ("first", " second", " third"):
+            display.emit("shell_output", text=chunk)
+            screen._content()
+        assert not calls
+        screen.set_expanded_tools(True)
+        screen._content()
+        assert calls == ["first second third"]
+        assert "first second third" in screen._rendered
+        display.close()

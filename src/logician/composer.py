@@ -261,6 +261,7 @@ class TerminalScreen:
         self.live = None
         self.live_full = None
         self.live_kind = "reply"
+        self._live_prefix = self._prefix_cache = None
         self.scroll_offset = 0
         self._reading_top = None
         self._cache_key = None
@@ -887,7 +888,8 @@ class TerminalScreen:
         self._version += 1
         self.invalidate()
 
-    def show_live(self, renderable, *, kind="reply", full=None):
+    def show_live(self, renderable, *, kind="reply", full=None, prefix=None):
+        self._live_prefix = prefix
         self.live_kind = kind
         self.live = renderable
         self.live_full = full
@@ -895,6 +897,7 @@ class TerminalScreen:
         self.invalidate()
 
     def finish_live(self, *, transient):
+        self._live_prefix = self._prefix_cache = None
         renderable, self.live = self.live, None
         self.live_full = None
         if renderable is not None and not transient:
@@ -956,6 +959,21 @@ class TerminalScreen:
         self._history_plain = "".join(part[1] for part in fragments).split("\n")
         self.output.content.set_history(fragments)
 
+    def _render_live(self, renderable, width):
+        stream = io.StringIO()
+        renderer = Console(file=stream, width=width, force_terminal=True, color_system="truecolor")
+        renderer.logician_theme = self.theme
+        renderer.print(renderable, end="")
+        return stream.getvalue()
+
+    def _render_prefix(self, width):
+        # The prefix ends on a line boundary and can be styled independently.
+        key = (self._live_prefix, width, self.theme, self.search_query)
+        if self._prefix_cache is None or self._prefix_cache[0] != key:
+            text = self._render_live(self._live_prefix, width)
+            self._prefix_cache = key, text, self._format_part(text)
+        return self._prefix_cache[1:]
+
     def _content(self):
         """Refresh completed history when needed and return just the live tail."""
         width = max(1, self.app.output.get_size().columns)
@@ -963,27 +981,26 @@ class TerminalScreen:
         animated = isinstance(self.live, Spinner) or (self.live is not None and self.live_kind == "tool")
         key = (self._version, width, int(time.monotonic() * 8) if animated else 0)
         if key != self._cache_key:
-            active = ""
+            active = prefix = ""
+            prefix_parts = []
             tool_group = (self._blocks[-1] if self._blocks and
                           "commands" in self._blocks[-1] else None)
             tool_open = tool_group.get("expanded", self.expanded_tools) if tool_group else self.expanded_tools
             compact_tool = self.live_kind == "tool" and tool_group and not tool_open
             if self.live is not None and self.live_kind not in self.hidden_kinds and not compact_tool:
-                stream = io.StringIO()
-                renderer = Console(file=stream, width=width, force_terminal=True,
-                                   color_system="truecolor")
-                renderer.logician_theme = self.theme
                 show_full = tool_open if self.live_kind == "tool" else self.expanded_tools
                 live = self.live_full if show_full and self.live_full is not None else self.live
-                renderer.print(live, end="")
-                active = stream.getvalue()
+                if self._live_prefix is not None:
+                    prefix, prefix_parts = self._render_prefix(width)
+                active = self._render_live(live, width)
             if width != self._history_width:
                 self._index_history()
                 self._history_width = width
-            if active != self._live_text or self.search_query != self._live_query:
-                self._live_text = active
+            combined = prefix + active
+            if combined != self._live_text or self.search_query != self._live_query:
+                self._live_text = combined
                 self._live_query = self.search_query
-                self._live_fragments = self._format_part(active)
+                self._live_fragments = prefix_parts + self._format_part(active)
             previous_rows = self._rows
             tail = "".join(part[1] for part in self._live_fragments).split("\n")
             tail[0] = self._history_plain[-1] + tail[0]

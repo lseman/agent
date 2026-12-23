@@ -73,11 +73,12 @@ def response_view(reasoning, content, code_theme="ansi_dark", styles=None):
     answer = Markdown(content or "", code_theme=code_theme)
     if not reasoning:
         return answer
-    return Group(
-        Padding(Markdown(reasoning, code_theme=code_theme,
-                         style=(styles or {}).get("muted", "dim")), (0, 0, 1, 2)),
-        answer,
-    )
+    return Group(_reasoning_view(reasoning, code_theme, styles), answer)
+
+
+def _reasoning_view(reasoning, code_theme, styles):
+    return Padding(Markdown(reasoning, code_theme=code_theme,
+                            style=(styles or {}).get("muted", "dim")), (0, 0, 1, 2))
 
 
 def tool_result_view(result, expanded=False, styles=None):
@@ -151,13 +152,38 @@ def edit_summary(result, styles=None):
     return Group(*rows)
 
 
+class _PendingOutput:
+    def __init__(self, display):
+        self.display = display
+
+    def __rich__(self):
+        styles = self.display.styles
+        return Group(Spinner("dots", text="Running command…", style=styles["tool"]),
+                     Text(self.display._output, style=styles["muted"]))
+
+
+@dataclass(frozen=True)
+class _PendingReasoning:
+    # Reasoning is append-only until finish_live clears the frame cache.
+    display: "Display"
+    chunk_count: int
+
+    def __rich__(self):
+        return _reasoning_view("".join(self.display._thinking), self.display.code_theme,
+                               self.display.styles)
+
+
 class _PendingReply:
     """Let Rich parse only the latest reply when the terminal draws a frame."""
 
     def __init__(self, display):
         self.display = display
+        self.prefix = (_PendingReasoning(display, len(display._thinking))
+                       if display.show_thinking and display._thinking and display._reply else None)
 
     def __rich__(self):
+        if self.prefix is not None:
+            return Markdown("".join(self.display._reply), code_theme=self.display.code_theme)
         return self.display._response_view()
 
 
@@ -196,11 +222,15 @@ class Display:
     def styles(self):
         return rich_styles(self.theme)
 
+    def _show_live(self, renderable, full=None):
+        self.screen.show_live(renderable, kind="tool" if self._mode == "tool" else "reply",
+                              full=full, prefix=renderable.prefix if isinstance(renderable, _PendingReply) else None)
+
     def _start(self, renderable, mode, *, transient=False):
         self._stop()
         self._mode = mode
         if self.screen:
-            self.screen.show_live(renderable, kind="tool" if mode == "tool" else "reply")
+            self._show_live(renderable)
             return
         self._live = Live(
             renderable, console=self.console, refresh_per_second=8,
@@ -229,7 +259,7 @@ class Display:
         # The persistent application throttles redraws itself; never discard its latest content.
         if self.screen or now - self._last_refresh >= 0.1:
             if self.screen:
-                self.screen.show_live(renderable, kind="tool" if self._mode == "tool" else "reply", full=full)
+                self._show_live(renderable, full)
             elif self._live:
                 self._live.update(renderable)
             self._last_refresh = now
@@ -667,13 +697,11 @@ class Display:
         elif event == "shell_output":
             self._output = (self._output + data["text"])[-65536:]
             if self._mode == "tool":
-                lines = self._output.splitlines()[-4:]
                 preview = Spinner("dots", text="Running command…", style=self.styles["tool"])
                 if not self.screen:
+                    lines = self._output.splitlines()[-4:]
                     preview = Group(preview, Text("\n".join(lines), style=self.styles["muted"]))
-                self._refresh(preview,
-                              full=Group(Spinner("dots", text="Running command…", style=self.styles["tool"]),
-                                         Text(self._output, style=self.styles["muted"])))
+                self._refresh(preview, full=_PendingOutput(self) if self.screen else None)
         elif event == "tool_result":
             if self._tool_started is not None:
                 self.tool_seconds += time.monotonic() - self._tool_started
@@ -978,7 +1006,7 @@ async def interactive(agent, display):
             display.show_thinking = value
             screen.set_hidden("thinking", not display.show_thinking)
             if display._mode == "reply":
-                screen.show_live(display._response_view(), kind="reply")
+                display._refresh(_PendingReply(display) if value or display._reply else display._response_view())
         elif text.startswith("/search "):
             display.show_thinking = display.show_tools = True
             screen.set_expanded_tools(True)
