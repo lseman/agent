@@ -28,6 +28,7 @@ from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import Settings, context_mode, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
+from .imageview import half_block_text
 from .markdown import Markdown
 from .shell import command_description
 from .themes import code_theme as resolve_code_theme
@@ -213,6 +214,7 @@ class Display:
         self.reset_stats()
         self._live = None
         self.screen = None
+        self.state_dir = None
         self.pending = 0
         self.pending_images = 0
         self._mode = None
@@ -397,8 +399,9 @@ class Display:
                     text = str(message.get("content", "")).rsplit("User request:\n", 1)[-1]
                     self.console.print(Text("\n❯ " + text[:2000], style=styles["user"]))
                     for image in message.get("images", []):
-                        self.console.print(Text(f"  Image: {image.get('name', 'attachment')} "
-                                                f"({image.get('width', '?')}×{image.get('height', '?')})", style=styles["tool"]))
+                        if not self.show_image(image):
+                            self.console.print(Text(f"  Image: {image.get('name', 'attachment')} "
+                                                    f"({image.get('width', '?')}×{image.get('height', '?')})", style=styles["tool"]))
                 elif message["role"] == "assistant":
                     if thought := message.get("reasoning_content"):
                         if self.screen:
@@ -548,6 +551,32 @@ class Display:
             if result.get("file_changes") or result.get("file_changes_unavailable"):
                 self.console.print(edit_summary(result, self.styles))
 
+    def image_view(self, reference):
+        """Return (caption, rich_text_art) for a stored image attachment, or None when unavailable."""
+        if not self.state_dir or not reference.get("id"):
+            return None
+        try:
+            data, _mime = ImageStore(self.state_dir).read(reference)
+        except (ValueError, OSError):
+            return None
+        width = max(24, min(getattr(self.console, "width", 0) or 100, 110) - 6)
+        art = half_block_text(data, width)
+        if art is None:
+            return None
+        caption = (f"{reference.get('name', 'attachment')} · "
+                   f"{reference.get('width', '?')}×{reference.get('height', '?')}")
+        return caption, art
+
+    def show_image(self, reference):
+        """Print a stored image attachment as half-block ANSI art; True when rendered."""
+        view = self.image_view(reference)
+        if view is None:
+            return False
+        caption, art = view
+        self.console.print(Text(caption, style=self.styles["tool"]))
+        self.console.print(art, soft_wrap=True)
+        return True
+
     def emit(self, event, **data):
         if self.jsonl:
             print(json.dumps({"version": 1, "type": event, **data}, ensure_ascii=False), flush=True)
@@ -687,7 +716,8 @@ class Display:
                 + (f" {data['error']}" if data.get("error") else ""),
             ))
         elif event == "image_attached":
-            self.console.print(Text(f"[image: {data['name']} · {data['width']}×{data['height']}]", style=self.styles["tool"]))
+            if not self.show_image(data):
+                self.console.print(Text(f"[image: {data['name']} · {data['width']}×{data['height']}]", style=self.styles["tool"]))
         elif event == "context_rejected":
             self.console.print(Text("[context edit rejected: " + data["message"] + "]", style=self.styles["warn"]))
         elif event == "skill_loaded":
@@ -788,7 +818,8 @@ class Display:
             self.activity = None
             self.console.print(Panel(Text(data["message"]), title="Error", border_style="red"))
         elif event == "image_attached":
-            self.console.print(Text(f"  Image attached: {data['name']} · {data['width']}×{data['height']}", style=self.styles["tool"]))
+            if not self.show_image(data):
+                self.console.print(Text(f"  Image attached: {data['name']} · {data['width']}×{data['height']}", style=self.styles["tool"]))
         elif event == "context_rejected":
             self.console.print(Text("  Context edit rejected: " + data["message"], style=self.styles["warn"]))
         elif event == "context_changed":

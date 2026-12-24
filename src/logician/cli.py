@@ -76,6 +76,7 @@ async def run(args, display):
         raise
     display.show_thinking = config.show_thinking
     display.theme = config.theme
+    display.state_dir = config.state_dir
     provider = Provider(config)
     shell = Shell(config.workspace, display.emit, timeout_s=config.bash_timeout_s,
                      hooks_config=config.hooks, env={
