@@ -379,11 +379,10 @@ class Display:
         self.context_characters = len(json.dumps(agent.messages()))
         styles = self.styles
         colors = palette(self.theme)
-        # The mark needs its columns plus room for the longest detail line beside it.
-        drawn = self.console.width >= 2 * brand.WIDTH + len(brand.GAP) + 46
+        hint = Text("/help for commands · Ctrl+C interrupts · Ctrl+D exits", style=colors["muted"])
+        drawn = self.console.width >= len(brand.indent()) + hint.cell_len
         column = brand.indent(drawn)
-        lines = [*self.connection(agent, max(24, self.console.width - len(column))), self.placement(agent), Text(),
-                 Text("/help for commands · Ctrl+C interrupts · Ctrl+D exits", style=colors["muted"])]
+        lines = [*self.connection(agent, max(24, self.console.width - len(column))), self.placement(agent), Text(), hint]
         for row in brand.banner(colors, lines, drawn=drawn):
             self.console.print(row)
         servers = getattr(agent, "mcp_servers", [])

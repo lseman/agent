@@ -158,8 +158,9 @@ def test_header_handles_narrow_terminals_and_literal_workspace(tmp_path):
     assert brand.MARK[0] not in output  # too narrow for the mark beside the text
 
 
-def test_header_draws_the_owl_beside_the_session_details():
-    display, stream = terminal(width=110)
+@pytest.mark.parametrize("width", [80, 110])
+def test_header_draws_the_owl_beside_the_session_details(width):
+    display, stream = terminal(width=width)
     display.welcome(agent_at("/tmp", reasoning_effort="high"))
     output = stream.getvalue()
     rows = output.splitlines()

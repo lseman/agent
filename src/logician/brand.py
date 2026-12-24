@@ -9,17 +9,44 @@ from pathlib import Path
 from rich.style import Style
 from rich.text import Text
 
-MARK = [
-    "█▄         ▄█",
-    "█ ▀▄▀▀▀▀▀▄▀ █",
-    "█ ▄▀▀▄ ▄▀▀▄ █",
-    "█ ▀▄▄▀ ▀▄▄▀ █",
-    " ▀▄  ▀█▀  ▄▀ ",
-    "   ▀▀▄▄▄▀▀   ",
+# Two pixel rows per terminal row, matching site/owl-touch.png.
+# Spaces leave the terminal background visible outside the silhouette.
+_PIXELS = (
+    "###          ###",
+    "#.###      ###.#",
+    "#...########...#",
+    "#..............#",
+    "#.####....####.#",
+    "#.#ooo#..#ooo#.#",
+    "#.#o..#..#..o#.#",
+    "#.#o..#..#..o#.#",
+    "#.#ooo#..#ooo#.#",
+    "#..####..####..#",
+    "###...oooo...###",
+    "  #....oo....#  ",
+    "  ###......###  ",
+    "    ########    ",
+)
+_COLORS = {"#": "#fcfaf4", ".": "#22211f", "o": "#ff893e", " ": None}
+
+
+def _pixel_pair(top: str, bottom: str) -> tuple[str, Style]:
+    # Keep the silhouette and pupils legible when the terminal strips colour.
+    if top in " .":
+        if bottom in " .":
+            return " ", Style(bgcolor=_COLORS[top])
+        return "▄", Style(color=_COLORS[bottom], bgcolor=_COLORS[top])
+    if top == bottom:
+        return "█", Style(color=_COLORS[top])
+    return "▀", Style(color=_COLORS[top], bgcolor=_COLORS[bottom])
+
+
+_CELLS = [
+    [_pixel_pair(a, b) for a, b in zip(upper, lower, strict=True)]
+    for upper, lower in zip(_PIXELS[::2], _PIXELS[1::2], strict=True)
 ]
-# Columns occupied by the eyes and beak, excluding the outline.
-HIGHLIGHTS = {2: (2, 11), 3: (2, 11), 4: (5, 8)}
-WIDTH = max(map(len, MARK))
+MARK = ["".join(char for char, _ in row) for row in _CELLS]
+WIDTH = len(MARK[0])
 NAME = "Logician"
 SLOGAN = "Give the model a reason!"
 GAP = "   "  # the columns between the mark and the text beside it
@@ -39,12 +66,9 @@ def version() -> str:
         return "dev"
 
 
-def mark(p: dict[str, str]) -> list[Text]:
-    """The owl, a row of the terminal per entry, each padded to WIDTH."""
-    rows = [Text(cells.ljust(WIDTH), style=p["muted"]) for cells in MARK]
-    for index, (start, end) in HIGHLIGHTS.items():
-        rows[index].stylize(p["busy"], start, end)
-    return rows
+def mark() -> list[Text]:
+    """Draw the owl in its brand colours, leaving the surrounding cells transparent."""
+    return [Text.assemble(*row) for row in _CELLS]
 
 
 def slogan(p: dict[str, str]) -> Text:
@@ -67,7 +91,7 @@ def banner(p: dict[str, str], lines: list[Text], drawn: bool = True) -> list[Tex
         return [Text("  ") + row for row in beside]
 
     rows = [Text()]
-    for owl, detail in zip_longest(mark(p), beside):
+    for owl, detail in zip_longest(mark(), beside):
         row = Text("  ") + owl if owl is not None else Text("  " + " " * WIDTH)
         if detail and detail.plain:
             row += Text(GAP) + detail
