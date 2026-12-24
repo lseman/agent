@@ -28,7 +28,7 @@ from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import Settings, context_mode, default_config_path, settings_path
 from .draft import clipboard_image
 from .images import MAX_BATCH_IMAGES, ImageStore
-from .imageview import half_block_text
+from .imageview import KittyImage, block_text
 from .markdown import Markdown
 from .shell import command_description
 from .themes import code_theme as resolve_code_theme
@@ -551,15 +551,21 @@ class Display:
                 self.console.print(edit_summary(result, self.styles))
 
     def image_view(self, reference):
-        """Return (caption, rich_text_art) for a stored image attachment, or None when unavailable."""
+        """Return (caption, preview) for a stored image attachment, or None when unavailable."""
         if not self.state_dir or not reference.get("id"):
             return None
         try:
             data, _mime = ImageStore(self.state_dir).read(reference)
         except (ValueError, OSError):
             return None
-        width = max(24, min(getattr(self.console, "width", 0) or 100, 110) - 6)
-        art = half_block_text(data, width)
+        if getattr(self.screen, "native_images", False):
+            try:
+                art = KittyImage(data)
+            except (OSError, ValueError):
+                return None
+        else:
+            width = max(1, min(self.console.width - 6, 180))
+            art = block_text(data, width, max_rows=max(36, width // 2))
         if art is None:
             return None
         caption = (f"{reference.get('name', 'attachment')} · "
@@ -567,13 +573,17 @@ class Display:
         return caption, art
 
     def show_image(self, reference):
-        """Print a stored image attachment as half-block ANSI art; True when rendered."""
+        """Print a stored image attachment; True when rendered."""
         view = self.image_view(reference)
         if view is None:
             return False
         caption, art = view
-        self.console.print(Text(caption, style=self.styles["tool"]))
-        self.console.print(art, soft_wrap=True)
+        label = Text(caption, style=self.styles["tool"])
+        if self.screen is not None and hasattr(self.screen, "print_image"):
+            self.screen.print_image(label, art, ImageStore(self.state_dir).directory / reference["id"])
+        else:
+            self.console.print(label)
+            self.console.print(art, soft_wrap=True)
         return True
 
     def emit(self, event, **data):

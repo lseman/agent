@@ -684,8 +684,13 @@ uses the terminal's bracketed paste of local file paths; if a terminal inserts a
 plain path instead, press Enter on that path to add the image to the draft.
 
 Images stay with the message when sent or taken back. Changing sessions clears
-unsent images. Image labels and dimensions appear in the transcript; terminal
-raster-image rendering is not implemented.
+unsent images. Ghostty and Kitty show inline PNG previews up to 60 columns
+wide and 20 rows tall. This also works in Herdr when it forwards Kitty graphics
+and identifies the outer terminal through `TERM_PROGRAM`. Other terminals,
+including tmux and GNU Screen sessions, use colored quadrant characters.
+Click **Open image** or the preview to view the stored attachment at full
+resolution in your desktop image viewer. Preview adjustments leave the stored
+file unchanged.
 
 The agent can inspect a screenshot it created by appending a user observation to
 the editable context file:

@@ -3,12 +3,14 @@
 import asyncio
 import difflib
 import io
+import os
 import re
+import sys
 import time
 from itertools import chain, groupby, islice
 from pathlib import Path
 
-from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.application import Application, get_app, get_app_session
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
@@ -33,6 +35,7 @@ from prompt_toolkit.layout.menus import CompletionsMenu
 from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
 from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.mouse_events import MouseButton, MouseEventType
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import Label, RadioList, SearchToolbar, TextArea
 from rich.console import Console
@@ -41,6 +44,7 @@ from rich.text import Text
 
 from .draft import edit_draft
 from .file_diff import diff_preview, edit_label
+from .imageview import supports_graphics
 from .picker import PICKER_ESCAPE_TIMEOUT
 from .themes import rich_styles
 from .themes import style as theme_style
@@ -547,11 +551,18 @@ class TerminalScreen:
             ]),
             floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6))],
         )
+        self._image_lines = {}
+        self._placements = {}
+        self._image_screen_size = None
+        self.native_images = supports_graphics(terminal_output or get_app_session().output)
+        truecolor = self.native_images or os.getenv("COLORTERM", "").lower() in ("truecolor", "24bit")
         self.app = Application(
             layout=Layout(self._layout, focused_element=self.input), full_screen=True, mouse_support=True,
             key_bindings=ConditionalKeyBindings(bindings, Condition(lambda: self._modal is None)),
             refresh_interval=0.125, min_redraw_interval=1 / 60,
             input=terminal_input, output=terminal_output,
+            color_depth=ColorDepth.DEPTH_24_BIT if truecolor else None,
+            after_render=self._draw_images if self.native_images else None,
             style=theme_style(theme),
         )
         self.console.width = max(1, self.app.output.get_size().columns)
@@ -675,6 +686,8 @@ class TerminalScreen:
             if opened:
                 parts.append((block["full"], None))
             return parts
+        if "open_image" in block:
+            return [(block["text"], block["open_image"])]
         if "commands" not in block:
             text = block.get("full") if self.expanded_tools and block.get("full") else block["text"]
             return [(text, None)]
@@ -773,14 +786,73 @@ class TerminalScreen:
             self._characters -= self._blocks.pop(0)["size"]
         self._history_changed()
 
+    def _draw_images(self, app):
+        # Render after prompt_toolkit clears and redraws its text grid.
+        info = self.output.render_info
+        visible = {}
+        if info and not app.is_done and not self.input.buffer.complete_state:
+            for y, line in info.visible_line_to_input_line.items():
+                if line in self._image_lines and 0 <= y < info.window_height:
+                    image, first, columns, rows = self._image_lines[line]
+                    if image not in visible:
+                        visible[image] = (info._x_offset, info._y_offset + y,
+                                          columns, rows, first, 0)
+                    placement = visible[image]
+                    visible[image] = (*placement[:-1], placement[-1] + 1)
+        # A resize can erase the entire screen even if the image still fits.
+        size = app.output.get_size()
+        resized = size != self._image_screen_size
+        self._image_screen_size = size
+        if not resized and visible == self._placements:
+            return
+        for image, old in self._placements.items():
+            if resized or visible.get(image) != old:
+                image.remove(app.output)
+        for image, placement in visible.items():
+            if resized or self._placements.get(image) != placement:
+                image.draw(app.output, *placement)
+        self._placements = visible
+        app.output.flush()
+
+    def print_image(self, caption, image, path):
+        async def open_image():
+            try:
+                if sys.platform == "win32":
+                    os.startfile(str(path))
+                    return
+                viewer = "open" if sys.platform == "darwin" else "xdg-open"
+                process = await asyncio.create_subprocess_exec(
+                    viewer, str(path.absolute()), stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                )
+                if await process.wait() == 0:
+                    return
+            except OSError:
+                pass
+            self.console.print(Text(f"Could not open image. Saved at {path}"))
+
+        def click(event):
+            if event.event_type != MouseEventType.MOUSE_UP or event.button != MouseButton.LEFT:
+                return NotImplemented
+            self.app.create_background_task(open_image())
+
+        caption.append("  ↗ Open image", style=self.styles["muted"])
+        block = {"kind": "output", "text": self._encode(caption), "open_image": click}
+        if self.native_images:
+            block["image"] = image
+        else:
+            # Color carries the image pixels even when NO_COLOR disables text styling.
+            block["text"] += self._encode(image, end="", no_color=False)
+        self._append(block)
+
     def write(self, text):
         self._append({"kind": "output", "text": text})
         return len(text)
 
-    def _encode(self, renderable, *, end="\n"):
+    def _encode(self, renderable, *, end="\n", no_color=None):
         stream = io.StringIO()
         renderer = Console(file=stream, width=max(1, self.app.output.get_size().columns),
-                           force_terminal=True, color_system="truecolor")
+                           force_terminal=True, color_system="truecolor", no_color=no_color)
         renderer.logician_theme = self.theme
         renderer.print(renderable, end=end, soft_wrap=True)
         return stream.getvalue()
@@ -942,6 +1014,8 @@ class TerminalScreen:
     def _index_history(self):
         cache = {}
         texts, fragments = [], []
+        self._image_lines.clear()
+        line = 0
         for block in self._blocks:
             if block["kind"] in self.hidden_kinds:
                 continue
@@ -953,6 +1027,14 @@ class TerminalScreen:
                 cache[key] = part
                 texts.append(text)
                 fragments.extend(part)
+                line += text.count("\n")
+            if "image" in block:
+                image = block["image"]
+                columns, rows = image.size(self.console.width)
+                for offset in range(rows):
+                    self._image_lines[line + offset] = image, offset, columns, rows
+                fragments.append(("", (" " * columns + "\n") * rows, block["open_image"]))
+                line += rows
         self._fragment_parts_cache = cache
         self._history_text = "".join(texts)
         self._history_fragments = fragments
