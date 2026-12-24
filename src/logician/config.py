@@ -17,7 +17,7 @@ DEFAULTS = {
     "base_url": "http://100.102.123.74:8080/v1",
     "theme": "auto", "max_turns": 100, "checkpoints": True,
     "trace_requests": False, "trace_max_bytes": 32 * 1024 * 1024,
-    "legroom": False, "subagent_scheduling": "auto",
+    "legroom": False, "legroom_path": None, "subagent_scheduling": "auto",
     "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
     "compaction_strategy": "summary",
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
@@ -52,6 +52,9 @@ def validate(data):
     for key in ("model", "base_url", "api_key_env", "skills_dir"):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             raise ValueError(f"{key} must be a nonempty string")
+    path = data.get("legroom_path")
+    if path is not None and (not isinstance(path, str) or not path.strip() or "\0" in path):
+        raise ValueError("legroom_path must be null or a nonempty path string")
     if "base_url" in data and not data["base_url"].startswith(("http://", "https://")):
         raise ValueError("base_url must use http or https")
     for key in ("max_turns", "bash_timeout_s", "context_window"):
@@ -324,6 +327,7 @@ class Config:
     stream_idle_timeout_s: float = 120
     trace_requests: bool = False
     legroom: bool = False
+    legroom_path: Path | None = None
     trace_max_bytes: int = 32 * 1024 * 1024
     connection: str | None = None
     api_key_env: str | None = None
@@ -368,6 +372,10 @@ class Config:
         if (disabled := getattr(args, "no_checkpoints", None)) is not None:
             options["checkpoints"] = not disabled
         validate(options)
+
+        if options["legroom_path"] is not None:
+            path = Path(options["legroom_path"]).expanduser()
+            options["legroom_path"] = (config_path.parent / path).resolve()
 
         mcp_config = mcp_settings_path(config_path, state_dir, getattr(args, "mcp_config", None))
         skills_path = getattr(args, "skills_dir", None)

@@ -273,7 +273,10 @@ async def test_legroom_compresses_direct_request_without_mutating_history_or_too
     assert reply["content"] == "Approval is required."
     outgoing = requests[0]["messages"]
     assert provider.metrics["legroom"]["tokens_saved"] > 0
-    assert json.loads(legroom.expand_records(outgoing[2]["content"])) == rows
+    expected = legroom.compress(deepcopy(original), model=provider.model, config=provider._legroom[1])
+    assert outgoing == expected.messages
+    if hasattr(legroom, "expand_records"):
+        assert json.loads(legroom.expand_records(outgoing[2]["content"])) == rows
     assert outgoing[0] == messages[0] and outgoing[-1] == messages[-1]
     assert outgoing[1] == messages[1]
     assert requests[0]["tools"] == tools == original_tools

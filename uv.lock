@@ -504,7 +504,8 @@ wheels = [
 
 [[package]]
 name = "legroom"
-source = { editable = "ecosystem/legroom" }
+version = "0.5.10"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -512,30 +513,10 @@ dependencies = [
     { name = "tiktoken" },
     { name = "uvicorn" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "build", marker = "extra == 'dev'", specifier = ">=1.2.0" },
-    { name = "fastapi", specifier = ">=0.110.0" },
-    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.110.0" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'server'", specifier = ">=0.27.0" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.12,<2" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.0" },
-    { name = "numpy", marker = "extra == 'ml'", specifier = ">=1.26.0" },
-    { name = "onnxruntime", marker = "extra == 'ml'", specifier = ">=1.19.0" },
-    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.6.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
-    { name = "tiktoken", specifier = ">=0.7.0" },
-    { name = "tokenizers", marker = "extra == 'ml'", specifier = ">=0.20.0" },
-    { name = "uvicorn", specifier = ">=0.29.0" },
-    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.29.0" },
+sdist = { url = "https://files.pythonhosted.org/packages/02/11/3f0e83f64d49ad9443a5f4d216222c96445f6dd68d9013f721b2b5a24a6b/legroom-0.5.10.tar.gz", hash = "sha256:7a19a2601705659cb5aeb3c25f22bcda8f0523b5f11d2e8c99d3e379e39f1e46", size = 201099, upload-time = "2026-08-27T16:41:56.281Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b1/d6/5d9920c9fc90b02e22deddbd967599c550289c6ce38b23b2469185b6cd70/legroom-0.5.10-py3-none-any.whl", hash = "sha256:022b40990134dad2181acb831b515deee44e5ca78fd8200a0c6907ed4447007f", size = 177999, upload-time = "2026-08-27T16:41:54.852Z" },
 ]
-provides-extras = ["mcp", "ml", "dev", "server"]
 
 [[package]]
 name = "logician"
@@ -564,7 +545,7 @@ legroom = [
 [package.metadata]
 requires-dist = [
     { name = "httpx2", specifier = ">=2.18,<3" },
-    { name = "legroom", marker = "extra == 'legroom'", editable = "ecosystem/legroom" },
+    { name = "legroom", marker = "extra == 'legroom'", specifier = ">=0.5.10" },
     { name = "markdown-it-py", specifier = ">=3,<5" },
     { name = "mcp", marker = "extra == 'dev'", specifier = ">=2.3,<3" },
     { name = "pillow", specifier = ">=12,<13" },

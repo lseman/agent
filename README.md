@@ -45,7 +45,24 @@ uv run --extra legroom logician --no-legroom -p "Investigate the failing tests"
 For a standalone installation, use `uv tool install '.[legroom]'` from this
 checkout. Compression defaults to off. Set `"legroom": true` in config.json to
 enable it by default; either CLI flag overrides that setting for the process.
-No proxy is needed. The local checkout uses `ecosystem/legroom` through uv.
+No proxy is needed. By default, Logician uses the installed Legroom package.
+To use a local checkout instead, set its root directory in config.json:
+
+```json
+{
+  "legroom": true,
+  "legroom_path": "/home/seman/llm/legroom"
+}
+```
+
+`legroom_path` defaults to `null`. It accepts `~` and paths relative to the
+config.json directory, with either `legroom/` or `src/legroom/` inside the
+checkout. Install Legroom's dependencies in Logician's environment (the
+`legroom` extra above supplies them); the checkout's virtual environment is
+not used. Invalid paths or missing dependencies stop compression with an error.
+Restart Logician after changing the checkout path. `logician doctor` checks that
+compression loads from the configured source, and the status panel shows whether
+Legroom is on and where it loads from.
 
 In the terminal, `/legroom` opens an **on / off** picker with the current state
 selected. Use `/legroom on` or `/legroom off` to set it directly. The command

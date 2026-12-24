@@ -16,9 +16,6 @@ logician = "logician.cli:main"
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9", "mcp>=2.3,<3"]
 legroom = ["legroom>=0.5.10"]
 
-[tool.uv.sources]
-legroom = {path = "ecosystem/legroom", editable = true}
-
 [tool.setuptools.packages.find]
 where = ["src"]
 namespaces = false

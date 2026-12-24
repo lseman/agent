@@ -169,3 +169,26 @@ def test_legroom_flags_override_saved_setting_without_rewriting_it(tmp_path):
     for invalid in ("true", 1, None):
         with pytest.raises(ValueError, match="legroom must be a boolean"):
             settings.update({"legroom": invalid})
+
+
+def test_legroom_checkout_path_resolves_from_config_directory(tmp_path, monkeypatch):
+    import pytest
+
+    from logician.config import Settings
+
+    directory = tmp_path / "settings"
+    settings = Settings(directory / "config.json")
+    settings.update({"legroom_path": "../checkout"})
+    arguments = ["--config", str(settings.path), "--workspace", str(tmp_path),
+                 "--state-dir", str(tmp_path / "state")]
+    config = Config.load(parser().parse_args(arguments))
+    assert config.legroom_path == tmp_path / "checkout"
+    assert settings.read()["legroom_path"] == "../checkout"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings.update({"legroom_path": "~/legroom"})
+    assert Config.load(parser().parse_args(arguments)).legroom_path == tmp_path / "legroom"
+    settings.update({"legroom_path": None})
+    assert Config.load(parser().parse_args(arguments)).legroom_path is None
+    for invalid in ("", "  ", 1, False, [], "bad\0path"):
+        with pytest.raises(ValueError, match="legroom_path"):
+            settings.update({"legroom_path": invalid})

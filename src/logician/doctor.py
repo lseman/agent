@@ -53,7 +53,19 @@ async def diagnose(config, *, probe=False, timeout=15):
         add('credentials', 'ok', 'Credential environment variable is set')
     else:
         add('credentials', 'warn', 'Set the configured API key environment variable before starting Logician.')
-    config = replace(config, request_max_retries=0, retry_budget_s=0,
+    legroom_enabled = getattr(config, "legroom", False)
+    if legroom_enabled:
+        from .legroom import load as load_legroom
+        source = str(getattr(config, "legroom_path", None) or "installed package")
+        try:
+            load_legroom(getattr(config, "legroom_path", None))
+            add("legroom", "ok", f"Compression available from {source}")
+        except (ImportError, AttributeError, ValueError) as error:
+            add("legroom", "error", str(error))
+    else:
+        add("legroom", "skip", "Legroom compression is disabled")
+    # Diagnostics never compress, so a broken Legroom setup cannot block other checks.
+    config = replace(config, legroom=False, request_max_retries=0, retry_budget_s=0,
                      stream_idle_timeout_s=timeout, trace_requests=False)
     provider = Provider(config)
     catalog = []

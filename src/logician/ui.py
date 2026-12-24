@@ -188,6 +188,14 @@ class _PendingReply:
         return self.display._response_view()
 
 
+def legroom_state(agent):
+    """Describe compression state and the source it loads from, when enabled."""
+    if not getattr(agent.config, "legroom", False):
+        return "off"
+    source = getattr(agent.provider, "legroom_source", None)
+    return f"on ({source})" if source else "on"
+
+
 class Display:
     def __init__(self, jsonl=False, *, interactive=False, console=None):
         self.jsonl = jsonl
@@ -479,7 +487,7 @@ class Display:
         for label, value in (
             ("Connection", getattr(agent.config, 'connection', None) or 'Flat settings'),
             ("Context mode", context_mode(agent.config)),
-            ("Legroom", "on" if getattr(agent.config, "legroom", False) else "off"),
+            ("Legroom", legroom_state(agent)),
             ("Model", agent.config.model), ("Endpoint", agent.config.base_url),
             ("Session", agent.session.id), ("Journal", str(agent.session.path)),
             ("Settings", str(getattr(agent.config, "config_path", None) or default_config_path())),

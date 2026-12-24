@@ -6,6 +6,7 @@
   "show_thinking": true,
   "auto_compact": true,
   "legroom": false,
+  "legroom_path": null,
   "context_mode": null,
   "connections": {},
   "active_connection": null,

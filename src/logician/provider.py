@@ -14,6 +14,7 @@ import httpx2
 
 from .context import check_budget, prompt_budget
 from .images import ImageStore
+from .legroom import load as load_legroom
 
 
 class RequestError(RuntimeError):
@@ -56,6 +57,8 @@ class Provider:
         self.retry_budget_s = getattr(config, "retry_budget_s", 30)
         self.stream_idle_timeout_s = getattr(config, "stream_idle_timeout_s", 120)
         self.metrics = {}
+        self.legroom_path = getattr(config, "legroom_path", None)
+        self.legroom_source = None
         self.set_legroom(getattr(config, "legroom", False))
         headers = {"Accept": "text/event-stream"}
         if config.api_key:
@@ -78,17 +81,20 @@ class Provider:
 
     def set_legroom(self, enabled):
         """Switch compression between requests without reconnecting the provider."""
+        self.legroom_source = None
         integration = None
         if enabled:
             try:
-                from legroom import CompressConfig, compress
-            except ImportError as error:
+                compress, config_class = load_legroom(self.legroom_path)
+            except (ImportError, AttributeError, ValueError) as error:
                 raise ValueError(
-                    "Legroom is enabled but unavailable. Install 'logician[legroom]' "
+                    f"Legroom is enabled but unavailable ({error}). Check legroom_path or install 'logician[legroom]' "
                     "(uv sync --extra legroom from this checkout), or use --no-legroom."
                 ) from error
+            self.legroom_source = (str(self.legroom_path) if self.legroom_path is not None
+                                   else "installed package")
             # This provider has no CCR retrieval tool; retain inline evidence.
-            integration = (compress, CompressConfig(
+            integration = (compress, config_class(
                 ccr_enabled=False, read_lifecycle_enabled=False, strict=True,
             ))
         self._legroom = integration

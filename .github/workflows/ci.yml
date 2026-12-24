@@ -18,8 +18,6 @@ jobs:
         python: ['3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
-      - name: Check out the pinned Legroom dependency
-        run: git submodule update --init -- ecosystem/legroom
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}

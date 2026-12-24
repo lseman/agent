@@ -42,7 +42,9 @@ def test_default_does_not_request_inference(tmp_path):
     assert not requests
     report = json.loads(result.stdout)
     assert result.returncode == 1  # catalog is unsupported on this fixture
-    assert next(c for c in report['checks'] if c['name'] == 'streaming')['status'] == 'skip'
+    checks = {check['name']: check for check in report['checks']}
+    assert checks['streaming']['status'] == 'skip'
+    assert checks['legroom']['status'] == 'skip'
 
 
 def test_incomplete_stream_fails_without_leaking_partial_text(tmp_path):
@@ -120,3 +122,30 @@ def test_safe_configuration_hints(tmp_path):
     assert malformed.returncode == 1
     assert "line 1, column" in malformed.stdout
     assert "secret-never-print" not in malformed.stdout
+
+
+def test_legroom_checkout_is_checked_and_reported(tmp_path):
+    from test_legroom import package
+
+    checkout = tmp_path / "legroom-checkout"
+    package(checkout)
+    (tmp_path / "config.json").write_text(json.dumps(
+        {"legroom": True, "legroom_path": str(checkout)}))
+    with endpoint([]) as (url, _):
+        result = invoke(tmp_path, url)
+    checks = {check['name']: check for check in json.loads(result.stdout)['checks']}
+    assert checks['legroom']['status'] == 'ok'
+    assert str(checkout) in checks['legroom']['detail']
+    # The broken-free setup must not stop the other diagnostics.
+    assert 'endpoint' in checks
+
+
+def test_invalid_legroom_path_is_reported_without_blocking_checks(tmp_path):
+    (tmp_path / "config.json").write_text(json.dumps(
+        {"legroom": True, "legroom_path": str(tmp_path / "missing")}))
+    with endpoint([]) as (url, _):
+        result = invoke(tmp_path, url)
+    checks = {check['name']: check for check in json.loads(result.stdout)['checks']}
+    assert checks['legroom']['status'] == 'error'
+    assert 'checkout' in checks['legroom']['detail']
+    assert 'endpoint' in checks
