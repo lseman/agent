@@ -64,7 +64,7 @@ streaming server. No live model comparison or upstream suite was run.
 - Keep shell execution, ask_user, MCP pagination guards and compact tool groups.
   Add persistent drafts only if restart loss is a recurring problem. A private
   per-session file with attachment references would suffice.
-- Continue the [SnapCompact goal](../GOAL.md) with the existing continuation
+- Continue the SnapCompact goal with the existing continuation
   case. Record whether compaction actually occurred, exact contract recovery,
   retrieval calls, tokens and elapsed time on identical seeds. Keep summaries
   as default pending evidence. Defer paid cache refreshes and model-facing
