@@ -599,3 +599,44 @@ async def test_command_timer_ticks_without_output_and_clears_on_finish(tmp_path,
             display.close()
             screen.app.exit()
             await app
+
+
+async def test_exit_offers_the_resume_command(tmp_path, monkeypatch):
+    import io
+
+    from rich.console import Console
+
+    from logician.agent import Agent
+    from logician.config import Config
+    from logician.session import Session
+    from logician.shell import Shell
+    from logician import ui
+    from test_runtime import ScriptedProvider
+
+    config = Config("test", "http://local/v1", "local", tmp_path, tmp_path / "state", checkpoints=False)
+    stream = io.StringIO()
+    display = Display(interactive=True, console=Console(file=stream, width=120))
+    session = Session(config.state_dir, tmp_path)
+    shell = Shell(tmp_path, display.emit)
+    agent = Agent(config, session, ScriptedProvider(), shell, display.emit)
+    screens = []
+    with create_pipe_input() as pipe:
+        def factory(*args, **kwargs):
+            screen = TerminalScreen(*args, **kwargs, terminal_input=pipe, terminal_output=ResizableOutput())
+            screens.append(screen)
+            return screen
+
+        monkeypatch.setattr(ui, "TerminalScreen", factory)
+        running = asyncio.create_task(interactive(agent, display))
+        try:
+            await until(lambda: screens and screens[0].app.is_running)
+            pipe.send_text("/exit\n")
+            await asyncio.wait_for(running, 3)
+        finally:
+            if not running.done():
+                screens[0].app.exit()
+                await running
+            await shell.close()
+            session.close()
+    printed = stream.getvalue()
+    assert f"To resume this session, run: logician --resume {session.id}" in printed

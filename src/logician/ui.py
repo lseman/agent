@@ -1404,3 +1404,6 @@ async def interactive(agent, display):
         if remaining_jobs:
             original_console.print(Text("Background jobs remain session-owned: " + ", ".join(remaining_jobs)
                                         + ". Resume this session and use /jobs to inspect or stop them.", style=display.styles["tool"]))
+        original_console.print(Text("To resume this session, run: ", style=display.styles["muted"])
+                               + Text(f"logician --resume {agent.session.id}", style=display.styles["tool"]),
+                               end="\n")
