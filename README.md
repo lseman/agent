@@ -214,6 +214,8 @@ sessions and snapshots, independently of the settings path.
   "reasoning_effort": "default",
   "show_thinking": true,
   "auto_compact": true,
+  "auto_recap": true,
+  "progress_updates": true,
   "bash_timeout_s": 120,
   "checkpoints": true,
   "max_turns": 100
@@ -387,7 +389,7 @@ session journal retains the full conversation.
 Regenerate with `uv run python scripts/preview.py`.
 
 The interactive interface supports `/help`, `/connection`, `/context-mode`, `/legroom`, `/retry`, `/context`, `/compact`,
-`/status`, `/stats`, `/refresh`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
+`/recap`, `/status`, `/stats`, `/refresh`, `/tools`, `/mcp`, `/skills`, `/skill`, and `/exit`.
 Consecutive tools fold into a clickable summary such as "▸ Ran 6 tools · 1 failed".
 With checkpoints enabled, foreground Bash commands also show **Edited**, **Added**,
 or **Deleted** file rows with added/removed line counts. These remain visible when
@@ -417,6 +419,17 @@ and future command groups between compact and expanded; `/tools hide` and `/tool
 hide or restore them. `/thinking` toggles thinking throughout the retained
 transcript. `/search TEXT` opens hidden blocks, highlights matches, and jumps to
 the last matching line. PageUp/PageDown browse; Ctrl+End follows new output.
+In interactive sessions the model is asked for one-sentence updates while it works. After
+five responses in a row without any text, or a minute of silence, a short reminder is added
+to the next tool result, at most three times until the model says something. Reminders
+never start a request of their own. Turn this off under **Behavior** in `/settings` or with
+`"progress_updates": false`. Headless runs and subagents are unaffected.
+After three idle minutes, Logician prints a short recap: the goal, what was done, what is
+unverified or blocked, and any agreed next step. It needs at least three model turns since
+the last recap and an empty input box; sending a message cancels it. `/recap` writes one on
+demand. A recap is one extra model request over the active context. It is shown only on
+screen, never added to the conversation, and not counted in `/stats`. Turn the automatic
+one off under **Display** in `/settings` or with `"auto_recap": false`.
 `/copy` copies the last answer; `/copy code [NUMBER]` copies a fenced code block.
 Clipboard support uses an installed native clipboard command or terminal OSC52
 (terminal support required). `/open PATH[:LINE]` opens a file with `$VISUAL` or

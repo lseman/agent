@@ -37,6 +37,8 @@ SETTINGS = (
     Setting("Model", "Server", "request_max_retries", "Request retries",
             "Retry failed connections before streaming starts (0–20)."),
     Setting("Behavior", "Agent loop", "max_turns", "Maximum turns", "Limit model turns per task (at least 1)."),
+    Setting("Behavior", "Agent loop", "progress_updates", "Progress updates",
+            "Ask the model for short updates while it works, with reminders when it goes quiet.", TOGGLE),
     Setting("Behavior", "Context", "context_mode", "Context mode",
             "Summarize automatically, on model overflow, or only on request.", CONTEXT_MODES, "/context-mode"),
     Setting("Behavior", "Context", "compaction_strategy", "Compaction",
@@ -53,6 +55,8 @@ SETTINGS = (
             "Choose a terminal palette. Auto follows the terminal background.", ("auto", *NAMES), "/theme"),
     Setting("Display", "Transcript", "show_thinking", "Show thinking",
             "Show reasoning in the transcript when the model provides it.", TOGGLE),
+    Setting("Display", "Transcript", "auto_recap", "Automatic recap",
+            "After a few idle minutes, ask the model for a short catch-up.", TOGGLE),
 )
 TABS = tuple(dict.fromkeys(item.tab for item in SETTINGS))
 

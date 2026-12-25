@@ -19,6 +19,7 @@ DEFAULTS = {
     "trace_requests": False, "trace_max_bytes": 32 * 1024 * 1024,
     "legroom": False, "legroom_path": None, "subagent_scheduling": "auto",
     "bash_timeout_s": 120, "show_thinking": True, "auto_compact": True,
+    "auto_recap": True, "progress_updates": True,
     "compaction_strategy": "summary",
     "snapcompact_shape": "auto", "snapcompact_frame_size": 1568,
     "request_max_retries": 2, "retry_budget_s": 30, "stream_idle_timeout_s": 120,
@@ -75,7 +76,8 @@ def validate(data):
     limit = data.get("max_subagents", 2)
     if type(limit) is not int or not 1 <= limit <= 4:
         raise ValueError("max_subagents must be an integer from 1 to 4")
-    for key in ("subagents", "checkpoints", "show_thinking", "auto_compact", "no_skills", "trace_requests", "legroom"):
+    for key in ("subagents", "checkpoints", "show_thinking", "auto_compact", "auto_recap", "progress_updates",
+                "no_skills", "trace_requests", "legroom"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
     trace_limit = data.get("trace_max_bytes", DEFAULTS["trace_max_bytes"])
@@ -319,6 +321,8 @@ class Config:
     reasoning_effort: str | None = None
     show_thinking: bool = True
     auto_compact: bool = True
+    auto_recap: bool = True
+    progress_updates: bool = True
     compaction_strategy: str = "summary"
     snapcompact_shape: str = "auto"
     snapcompact_frame_size: int = 1568

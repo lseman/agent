@@ -4,12 +4,13 @@ import asyncio
 import copy
 import json
 import subprocess
+import textwrap
 import time
 from contextlib import asynccontextmanager, suppress
 
 import httpx2
 
-from . import agent_cli, hooks
+from . import agent_cli, hooks, progress
 from .ask import ASK_TOOL, AskUser
 from .config import (
     Config,
@@ -50,6 +51,12 @@ or reorganize context; keep tool calls paired with results. Changes are read bef
 To view an image, append a user message with text content and "images": [{{"path": "/path/to/image.png"}}].
 The complete conversation is saved at {transcript}.
 """
+
+RECAP = """Write a brief catch-up for the user, who is returning to this conversation. Do not continue the
+task or call tools. Say what the overall goal is, what was completed, and anything still broken, unverified,
+uncommitted or blocked. Distinguish finished work from planned work, and prefer concrete results.
+End with "Next:" and one short step only if the user owes an answer or a next step was already agreed.
+Use plain text in the user's language, one paragraph, 40 to 60 words."""
 
 
 class Agent:
@@ -227,8 +234,11 @@ class Agent:
                          "or an independent review is useful. Wait promptly after delegating.\n")
         self.system = self._base_system + self._catalog + text + self._paths
 
+    def _progress_updates(self):
+        return self.ask.handler is not None and getattr(self.config, "progress_updates", False)
+
     def _system_message(self):
-        return {"role": "system", "content": self.system}
+        return {"role": "system", "content": self.system + (progress.PROMPT if self._progress_updates() else "")}
 
     def messages(self):
         return [self._system_message(), *self.session.messages]
@@ -471,6 +481,7 @@ class Agent:
     async def _run(self):
         started = time.monotonic()
         skip_compaction = False
+        reminder = progress.Reminder()
         for turn in range(1, self.config.max_turns + 1):
             self.emit("turn", turn=turn)
             self._adopt_context()
@@ -488,6 +499,8 @@ class Agent:
             self.session.set_retry_available(False)
             self.session.accept_context()
             transaction = await self._execute_tools(message)
+            if self._progress_updates():
+                reminder.attach(transaction)
             count = len(self.session.messages) + 1
             self.session.append(transaction)
             tokens = getattr(self.provider, "metrics", {}).get("context_tokens")
@@ -646,6 +659,24 @@ class Agent:
             self.trace.record("context", action="summary", active_context=self.messages())
         self._usage = None
         return {"strategy": "summary", "changed": True}
+
+    async def recap(self):
+        """Describe the conversation for a returning user, leaving the session unchanged."""
+        if not self.session.messages:
+            raise ValueError("Nothing to recap yet.")
+        # The same prompt and tools as a normal turn, so servers can reuse their prompt cache.
+        messages, tools = [*self.messages(), {"role": "user", "content": RECAP}], self._tools()
+        check_budget(messages, tools, getattr(self.provider, "context_limit", None))
+        metrics = getattr(self.provider, "metrics", None)
+        try:
+            message = await self.provider.complete(messages, tools, lambda event, **data: None)
+        finally:
+            if metrics is not None:
+                self.provider.metrics = metrics
+        text = " ".join((message.get("content") or "").split())
+        if not text or message.get("tool_calls"):
+            raise ValueError("The model did not return a recap; try /recap again.")
+        return textwrap.shorten(text, 700, placeholder="…")
 
     async def _summarize(self, messages, *, report_usage=False):
         messages = expand_archives(messages, self.session.state_dir)

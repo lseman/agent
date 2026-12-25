@@ -63,6 +63,7 @@ COMMANDS = {
     "/context": "Open the editable context file in EDITOR",
     "/queue": "Queue a separate follow-up: /queue MESSAGE",
     "/compact": "Compact context: /compact [summary|snapcompact] (vision required for bitmap)",
+    "/recap": "Summarize where this conversation stands",
     "/tools": "Toggle full command output",
     "/refresh": "Reload AGENTS.md, skills and MCP servers between tasks",
     "/stats": "Latest task timing and reported token usage",
@@ -849,6 +850,10 @@ class Display:
             self.console.print(Text(f"  Skill loaded: {data['name']}", style=self.styles["tool"]))
 
 
+RECAP_IDLE_S = 180
+RECAP_MIN_TURNS = 3
+
+
 @dataclass(slots=True)
 class PendingMessage:
     text: str
@@ -861,6 +866,7 @@ async def interactive(agent, display):
     queue: deque[PendingMessage] = deque()
     wake = asyncio.Event()
     running_task = False
+    unrecapped = 0  # Model turns since the last recap.
     pending_images = []
     display.pending_images = len(pending_images)
     image_store = ImageStore(agent.config.state_dir)
@@ -1135,16 +1141,19 @@ async def interactive(agent, display):
         screen.invalidate()
 
     async def execute(text, attached):
-        nonlocal running_task
+        nonlocal running_task, unrecapped
         if text == '/retry':
             running_task = True
             try:
                 await commands.execute(text)
             finally:
                 running_task = False
+                unrecapped += display.turns
         elif text.startswith("!") or text.partition(" ")[0] in QUEUED:
             previous = agent.session.id
             await commands.execute(text)
+            if text == "/recap" or agent.session.id != previous:
+                unrecapped = 0
             if agent.session.id != previous:
                 pending_images.clear()
                 display.pending_images = 0
@@ -1177,13 +1186,38 @@ async def interactive(agent, display):
                     await agent.run(text)
             finally:
                 running_task = False
+                unrecapped += display.turns
+
+    async def recap_when_idle():
+        """Catch the user up after a quiet spell; any new input cancels it."""
+        nonlocal unrecapped
+        while True:
+            await asyncio.sleep(RECAP_IDLE_S)
+            if (unrecapped < RECAP_MIN_TURNS or screen.input.text
+                    or not getattr(agent.config, "auto_recap", False)):
+                continue
+            unrecapped = 0
+            try:
+                await commands.recap()
+            except Exception:  # noqa: BLE001, S110 -- Optional output; /recap reports its errors.
+                pass
+            screen.invalidate()
 
     async def work():
         nonlocal active, steer_requested
         while True:
-            while not queue:
-                wake.clear()
-                await wake.wait()
+            if not queue:
+                idle = asyncio.create_task(recap_when_idle())
+                try:
+                    while not queue:
+                        wake.clear()
+                        await wake.wait()
+                finally:
+                    # The provider serves one request at a time; finish cancelling before the next.
+                    idle.cancel()
+                    await asyncio.gather(idle, return_exceptions=True)
+                if not queue:
+                    continue  # The message was taken back meanwhile.
             item = queue.popleft()
             display.pending = len(queue)
             active = asyncio.create_task(execute(item.text, item.images))

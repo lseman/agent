@@ -26,11 +26,12 @@ from .config import (
     credential,
     settings_path,
 )
+from .control import clean
 from .export import write_html
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
-QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
+QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/recap", "/model", "/effort", "/theme", "/export"}
 
 
 def code_blocks(text):
@@ -112,6 +113,11 @@ class UserCommands:
     async def choose(self, title, values, current, *, text="Choose a value; it will be saved in config.json."):
         return await self.screen.choose(title=title, text=text,
                                         values=[(value, value) for value in values], default=current)
+
+    async def recap(self):
+        text = clean(await self.agent.recap())
+        self.display.close()
+        self.display.console.print(Text("\n※ Recap: " + text + "\n", style=self.display.styles["muted"]))
 
     def flush_shell(self):
         if self.shared_shell:
@@ -291,6 +297,14 @@ class UserCommands:
                 raise ValueError("Usage: /context")
             await self.execute("/open " + str(agent.session.context_path))
             agent._adopt_context()
+        elif command == "/recap":
+            if argument:
+                raise ValueError("Usage: /recap")
+            self.display._spinner("Writing recap…  Ctrl+C to interrupt")
+            try:
+                await self.recap()
+            finally:
+                self.display.close()
         elif command == "/export":
             target = Path(argument).expanduser() if argument else None
             if target is None:
