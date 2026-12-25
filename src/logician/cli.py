@@ -1,19 +1,9 @@
 """Interactive and headless entry points share the same runtime."""
 
 import argparse
-import asyncio
 import os
 import sys
 from pathlib import Path
-
-from . import usercommands
-from .agent import Agent
-from .config import CONTEXT_MODES, EFFORTS, Config, restore_session_config
-from .provider import Provider
-from .session import Session
-from .shell import Shell
-from .themes import NAMES as THEME_NAMES
-from .ui import Display, interactive
 
 
 def default_state_dir():
@@ -31,6 +21,9 @@ def add_connection_arguments(result, state_dir):
 
 
 def parser():
+    from .config import CONTEXT_MODES, EFFORTS
+    from .themes import NAMES as THEME_NAMES
+
     result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
         epilog="Agents: logician agent [spawn | list | show | wait | stop]. Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]")
     prompts = result.add_mutually_exclusive_group()
@@ -63,7 +56,13 @@ def parser():
 
 
 async def run(args, display):
-    args.interactive = not (args.prompt or args.retry)
+    from . import usercommands
+    from .agent import Agent
+    from .config import Config, restore_session_config
+    from .provider import Provider
+    from .session import Session
+    from .shell import Shell
+
     config = Config.load(args)
     session_id = args.resume
     if args.latest:
@@ -74,9 +73,10 @@ async def run(args, display):
     except BaseException:
         session.close()
         raise
-    display.show_thinking = config.show_thinking
-    display.theme = config.theme
-    display.state_dir = config.state_dir
+    if not args.jsonl:
+        display.show_thinking = config.show_thinking
+        display.theme = config.theme
+        display.state_dir = config.state_dir
     provider = Provider(config)
     shell = Shell(config.workspace, display.emit, timeout_s=config.bash_timeout_s,
                      hooks_config=config.hooks, env={
@@ -92,7 +92,7 @@ async def run(args, display):
     try:
         await provider.initialize()
         agent = Agent(config, session, provider, shell, display.emit)
-        if args.prompt or args.retry:
+        if not args.interactive:
             display.emit("session", session_id=session.id, path=str(session.path))
             if args.retry:
                 await agent.retry()
@@ -104,6 +104,8 @@ async def run(args, display):
                                                  agent.skills, set()) or prompt
                 await agent.run(prompt)
         else:
+            from .ui import interactive
+
             await interactive(agent, display)
     finally:
         display.close()
@@ -113,45 +115,34 @@ async def run(args, display):
 
 
 def main():
-    if sys.argv[1:2] == ["agent"]:
-        from .agent_cli import main as agent_main
-
-        raise SystemExit(agent_main(sys.argv[2:]))
-    if sys.argv[1:2] == ["doctor"]:
-        from .doctor import main as doctor_main
-
-        raise SystemExit(doctor_main(sys.argv[2:], default_state_dir()))
-    if sys.argv[1:2] == ["connection"]:
-        from .connections import main as connection_main
-
-        raise SystemExit(connection_main(sys.argv[2:], default_state_dir()))
-    if sys.argv[1:2] == ["eval"]:
-        from .evaluate import main as eval_main
-
-        raise SystemExit(eval_main(sys.argv[2:]))
-    if sys.argv[1:2] == ["trace"]:
-        from .trace import main as trace_main
-
-        raise SystemExit(trace_main(sys.argv[2:]))
-    if sys.argv[1:2] == ["jobs"]:
-        from .background import main as jobs_main
-
-        jobs_main(sys.argv[2:], default_state_dir())
-        return
-    if sys.argv[1:2] == ["snapcompact"]:
-        from .snapcompact_native import main as snapcompact_main
-
-        snapcompact_main(sys.argv[2:], default_state_dir=default_state_dir())
-        return
-    if sys.argv[1:2] == ["mcp"]:
-        from .mcp_cli import main as mcp_main
-
-        raise SystemExit(mcp_main(sys.argv[2:]))
-    if sys.argv[1:2] == ["gc"]:
-        from .cleanup import main as cleanup
-
-        cleanup(sys.argv[2:], default_state_dir())
-        return
+    match sys.argv[1:]:
+        case ["agent", *argv]:
+            from . import agent_cli
+            raise SystemExit(agent_cli.main(argv))
+        case ["doctor", *argv]:
+            from . import doctor
+            raise SystemExit(doctor.main(argv, default_state_dir()))
+        case ["connection", *argv]:
+            from . import connections
+            raise SystemExit(connections.main(argv, default_state_dir()))
+        case ["eval", *argv]:
+            from . import evaluate
+            raise SystemExit(evaluate.main(argv))
+        case ["trace", *argv]:
+            from . import trace
+            raise SystemExit(trace.main(argv))
+        case ["jobs", *argv]:
+            from . import background
+            return background.main(argv, default_state_dir())
+        case ["snapcompact", *argv]:
+            from . import snapcompact_native
+            return snapcompact_native.main(argv, default_state_dir=default_state_dir())
+        case ["mcp", *argv]:
+            from . import mcp_cli
+            raise SystemExit(mcp_cli.main(argv))
+        case ["gc", *argv]:
+            from . import cleanup
+            return cleanup.main(argv, default_state_dir())
     arg_parser = parser()
     args = arg_parser.parse_args()
     if args.task is not None:
@@ -164,11 +155,21 @@ def main():
         args.prompt = sys.stdin.read()
     if args.prompt is not None and not args.prompt.strip():
         arg_parser.error("Prompt is empty")
-    if args.jsonl and not args.prompt and not args.retry:
+    args.interactive = not (args.prompt or args.retry)
+    if args.jsonl and args.interactive:
         arg_parser.error("--jsonl requires a prompt")
-    if not args.prompt and not args.retry and not sys.stdin.isatty():
+    if args.interactive and not sys.stdin.isatty():
         arg_parser.error("Pass a prompt for noninteractive execution")
-    display = Display(args.jsonl, interactive=not (args.prompt or args.retry))
+    import asyncio
+
+    if args.jsonl:
+        from .events import JsonlDisplay
+
+        display = JsonlDisplay()
+    else:
+        from .ui import Display
+
+        display = Display(interactive=args.interactive)
     try:
         asyncio.run(run(args, display))
     except KeyboardInterrupt:

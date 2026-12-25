@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from collections import deque
 from itertools import chain, groupby, islice
 from pathlib import Path
 
@@ -48,6 +49,8 @@ from .imageview import supports_graphics
 from .picker import PICKER_ESCAPE_TIMEOUT
 from .themes import rich_styles
 from .themes import style as theme_style
+
+TRANSCRIPT_LIMIT = 1_000_000
 
 
 def compact_count(value):
@@ -209,7 +212,7 @@ class TranscriptControl(FormattedTextControl):
         super().__init__(*args, **kwargs)
         self._history_lines = [[]]
         self._transcript_fragments = None
-        self._transcript_lines = [[]]
+        self._tail = [[]]
 
     def set_history(self, fragments):
         self._history_lines = list(split_lines(fragments))
@@ -221,21 +224,28 @@ class TranscriptControl(FormattedTextControl):
             # Only the last history line can share a row with live output.
             tail = list(split_lines(fragments))
             tail[0] = self._history_lines[-1] + tail[0]
-            self._transcript_lines = self._history_lines[:-1] + tail
+            self._tail = tail
             self._transcript_fragments = fragments
 
-        lines = self._transcript_lines
+        history, tail = self._history_lines, self._tail
+        boundary = len(history) - 1
+
+        def get_line(index):
+            line = history[index] if index < boundary else tail[index - boundary]
+            return [(part[0], part[1]) for part in line]
+
         return UIContent(
-            get_line=lambda index: [(part[0], part[1]) for part in lines[index]],
-            line_count=len(lines), show_cursor=False,
+            get_line=get_line, line_count=boundary + len(tail), show_cursor=False,
             cursor_position=self.get_cursor_position(),
         )
 
     def mouse_handler(self, event):
         row = event.position.y
-        if 0 <= row < len(self._transcript_lines):
+        boundary = len(self._history_lines) - 1
+        if 0 <= row < boundary + len(self._tail):
+            line = self._history_lines[row] if row < boundary else self._tail[row - boundary]
             end = 0
-            for part in self._transcript_lines[row]:
+            for part in line:
                 end += len(part[1])
                 if end > event.position.x:
                     return part[2](event) if len(part) >= 3 else NotImplemented
@@ -257,7 +267,7 @@ class TerminalScreen:
         history.touch(mode=0o600, exist_ok=True)
         self._pastes = {}
         self._paste_counter = 0
-        self._blocks = []
+        self._blocks = deque()
         self._characters = 0
         self.hidden_kinds = set()
         self.expanded_tools = False
@@ -642,14 +652,11 @@ class TerminalScreen:
         self.app.style = theme_style(name)
         for block in self._blocks:
             if "renderable" in block:
-                block["text"] = self._encode(block["renderable"])[-1_000_000:]
                 full = block["full_renderable"]
-                block["full"] = self._encode(full)[-1_000_000:] if full is not None else None
-                block["size"] = max(len(block["text"]), len(block["full"] or ""))
-        self._characters = sum(block["size"] for block in self._blocks)
-        while self._characters > 1_000_000 and len(self._blocks) > 1:
-            self._characters -= self._blocks.pop(0)["size"]
-        self._history_changed()
+                block["text"] = self._encode(block["renderable"])
+                block["full"] = self._encode(full) if full is not None else None
+                self._size_block(block)
+        self._trim_history()
 
     def expand_pastes(self, text):
         for marker, content in self._pastes.items():
@@ -695,7 +702,7 @@ class TerminalScreen:
             text = block.get("full") if self.expanded_tools and block.get("full") else block["text"]
             return [(text, None)]
         # Match the transcript's existing retention cap without dropping handlers.
-        remaining, parts = 1_000_000, []
+        remaining, parts = TRANSCRIPT_LIMIT, []
         for text, handler in reversed(list(self._command_parts(block))):
             if remaining <= 0:
                 break
@@ -778,16 +785,23 @@ class TerminalScreen:
                 yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
                                         style=self.styles["muted"])), toggle
 
-    def _append(self, block):
+    def _size_block(self, block):
+        previous = block.get("size", 0)
         for key in ("text", "full"):
             if block.get(key):
-                block[key] = block[key][-1_000_000:]
+                block[key] = block[key][-TRANSCRIPT_LIMIT:]
         block["size"] = max(len(block["text"]), len(block.get("full") or ""))
-        self._blocks.append(block)
-        self._characters += block["size"]
-        while self._characters > 1_000_000 and len(self._blocks) > 1:
-            self._characters -= self._blocks.pop(0)["size"]
+        self._characters += block["size"] - previous
+
+    def _trim_history(self):
+        while self._characters > TRANSCRIPT_LIMIT and len(self._blocks) > 1:
+            self._characters -= self._blocks.popleft()["size"]
         self._history_changed()
+
+    def _append(self, block):
+        self._size_block(block)
+        self._blocks.append(block)
+        self._trim_history()
 
     def _before_images(self, app):
         if not app.renderer._in_alternate_screen:
@@ -886,12 +900,12 @@ class TerminalScreen:
         self._append({"kind": "output", "text": text})
         return len(text)
 
-    def _encode(self, renderable, *, end="\n", no_color=None):
+    def _encode(self, renderable, *, end="\n", no_color=None, width=None):
         stream = io.StringIO()
-        renderer = Console(file=stream, width=max(1, self.app.output.get_size().columns),
+        renderer = Console(file=stream, width=width or max(1, self.app.output.get_size().columns),
                            force_terminal=True, color_system="truecolor", no_color=no_color)
         renderer.logician_theme = self.theme
-        renderer.print(renderable, end=end, soft_wrap=True)
+        renderer.print(renderable, end=end, soft_wrap=width is None)
         return stream.getvalue()
 
     def begin_command(self, panel, call_id=None, *, description=None):
@@ -916,7 +930,7 @@ class TerminalScreen:
             self.print_block("tool", preview, full)
             return
         block, item = found
-        item.update(result=result, detail=self._encode(full)[-1_000_000:],
+        item.update(result=result, detail=self._encode(full)[-TRANSCRIPT_LIMIT:],
                     preview=self._encode(preview)[-3000:])
         self._render_commands(block)
 
@@ -929,19 +943,15 @@ class TerminalScreen:
 
     def _render_commands(self, block):
         commands = block["commands"]
-        remaining = 1_000_000
+        remaining = TRANSCRIPT_LIMIT
         for item in reversed(commands):
             item["detail"] = item["detail"][-remaining:] if remaining else ""
             remaining -= len(item["detail"])
         compact = self._block_text(block)
         full = "".join(item["panel"] + item["detail"] for item in commands)
-        previous = block["size"]
-        block.update(text=compact[-1_000_000:], full=full[-1_000_000:])
-        block["size"] = max(len(block["text"]), len(block["full"]))
-        self._characters += block["size"] - previous
-        while self._characters > 1_000_000 and len(self._blocks) > 1:
-            self._characters -= self._blocks.pop(0)["size"]
-        self._history_changed()
+        block.update(text=compact, full=full)
+        self._size_block(block)
+        self._trim_history()
 
     def agent_summary(self, label, details):
         self._append({"kind": "tool", "agent": label, "text": label + "\n",
@@ -1079,11 +1089,7 @@ class TerminalScreen:
         self.output.content.set_history(fragments)
 
     def _render_live(self, renderable, width):
-        stream = io.StringIO()
-        renderer = Console(file=stream, width=width, force_terminal=True, color_system="truecolor")
-        renderer.logician_theme = self.theme
-        renderer.print(renderable, end="")
-        return stream.getvalue()
+        return self._encode(renderable, end="", width=width)
 
     def _render_prefix(self, width):
         # The prefix ends on a line boundary and can be styled independently.
@@ -1112,7 +1118,8 @@ class TerminalScreen:
                 if self._live_prefix is not None:
                     prefix, prefix_parts = self._render_prefix(width)
                 active = self._render_live(live, width)
-            if width != self._history_width:
+            history_changed = width != self._history_width
+            if history_changed:
                 self._index_history()
                 self._history_width = width
             combined = prefix + active
@@ -1123,7 +1130,12 @@ class TerminalScreen:
             previous_rows = self._rows
             tail = "".join(part[1] for part in self._live_fragments).split("\n")
             tail[0] = self._history_plain[-1] + tail[0]
-            lines = self._history_plain[:-1] + tail
+            if history_changed or self.scroll_offset or self._keep_view:
+                # Scroll anchoring needs the previous frame until mapping finishes.
+                lines = self._history_plain[:-1] + tail
+            else:
+                lines = self._plain_lines
+                lines[len(self._history_plain) - 1:] = tail
             self._rows = len(lines)
             info = self.output.render_info
             if self._keep_view and self._reading_top is None and info:

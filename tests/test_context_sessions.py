@@ -96,3 +96,32 @@ def test_editable_context_reordering_preserves_group_identifiers(tmp_path):
     finally:
         session.close()
 
+
+def test_records_filters_workspace_before_decoding_body(tmp_path):
+    path = tmp_path / "session.jsonl"
+    path.write_bytes(b'{"workspace":"/other"}\ninvalid\n')
+    assert records(path, workspace=tmp_path) == []
+    path.write_bytes(b'{"workspace":"/other"}\n{"partial":')
+    assert records(path) == [{"workspace": "/other"}]
+
+
+def test_replay_preserves_group_ids_and_message_snapshots(tmp_path):
+    path = tmp_path / "sessions" / "test.jsonl"
+    path.parent.mkdir()
+    message = {"role": "user", "content": "current"}
+    rows = [
+        {"type": "session", "workspace": str(tmp_path)},
+        {"type": "context", "groups": [{"id": 40, "messages": [message]}]},
+        {"type": "reset", "group_id": 2, "messages": [message]},
+        {"type": "messages", "messages": [message]},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    session = Session(tmp_path, tmp_path, path.stem)
+    try:
+        before = session.messages
+        session.append([{"role": "assistant", "content": "next"}])
+        assert before == [message, message]
+        assert len(session.messages) == 3
+        assert [group["id"] for group in session.groups] == [2, 41, 42]
+    finally:
+        session.close()

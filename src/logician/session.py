@@ -15,10 +15,27 @@ from . import editable
 from .config import CONTEXT_MODES, validate_connection
 
 
-def records(path):
-    data = path.read_bytes()
-    end = data.rfind(b"\n") + 1
-    return [json.loads(line) for line in data[:end].splitlines()]
+def _journal_rows(journal, *, repair=False):
+    """A newline commits a record. Only the locked writer can discard a torn tail."""
+    for line in journal:
+        if not line.endswith(b"\n"):
+            if repair:
+                journal.truncate(journal.tell() - len(line))
+            return
+        yield json.loads(line)
+
+
+def records(path, *, workspace=None):
+    """Read committed JSONL records, skipping unrelated journals after the header."""
+    with path.open("rb") as journal:
+        rows = _journal_rows(journal)
+        try:
+            header = next(rows)
+        except StopIteration:
+            return []
+        if workspace is not None and header.get("workspace") != str(workspace):
+            return []
+        return [header, *rows]
 
 
 def _validate_snapshot(snapshot):
@@ -54,23 +71,23 @@ class Session:
         except BlockingIOError:
             self._file.close()
             raise ValueError(f"Session is already open: {self.id}") from None
-        self.messages, self.groups = [], []
+        self.groups = []
+        self._messages = None
         self.name, self._next_id = "", 1
         try:
             if self.path.with_suffix(".trash").exists() != trash:
                 raise ValueError("Session has moved. Check /sessions and its Trash view.")
             self._file.seek(0)
-            data = self._file.read()
-            end = data.rfind(b"\n") + 1
-            self._file.truncate(end)
-            saved = [json.loads(line) for line in data[:end].splitlines()]
-            if saved:
-                if saved[0].get("workspace") != str(workspace):
-                    raise ValueError("Session belongs to another workspace")
-                for record in saved[1:]:
-                    self._apply(record)
-            else:
+            rows = _journal_rows(self._file, repair=True)
+            try:
+                header = next(rows)
+            except StopIteration:
                 self._write({"type": "session", "version": 1, "workspace": str(workspace)})
+            else:
+                if header.get("workspace") != str(workspace):
+                    raise ValueError("Session belongs to another workspace")
+                for record in rows:
+                    self._apply(record)
             if self.context_path.exists() and self.context_path.stat().st_size <= editable.MAX_CONTEXT_BYTES:
                 raw = self.context_path.read_bytes()
                 try:
@@ -82,6 +99,13 @@ class Session:
         except BaseException:
             self.close()
             raise
+
+    @property
+    def messages(self):
+        # Flatten once on demand, even when replaying thousands of journal entries.
+        if self._messages is None:
+            self._messages = [message for group in self.groups for message in group["messages"]]
+        return self._messages
 
     def _apply(self, record):
         kind = record["type"]
@@ -106,6 +130,9 @@ class Session:
                 self.retry_available = record['retry_available']
         elif kind == "context":
             self.groups = record["groups"]
+            for group in self.groups:
+                self._next_id = max(self._next_id, group["id"] + 1)
+            self._messages = None
             self.pending_rollback = copy.deepcopy(record.get("rollback_groups"))
             self.pending_origin = record.get('origin') if self.pending_rollback is not None else None
         elif kind == "context_accepted":
@@ -113,15 +140,14 @@ class Session:
             self.pending_origin = None
         elif kind in {"messages", "reset"}:
             group = {"id": record.get("group_id", self._next_id), "messages": record["messages"]}
+            self._next_id = max(self._next_id, group["id"] + 1)
+            self._messages = None
             if kind == "reset":
                 self.groups = [group]
             else:
                 self.groups.append(group)
                 if self.pending_rollback is not None:
                     self.pending_rollback.append(copy.deepcopy(group))
-        if self.groups:
-            self._next_id = max(self._next_id, max(group["id"] for group in self.groups) + 1)
-        self.messages = [message for group in self.groups for message in group["messages"]]
 
     def _write(self, record):
         record = {**record, "at": datetime.now(UTC).isoformat()}
@@ -191,8 +217,11 @@ class Session:
     def fork(self, name=None):
         branch = Session(self.state_dir, self.workspace)
         try:
-            for record in records(self.path)[1:]:
-                branch._apply(branch._write(record))
+            with self.path.open("rb") as journal:
+                rows = _journal_rows(journal)
+                next(rows)  # The branch already has its own session header.
+                for record in rows:
+                    branch._apply(branch._write(record))
             branch.rename(name or (self.name[:145] + " (fork)"))
             branch._write({"type": "metadata", "parent_session": self.id})
             branch.publish_context(force=True)
@@ -202,9 +231,10 @@ class Session:
             raise
 
     def history(self):
-        return [message for record in records(self.path)
-                for message in (record["messages"] if record["type"] == "messages"
-                                else record.get("introduced", []))]
+        with self.path.open("rb") as journal:
+            return [message for record in _journal_rows(journal)
+                    for message in (record["messages"] if record["type"] == "messages"
+                                    else record.get("introduced", []))]
 
     def context_dirty(self):
         try:
@@ -284,8 +314,8 @@ class Session:
             try:
                 if path.with_suffix(".trash").exists() != trash:
                     continue
-                saved = records(path)
-                if not saved or saved[0].get("workspace") != str(workspace):
+                saved = records(path, workspace=workspace)
+                if not saved:
                     continue
                 name = next((r["name"] for r in reversed(saved) if "name" in r), path.stem)
                 activity = next((r["at"] for r in reversed(saved)

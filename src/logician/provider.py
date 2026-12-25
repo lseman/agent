@@ -262,12 +262,14 @@ class Provider:
 
     async def complete(self, messages, tools, emit):
         self._trace_request = None
+        if not self.trace:
+            return await self._complete(messages, tools, emit)
         partial = {}
 
         def observed(event, **data):
-            if self.trace and event in {"text", "reasoning"}:
+            if event in {"text", "reasoning"}:
                 partial[event] = (partial.get(event, "") + data.get("text", ""))[-32768:]
-            if self.trace and event in {"connection", "usage"}:
+            elif event in {"connection", "usage"}:
                 self.trace.record("event", request_id=self._trace_request, event=event, data=data)
             emit(event, **data)
 
@@ -296,7 +298,8 @@ class Provider:
                 "tokens_before": result.tokens_before, "tokens_after": result.tokens_after,
                 "tokens_saved": result.tokens_saved, "warnings": result.warnings,
             }
-        check_budget(messages, tools, self.context_limit)
+        if self.context_limit:
+            check_budget(messages, tools, self.context_limit)
         if any(message.get("images") for message in messages):
             if self.image_store is None:
                 raise ValueError("Image requests require a configured state directory")
@@ -365,6 +368,9 @@ class Provider:
             message["reasoning_content"] = "".join(reasoning)
         if calls:
             message["tool_calls"] = [calls[index] for index in sorted(calls)]
+            for call in message["tool_calls"]:
+                function = call["function"]
+                function["arguments"] = "".join(function["arguments"])
             ids = [call["id"] for call in message["tool_calls"]]
             if any(not value for value in ids) or len(set(ids)) != len(ids):
                 raise RuntimeError("Provider returned missing or duplicate tool call IDs")
@@ -381,15 +387,20 @@ class Provider:
         index = fragment["index"]
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise ValueError("tool index must be a nonnegative integer")
-        call = calls.setdefault(index, {
-            "id": "", "type": "function", "function": {"name": "", "arguments": ""},
-        })
+        if index not in calls:
+            calls[index] = {
+                "id": "", "type": "function", "function": {"name": "", "arguments": []},
+            }
+        call = calls[index]
         if fragment.get("id"):
             call["id"] += fragment["id"]
         function = fragment.get("function") or {}
-        for field in ("name", "arguments"):
-            if value := function.get(field):
-                call["function"][field] += value
+        if name := function.get("name"):
+            call["function"]["name"] += name
+        if arguments := function.get("arguments"):
+            if not isinstance(arguments, str):
+                raise ValueError("tool arguments must be text")
+            call["function"]["arguments"].append(arguments)
 
     async def close(self):
         await self.client.aclose()

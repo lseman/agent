@@ -2,8 +2,6 @@
 
 import os
 
-from prompt_toolkit.styles import Style
-
 # Each palette: background/foreground for dialogs, bar for toolbars and menus,
 # muted for secondary text, accent for prompts and selection, success/busy for
 # status, value for status values, rule for separators, light for diff and
@@ -108,6 +106,8 @@ def rich_styles(name):
 
 
 def style(name):
+    from prompt_toolkit.styles import Style
+
     colors = palette(name)
     background, foreground = colors["background"], colors["foreground"]
     bar, muted = colors["bar"], colors["muted"]

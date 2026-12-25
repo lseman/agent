@@ -30,6 +30,9 @@ from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
 from .subagents import CHILD_TOOLS, ROLES, Team
 from .trace import Trace, endpoint_url
 
+HEADLESS_TOOLS = [tool_schema()]
+INTERACTIVE_TOOLS = [tool_schema(interactive=True), ASK_TOOL]
+
 PROMPT = """You are Logician, a coding agent working in {workspace}. Use bash to complete the task.
 Inspect relevant code before editing and preserve unrelated user changes.
 Complete the task autonomously. Make reasonable assumptions for low-risk, reversible decisions.
@@ -221,15 +224,16 @@ class Agent:
                          "or an independent review is useful. Wait promptly after delegating.\n")
         self.system = self._base_system + self._catalog + text + self._paths
 
+    def _system_message(self):
+        return {"role": "system", "content": self.system}
+
     def messages(self):
-        return [{"role": "system", "content": self.system}, *self.session.messages]
+        return [self._system_message(), *self.session.messages]
 
     def _tools(self):
         if self.reader is not None:
             return CHILD_TOOLS
-        interactive = self.ask.handler is not None
-        shell = tool_schema(interactive=interactive)
-        return [shell, ASK_TOOL] if interactive else [shell]
+        return INTERACTIVE_TOOLS if self.ask.handler is not None else HEADLESS_TOOLS
 
     def _context_size(self):
         messages = self.session.messages
@@ -237,21 +241,20 @@ class Agent:
         if self._usage:
             system, model, count, last, tokens, schemas = self._usage
             if (system == self.system and model == getattr(self.provider, "model", None)
-                    and schemas == json.dumps(tools, sort_keys=True)
+                    and schemas == tools
                     and len(messages) >= count and messages[count - 1] is last):
                 return max(estimate_request(self.messages(), tools),
                            tokens + estimate_request(messages[count:]))
         return estimate_request(self.messages(), tools)
 
     async def _auto_compact(self, *, overflow=False):
-        """Return None if unnecessary, otherwise whether compaction succeeded."""
+        """Called at the budget threshold or on overflow. Return None if ineligible."""
         limit = getattr(self.provider, "context_limit", None)
         mode = context_mode(self.config)
         if overflow and not limit:
             limit = max(2048, self._context_size())
         if (not limit or mode == 'manual' or (mode == 'model' and not overflow)
-                or self.session.pending_rollback is not None or len(self.session.groups) < 2
-                or (not overflow and self._context_size() < prompt_budget(limit))):
+                or self.session.pending_rollback is not None or len(self.session.groups) < 2):
             return None
         older, keep = partition(self.session.groups, limit, minimal=overflow)
         if not older:
@@ -271,7 +274,7 @@ class Agent:
         try:
             kept = [m for group in self.session.groups if group["id"] in keep
                     for m in group["messages"]]
-            check_budget([self.messages()[0], *kept], self._tools(), limit)
+            check_budget([self._system_message(), *kept], self._tools(), limit)
             if strategy == "snapcompact":
                 try:
                     receipt = await self._snap_compact(older, keep)
@@ -298,7 +301,7 @@ class Agent:
             if estimate([replacement]) >= estimate(older):
                 self.emit("compaction_skipped", message="Summary did not reduce context")
                 return False
-            check_budget([self.messages()[0], replacement, *kept], self._tools(), limit)
+            check_budget([self._system_message(), replacement, *kept], self._tools(), limit)
         except (RuntimeError, ValueError, OSError, httpx2.HTTPError) as error:
             self.emit("compaction_skipped", message=str(error))
             if self.session.context_dirty():
@@ -330,7 +333,7 @@ class Agent:
         if estimate([replacement]) >= estimate(older):
             raise ValueError("SnapCompact did not reduce estimated context; use /compact summary")
         limit = getattr(self.provider, "context_limit", None)
-        if limit and estimate_request([self.messages()[0], replacement, *kept], self._tools()) > prompt_budget(limit):
+        if limit and estimate_request([self._system_message(), replacement, *kept], self._tools()) > prompt_budget(limit):
             raise ValueError("SnapCompact cannot reclaim enough context; use /compact summary")
         if self.session.context_dirty():
             raise ValueError("Context edited during bitmap rendering; context was preserved")
@@ -471,109 +474,118 @@ class Agent:
             self.before_step()
             if self.reader is None:
                 self.reload_mcp()
-            if not skip_compaction:
-                compacted = await self._auto_compact()
-                if compacted is not None:
-                    skip_compaction = not compacted
-                    self.before_step()  # Include steering received while summarizing.
             try:
-                overflow_attempted = False
-                tools = self._tools()
-                limit = getattr(self.provider, "context_limit", None)
-                if (limit and self._context_size() > prompt_budget(limit) and not skip_compaction
-                        and context_mode(self.config) == 'model'):
-                    overflow_attempted = True
-                    await self._auto_compact(overflow=True)
-                    self.before_step()
-                if limit and self._context_size() > prompt_budget(limit):
-                    raise ValueError(
-                        f"Active context exceeds the {prompt_budget(limit):,}-token prompt budget "
-                        f"for the {limit:,}-token window. Session history is preserved. "
-                        f"Shorten the latest input in {self.session.context_path}, "
-                        "or use /compact before retrying."
-                    )
-                try:
-                    message = await self.provider.complete(self.messages(), tools, self.emit)
-                except RequestError as error:
-                    # Only pre-stream HTTP rejections are safe to retry. Never replay a tool.
-                    if (not error.context_overflow() or skip_compaction or overflow_attempted
-                            or not await self._auto_compact(overflow=True)):
-                        raise
-                    self.before_step()
-                    message = await self.provider.complete(self.messages(), tools, self.emit)
-            except RequestError as error:
-                bitmap_context = any((m.get("content") or "").startswith(HEADER)
-                                     for m in self.session.messages)
-                origin = self.session.pending_origin
-                if error.status in {400, 413, 422} and self.session.rollback_context():
-                    if bitmap_context:
-                        self._rejected_snapcompact = (getattr(self.config, "base_url", None),
-                                                     getattr(self.provider, "model", None))
-                    self.emit("context_rejected", message=str(error))
-                    if origin == 'summary':
-                        self.session.set_retry_available(True)
-                        self.emit('retry_available', session_id=self.session.id)
-                        raise
-                    self.session.append([{"role": "user", "content":
-                        "The server rejected the active context; its prior version has been restored. " + str(error)}])
+                message, tools, skip_compaction = await self._request_turn(skip_compaction)
+            except (Exception, asyncio.CancelledError) as error:
+                if isinstance(error, RequestError) and self._recover_context(error):
                     continue
                 self.session.set_retry_available(True)
-                self.emit('retry_available', session_id=self.session.id)
-                raise
-            except (Exception, asyncio.CancelledError):
-                self.session.set_retry_available(True)
-                self.emit('retry_available', session_id=self.session.id)
+                self.emit("retry_available", session_id=self.session.id)
                 raise
             self.session.set_retry_available(False)
             self.session.accept_context()
-            calls = message.get("tool_calls", [])
-            transaction = [message]
-            asked = False
-            try:
-                if calls:
-                    await self._wait_checkpoint()
-                for call in calls:
-                    try:
-                        if asked:
-                            raise ValueError("Skipped after ask_user. Reconsider this call using the question result.")
-                        self.emit("tool_start", call_id=call["id"], **call["function"])
-                        name = call["function"]["name"]
-                        asked = name == "ask_user"
-                        arguments = json.loads(call["function"]["arguments"])
-                        if self.reader is not None:
-                            result = await asyncio.to_thread(self.reader.inspect, name, arguments)
-                        elif name == "bash":
-                            result = await self._execute_bash(arguments)
-                        elif name == "ask_user":
-                            result = await self.ask.ask(arguments)
-                        else:
-                            raise ValueError(f"Unknown tool: {name}")
-                    except (ValueError, OSError) as error:
-                        result = {"error": str(error)}
-                    self.emit("tool_result", call_id=call["id"], result=result)
-                    transaction.append({
-                        "role": "tool", "tool_call_id": call["id"],
-                        "content": json.dumps(result, ensure_ascii=False),
-                    })
-            except asyncio.CancelledError:
-                # Never commit an assistant message without all its matching tool results.
-                self.session.append([{
-                    "role": "user", "content": "Execution interrupted. Some commands may have run; "
-                    "inspect the workspace before continuing.",
-                }])
-                raise
+            transaction = await self._execute_tools(message)
             count = len(self.session.messages) + 1
             self.session.append(transaction)
             tokens = getattr(self.provider, "metrics", {}).get("context_tokens")
             self._usage = (self.system, getattr(self.provider, "model", None),
-                           count, message, tokens, json.dumps(tools, sort_keys=True)) if tokens else None
+                           count, message, tokens, tools) if tokens else None
             self._adopt_context(preserve=transaction)
             self.emit("meter", turn=turn, elapsed_seconds=round(time.monotonic() - started, 2),
                       context_characters=len(json.dumps(self.messages())),
                       **getattr(self.provider, "metrics", {}))
-            if not calls and not self.before_step():
+            if not message.get("tool_calls") and not self.before_step():
                 return turn
         raise RuntimeError(f"Stopped after {self.config.max_turns} model turns; session saved")
+
+    async def _request_turn(self, skip_compaction):
+        """Check the prompt budget and retry at most one pre-stream overflow."""
+        limit = getattr(self.provider, "context_limit", None)
+        budget = prompt_budget(limit) if limit else None
+        size = self._context_size() if limit else 0
+        overflow_attempted = False
+        if budget is not None and size >= budget and not skip_compaction:
+            overflow_attempted = size > budget and context_mode(self.config) == "model"
+            compacted = await self._auto_compact(overflow=overflow_attempted)
+            if compacted is not None or overflow_attempted:
+                skip_compaction = not overflow_attempted and not compacted
+                self.before_step()  # Include steering received while summarizing.
+                size = self._context_size()
+        tools = self._tools()
+        if budget is not None and size > budget:
+            raise ValueError(
+                f"Active context exceeds the {budget:,}-token prompt budget "
+                f"for the {limit:,}-token window. Session history is preserved. "
+                f"Shorten the latest input in {self.session.context_path}, "
+                "or use /compact before retrying."
+            )
+        try:
+            message = await self.provider.complete(self.messages(), tools, self.emit)
+        except RequestError as error:
+            # Only pre-stream HTTP rejections are safe to retry. Never replay a tool.
+            if (not error.context_overflow() or skip_compaction or overflow_attempted
+                    or not await self._auto_compact(overflow=True)):
+                raise
+            self.before_step()
+            message = await self.provider.complete(self.messages(), tools, self.emit)
+        return message, tools, skip_compaction
+
+    def _recover_context(self, error):
+        if error.status not in {400, 413, 422} or self.session.pending_rollback is None:
+            return False
+        bitmap = any((m.get("content") or "").startswith(HEADER) for m in self.session.messages)
+        origin = self.session.pending_origin
+        if not self.session.rollback_context():
+            return False
+        if bitmap:
+            self._rejected_snapcompact = (getattr(self.config, "base_url", None),
+                                         getattr(self.provider, "model", None))
+        self.emit("context_rejected", message=str(error))
+        if origin == "summary":
+            return False
+        self.session.append([{"role": "user", "content":
+            "The server rejected the active context; its prior version has been restored. " + str(error)}])
+        return True
+
+    async def _execute_tools(self, message):
+        """Keep the assistant message and all tool results in one journal transaction."""
+        calls = message.get("tool_calls", [])
+        transaction = [message]
+        asked = False
+        try:
+            if calls:
+                await self._wait_checkpoint()
+            for call in calls:
+                try:
+                    if asked:
+                        raise ValueError("Skipped after ask_user. Reconsider this call using the question result.")
+                    self.emit("tool_start", call_id=call["id"], **call["function"])
+                    name = call["function"]["name"]
+                    asked = name == "ask_user"
+                    arguments = json.loads(call["function"]["arguments"])
+                    if self.reader is not None:
+                        result = await asyncio.to_thread(self.reader.inspect, name, arguments)
+                    elif name == "bash":
+                        result = await self._execute_bash(arguments)
+                    elif name == "ask_user":
+                        result = await self.ask.ask(arguments)
+                    else:
+                        raise ValueError(f"Unknown tool: {name}")
+                except (ValueError, OSError) as error:
+                    result = {"error": str(error)}
+                self.emit("tool_result", call_id=call["id"], result=result)
+                transaction.append({
+                    "role": "tool", "tool_call_id": call["id"],
+                    "content": json.dumps(result, ensure_ascii=False),
+                })
+        except asyncio.CancelledError:
+            # Never commit an assistant message without all its matching tool results.
+            self.session.append([{
+                "role": "user", "content": "Execution interrupted. Some commands may have run; "
+                "inspect the workspace before continuing.",
+            }])
+            raise
+        return transaction
 
     async def _execute_bash(self, arguments):
         await self._wait_checkpoint()
@@ -624,7 +636,7 @@ class Agent:
         if self.session.context_dirty():
             raise ValueError("Context edited during summarization; context was preserved")
         replacement = {"role": "user", "content": "Previous conversation summary:\n" + summary}
-        check_budget([self.messages()[0], replacement], self._tools(),
+        check_budget([self._system_message(), replacement], self._tools(),
                      getattr(self.provider, "context_limit", None))
         self.session.compact(summary)
         if self.trace:
@@ -651,12 +663,11 @@ Use the following Markdown headings in order, omitting empty sections.
 
 Separate user decisions from assumptions. Preserve unanswered questions and dismissals.
 Include exact paths, checks run and their outcomes. Distinguish planned work from completed work."""
-        system = {"role": "system", "content": self.system}
+        system = self._system_message()
         instruction = {"role": "user", "content": instructions}
         limit = getattr(self.provider, "context_limit", None)
 
         async def summarize(request):
-            check_budget(request, [], limit)
             response = await self.provider.complete(request, [], on_event)
             if not (response.get("content") or "").strip():
                 raise RuntimeError("Compaction returned an empty summary; context was preserved")
@@ -680,16 +691,20 @@ Include exact paths, checks run and their outcomes. Distinguish planned work fro
 
         # Bound both each request and the number of reduction passes. A model that
         # expands its input must not cause an endless summarization loop.
+        budget = prompt_budget(limit)
         for _ in range(8):
-            check_budget(excerpt(""), [], limit)
-            if estimate_request(excerpt(text)) <= prompt_budget(limit):
+            overhead = check_budget(excerpt(""), [], limit)
+            # Even ASCII costs one byte per character. Bound the search before
+            # serializing candidates so each chunk only scans one window of text.
+            max_chars = 4 * (budget - overhead) + 3
+            if len(text) <= max_chars and estimate_request(excerpt(text)) <= budget:
                 return await summarize(excerpt(text))
             summaries, offset = [], 0
             while offset < len(text):
-                low, high = 0, len(text) - offset
+                low, high = 0, min(max_chars, len(text) - offset)
                 while low < high:
                     middle = (low + high + 1) // 2
-                    if estimate_request(excerpt(text[offset:offset + middle])) <= prompt_budget(limit):
+                    if estimate_request(excerpt(text[offset:offset + middle])) <= budget:
                         low = middle
                     else:
                         high = middle - 1

@@ -14,7 +14,6 @@ events are observational: a failing, slow or missing hook never fails a turn. Lo
 itself; processes the hook starts in the background keep running after it exits.
 """
 
-import asyncio
 import json
 import subprocess
 import tempfile
@@ -102,6 +101,8 @@ def _run(spec, body, cwd):
 
 async def run_event(event, payload, cwd=None, hooks=None, *, blocking=False):
     """Run every configured hook for *event*. When *blocking* is true, the first non-zero exit returns its reason."""
+    import asyncio
+
     specs = configured(hooks, event)
     if not specs:
         return None

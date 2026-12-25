@@ -27,6 +27,7 @@ from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import Settings, context_mode, default_config_path, settings_path
 from .draft import clipboard_image
+from .events import JsonlDisplay
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .imageview import KittyImage, block_text
 from .markdown import Markdown
@@ -154,9 +155,9 @@ def edit_summary(result, styles=None):
     return Group(*rows)
 
 
+@dataclass(slots=True)
 class _PendingOutput:
-    def __init__(self, display):
-        self.display = display
+    display: "Display"
 
     def __rich__(self):
         styles = self.display.styles
@@ -164,7 +165,7 @@ class _PendingOutput:
                      Text(self.display._output, style=styles["muted"]))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingReasoning:
     # Reasoning is append-only until finish_live clears the frame cache.
     display: "Display"
@@ -249,43 +250,48 @@ class Display:
         )
         self._live.start()
 
-    def _stop(self):
+    def _spinner(self, label, mode="thinking"):
+        self._start(Spinner("dots", text=label, style=self.styles["tool"]), mode, transient=True)
+
+    def _stop(self, *, discard=False):
         self._running_command = None
         if self.screen and self._mode:
             self.screen.finish_live(transient=True)
-            if self._mode == "reply":
+            if self._mode == "reply" and not discard:
                 if self._thinking:
                     self.screen.print_block("thinking", response_view("".join(self._thinking), "", self.code_theme, self.styles))
                 if self._reply:
                     self.screen.print_block("answer", Markdown("".join(self._reply), code_theme=self.code_theme))
         if self._live:
-            if self._mode == "reply" and (self._reply or self._thinking):
+            if discard:
+                self._live.update(Text(""))
+            elif self._mode == "reply" and (self._reply or self._thinking):
                 self._live.update(self._response_view())
             self._live.stop()
             self._live = None
         self._mode = None
 
-    def _refresh(self, renderable, full=None):
+    def _frame_due(self):
+        # The persistent screen coalesces updates itself. For Rich Live, throttle
+        # before constructing Markdown or scanning command output.
+        if self.screen:
+            return True
         now = time.monotonic()
-        # The persistent application throttles redraws itself; never discard its latest content.
-        if self.screen or now - self._last_refresh >= 0.1:
-            if self.screen:
-                self._show_live(renderable, full)
-            elif self._live:
-                self._live.update(renderable)
-            self._last_refresh = now
+        if now - self._last_refresh < 0.1:
+            return False
+        self._last_refresh = now
+        return True
 
-    def _discard_failed_response(self):
-        if self.screen and self._mode:
-            self.screen.finish_live(transient=True)
-        if self._live:
-            self._live.update(Text(''))
-            self._live.stop()
-            self._live = None
-        self._mode = None
-        self._running_command = None
-        self._reply = []
-        self._thinking = []
+    def _refresh(self, renderable, full=None):
+        if self.screen:
+            self._show_live(renderable, full)
+        elif self._live:
+            self._live.update(renderable)
+
+    def _reply_view(self):
+        if self.screen and (self.show_thinking or self._reply):
+            return _PendingReply(self)
+        return self._response_view()
 
     def _response_view(self):
         if not self.show_thinking and not self._reply:
@@ -524,14 +530,14 @@ class Display:
             border_style=palette(self.theme)["muted"],
             box=box.ROUNDED, padding=(0, 1),
         )
+        self.activity = command_description(arguments)
         if self.screen:
-            self.screen.begin_command(panel, data.get("call_id"), description=command_description(arguments))
+            self.screen.begin_command(panel, data.get("call_id"), description=self.activity)
         else:
             self.console.print(panel)
-        self.activity = command_description(arguments)
         self.state = "running command" if name == "bash" else "calling tool"
         label = "Running command…" if name == "bash" else f"Running {name}…"
-        self._start(Spinner("dots", text=label, style=self.styles["tool"]), "tool", transient=True)
+        self._spinner(label, "tool")
         if self.screen and name == "bash" and isinstance(arguments, dict) and arguments.get("command"):
             # Bound redraw work even for large scripts and heredocs.
             preview = " ↵ ".join(command[:4096].replace("\t", " ").splitlines())
@@ -588,8 +594,7 @@ class Display:
 
     def emit(self, event, **data):
         if self.jsonl:
-            print(json.dumps({"version": 1, "type": event, **data}, ensure_ascii=False), flush=True)
-            return
+            return JsonlDisplay.emit(event, **data)
         if event == "agent_finished":
             label = f"{data['agent_id']} · {data['role']} · {data['state']}"
             if self.screen:
@@ -615,8 +620,7 @@ class Display:
                 label = "Waiting for model response"
             if self.interactive:
                 self.state = state
-                self._start(Spinner("dots", text=label + " · Ctrl+C to cancel", style=self.styles["tool"]),
-                            "connection", transient=True)
+                self._spinner(label + " · Ctrl+C to cancel", "connection")
                 if self.screen:
                     self.screen.invalidate()
             else:
@@ -630,8 +634,7 @@ class Display:
                 self.state = "compacting"
                 label = ("Rendering older context…" if data.get("strategy") == "snapcompact"
                          else "Summarizing older context…")
-                self._start(Spinner("dots", text=label, style=self.styles["tool"]),
-                            "thinking", transient=True)
+                self._spinner(label)
             else:
                 self.console.print("Compacting older context…", style=self.styles["muted"])
             return
@@ -641,8 +644,7 @@ class Display:
             self.console.print(Text("SnapCompact unavailable: " + data["message"]
                                     + " · Using text summarization.", style=self.styles["warn"]))
             if self.interactive:
-                self._start(Spinner("dots", text="Summarizing older context…", style=self.styles["tool"]),
-                            "thinking", transient=True)
+                self._spinner("Summarizing older context…")
             return
         if event in {"context_compacted", "compaction_skipped"}:
             if self.interactive:
@@ -660,11 +662,12 @@ class Display:
                 self.console.print(Text("Summary skipped · " + data["message"], style=self.styles["warn"]))
             if self.interactive:
                 self.state = "thinking"
-                self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style=self.styles["tool"]),
-                            "thinking", transient=True)
+                self._spinner("Thinking…  Ctrl+C to interrupt")
             return
         if event == 'retry_available':
-            self._discard_failed_response()
+            self._stop(discard=True)
+            self._reply = []
+            self._thinking = []
             action = '/retry' if self.interactive else f"logician --resume {data['session_id']} --retry"
             self.console.print(Text('Request stopped. Use ' + action + ' to continue from saved progress.',
                                    style=self.styles["warn"]))
@@ -677,7 +680,10 @@ class Display:
             if self.screen:
                 self.screen.invalidate()
             return
-        # Headless text remains easy to pipe: responses on stdout, activity on stderr.
+        self._emit_headless(event, data)
+
+    def _emit_headless(self, event, data):
+        """Send responses to stdout and activity to stderr."""
         if event == "turn":
             self._headless_thinking = False
         elif event == "reasoning":
@@ -758,8 +764,7 @@ class Display:
                 self.reset_stats()
                 self._task_started = time.monotonic()
             self.state = "thinking"
-            self._start(Spinner("dots", text="Thinking…  Ctrl+C to interrupt", style=self.styles["tool"]),
-                        "thinking", transient=True)
+            self._spinner("Thinking…  Ctrl+C to interrupt")
         elif event in {"reasoning", "text"}:
             if event == "reasoning":
                 self._thinking.append(data["text"])
@@ -767,20 +772,16 @@ class Display:
             else:
                 self._reply.append(data["text"])
                 self.state = "responding"
-            if self.screen and (self.show_thinking or self._reply):
-                rendered = _PendingReply(self)
-            else:
-                rendered = self._response_view()
             if self._mode != "reply":
-                self._start(rendered, "reply")
-            else:
-                self._refresh(rendered)
+                self._start(self._reply_view(), "reply")
+            elif self._frame_due():
+                self._refresh(self._reply_view())
         elif event == "tool_start":
             self._tool_started = None if data.get("call_id") == "user-shell" else time.monotonic()
             self._tool_start(data)
         elif event == "shell_output":
             self._output = (self._output + data["text"])[-65536:]
-            if self._mode == "tool":
+            if self._mode == "tool" and self._frame_due():
                 preview = Spinner("dots", text="Running command…", style=self.styles["tool"])
                 if not self.screen:
                     lines = self._output.splitlines()[-4:]
@@ -1091,7 +1092,7 @@ async def interactive(agent, display):
             display.show_thinking = value
             screen.set_hidden("thinking", not display.show_thinking)
             if display._mode == "reply":
-                display._refresh(_PendingReply(display) if value or display._reply else display._response_view())
+                display._refresh(display._reply_view())
         elif text.startswith("/search "):
             display.show_thinking = display.show_tools = True
             screen.set_expanded_tools(True)
@@ -1144,8 +1145,7 @@ async def interactive(agent, display):
                 display.pending_images = 0
         elif text.partition(" ")[0] == "/compact":
             display.state = "compacting"
-            display._start(Spinner("dots", text="Compacting context…", style=display.styles["tool"]),
-                           "thinking", transient=True)
+            display._spinner("Compacting context…")
             try:
                 strategy = text.partition(" ")[2].strip()
                 receipt = await agent.compact(strategy) if strategy else await agent.compact()
