@@ -26,12 +26,14 @@ from .background import ACTIVE
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import context_mode, default_config_path
+from .control import StreamCleaner, clean, clean_styled
 from .draft import clipboard_image
 from .events import JsonlDisplay
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .imageview import KittyImage, block_text
 from .markdown import Markdown
 from .shell import command_description
+from .skills import INLINE as INLINE_SKILL
 from .themes import code_theme as resolve_code_theme
 from .themes import palette, rich_styles
 
@@ -46,7 +48,7 @@ COMMANDS = {
     "/effort": "Choose and save reasoning effort: /effort [LEVEL]",
     "/theme": "Choose and save a theme: /theme [auto|dark|light|ayu-mirage|github-dark|monokai|...]",
     "/help": "Commands and keyboard shortcuts",
-    "/sessions": "Browse/search sessions: /sessions [query]",
+    "/sessions": "Browse, rename or trash sessions: /sessions [query]",
     "/resume": "Resume a conversation: /resume ID",
     "/new": "Start a conversation: /new [name]",
     "/rename": "Name this session: /rename NAME",
@@ -224,6 +226,7 @@ class Display:
         self._reply = []
         self._thinking = []
         self._headless_thinking = False
+        self._streams = {name: StreamCleaner() for name in ("reasoning", "text", "shell_output")}
         self._output = ""
         self._last_refresh = 0
 
@@ -596,6 +599,13 @@ class Display:
     def emit(self, event, **data):
         if self.jsonl:
             return JsonlDisplay.emit(event, **data)
+        if not self.interactive:
+            # Output goes straight to the caller's terminal. The full-screen view escapes it instead.
+            for name, stream in self._streams.items():
+                if name != event and (held := stream.flush()):
+                    self._emit_headless(name, {"text": held})
+            data = ({**data, "text": self._streams[event].feed(data["text"])} if event in self._streams
+                    else clean(data))
         if event == "agent_finished":
             label = f"{data['agent_id']} · {data['role']} · {data['state']}"
             if self.screen:
@@ -1037,6 +1047,8 @@ async def interactive(agent, display):
             exit_screen()
         elif text == "/help":
             display.help()
+        elif text == "/resume" or text.partition(" ")[0] == "/sessions":
+            screen.open_sessions(text.partition(" ")[2].strip())
         elif text == "/stats":
             display.stats()
         elif text == "/status":
@@ -1301,13 +1313,29 @@ async def interactive(agent, display):
     refresh_commands()
     display.command_menu = command_menu
     display.refresh_commands = refresh_commands
+
+    def inline_skills(text):
+        """Skills to offer inside a message; shell input and Logician's own commands are not messages."""
+        head = text.split(maxsplit=1)[0]
+        if head.startswith("!") or head in COMMANDS and head not in {"/queue", "/skill"}:
+            return []
+        return [(skill.name, skill.description) for skill in getattr(agent, "skills", [])
+                if INLINE_SKILL.fullmatch("/" + skill.name)]
+
+    def resume_session(session_id):
+        # The queue waits for the active task and reports sessions that cannot be opened.
+        if session_id != agent.session.id:
+            submit("/resume " + session_id)
+
     screen = TerminalScreen(agent.config.state_dir, display.footer, command_menu,
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
                             delivery=delivery, attachments=pending_images, remove_image=remove_image,
                             pending_messages=pending_messages, working=display.working_status,
                             background_jobs=background_rows,
-                            clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"))
+                            clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"),
+                            resume_session=resume_session, current_session=lambda: agent.session,
+                            inline_skills=inline_skills)
     previous_before_step = getattr(agent, "before_step", None)
     agent.before_step = consume_steering
     agent.ask.handler = questionnaire
@@ -1337,7 +1365,7 @@ async def interactive(agent, display):
         display.screen = None
         display.console = original_console
         # Restore normal scrollback after leaving the alternate screen.
-        original_console.print(Text.from_ansi(screen.visible_transcript), end="")
+        original_console.print(Text.from_ansi(clean_styled(screen.visible_transcript)), end="")
         remaining_jobs = [job["job_id"] for job in job_cache if job["state"] in ACTIVE]
         if remaining_jobs:
             original_console.print(Text("Background jobs remain session-owned: " + ", ".join(remaining_jobs)

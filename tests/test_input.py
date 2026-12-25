@@ -134,3 +134,119 @@ async def test_external_editor_receives_literal_draft_path(tmp_path, monkeypatch
     monkeypatch.setattr(draft, "run_in_terminal", terminal)
     assert await draft.edit_draft("literal $(not-a-command)") == "literal $(not-a-command)\nupdated"
     assert not Path("not-a-command").exists()
+
+
+async def test_left_arrow_opens_session_menu_and_resumes(tmp_path):
+    from logician.session import Session
+
+    workspace = tmp_path
+    first = Session(tmp_path, workspace)
+    first.append([{"role": "user", "content": "alpha"}])
+    first.rename("Alpha session")
+    first.close()
+    second = Session(tmp_path, workspace)
+    second.append([{"role": "user", "content": "beta"}])
+    second.rename("Beta session")
+    second.close()
+
+    resumed = []
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, lambda text: None, lambda: False,
+                                lambda: None, workspace=workspace, terminal_input=pipe,
+                                terminal_output=DummyOutput(), resume_session=resumed.append,
+                                current_session=lambda: first)
+        panel = screen.sessions
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: screen.app.is_running)
+            pipe.send_text("\x1b[D")  # left arrow
+            await until(lambda: screen.sessions.is_open)
+            assert screen.app.layout.has_focus(panel.field)
+            await until(lambda: screen.sessions.list.render_info is not None)
+            assert screen.sessions.list.render_info.window_height > 0
+            assert [item["name"] for item in panel.visible] == ["Beta session", "Alpha session"]
+            assert screen.sessions.rows()[0][1].startswith("› ")
+            assert screen.sessions.rows()[0][0] == "class:session-selected"
+            assert "Beta session" in screen.sessions.rows()[0][1]
+            assert "Saved" in screen.sessions.rows()[1][1]
+            assert "Current session" in "".join(text for _, text in screen.sessions.rows())
+            assert screen.sessions.list.render_info.window_height >= 10
+            pipe.send_text("\x1b[B")  # down
+            await until(lambda: panel.index == 1)
+            pipe.send_text("\r")
+            await until(lambda: resumed)
+            assert resumed == [first.id]
+            assert not screen.sessions.is_open
+            assert screen.app.layout.has_focus(screen.input)
+
+            pipe.send_text("\x1b[D")  # left arrow
+            await until(lambda: screen.sessions.is_open)
+            pipe.send_text("\x1b")  # escape closes
+            await until(lambda: not screen.sessions.is_open)
+
+            pipe.send_text("<")
+            await until(lambda: screen.input.text == "<")
+            assert not screen.sessions.is_open
+            pipe.send_text("\x1b[D")
+            await until(lambda: screen.input.buffer.cursor_position == 0)
+            assert not screen.sessions.is_open
+        finally:
+            screen.app.exit()
+            await app
+
+
+async def test_session_history_show_more_loads_ten_at_a_time(tmp_path, monkeypatch):
+    from logician.session import Session
+
+    items = [{"id": str(i), "name": f"Session {i}", "updated": f"2026-12-{i + 1:02}T12:00", "search": f"session {i}"}
+             for i in range(23)]
+    monkeypatch.setattr(Session, "catalog", lambda *args, **kwargs: iter(items))
+    resumed = []
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=DummyOutput(),
+                                resume_session=resumed.append)
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: screen.app.is_running)
+            pipe.send_text("\x1b[D")
+            await until(lambda: screen.sessions.is_open)
+            panel = screen.sessions
+            assert len(panel.visible) == 10
+            assert panel.visible[0]["id"] == "22"
+            pipe.send_text("\x1b[B" * 10)
+            await until(lambda: panel.index == 10)
+            assert any("Show more" in row[1] for row in screen.sessions.rows())
+            pipe.send_text("\r")
+            await until(lambda: len(panel.visible) == 20)
+            assert not resumed
+            assert panel.index == 10
+            pipe.send_text("\x1b[B" * 10 + "\r")
+            await until(lambda: len(panel.visible) == 23)
+            assert len(panel.matches) == 23
+            assert not any("Show more" in row[1] for row in screen.sessions.rows())
+            pipe.send_text("\r")
+            await until(lambda: resumed)
+            assert resumed == ["2"]
+            pipe.send_text("\x1b[D")
+            await until(lambda: screen.sessions.is_open)
+            assert len(panel.visible) == 10
+        finally:
+            screen.app.exit()
+            await app
+
+
+def test_only_skills_complete_inside_a_message(tmp_path):
+    offered = [("pdf", "Read PDFs"), ("web-pdf", "Fetch"), ("docs", "Write")]
+    completer = CommandCompleter(COMMANDS, tmp_path, lambda text: [] if text.startswith("!") else offered)
+
+    def names(text):
+        return [item.text for item in completer.get_completions(Document(text), CompleteEvent())]
+
+    assert names("use /") == ["/pdf", "/web-pdf", "/docs"]
+    assert names("use /PDF") == ["/pdf", "/web-pdf"]
+    assert names("use /pdf and /") == ["/web-pdf", "/docs"]
+    assert names("line\n/do") == ["/docs"]
+    for text in ("use `/pd", "```\n/pd", "path/pd", "/tmp/pd", "see /tmp/pd", "!ls /pd"):
+        assert not names(text), text
+    assert "/model" in names("/mod")

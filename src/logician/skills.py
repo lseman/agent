@@ -7,6 +7,20 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
+# A skill named inside a message, as `/name`. Paths such as /usr/bin or /notes.md are not names.
+INLINE = re.compile(r"(?<!\S)/([a-z0-9][a-z0-9_-]*)(?![\w/-]|\.\w)", re.IGNORECASE)
+CODE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
+                  r"|(?<!`)(?P<ticks>`+)(?!`)(?:[^\n]*?(?<!`)(?P=ticks)(?!`)|[^\n]*)", re.MULTILINE | re.DOTALL)
+
+
+def prose(text):
+    """Blank out Markdown code, including code still being typed."""
+    return CODE.sub("`", text)
+
+
+def inline_names(text):
+    return [name.casefold() for name in INLINE.findall(prose(text))]
+
 
 @dataclass(frozen=True)
 class Skill:
@@ -139,6 +153,10 @@ def prepare_prompt(prompt, skills):
     for name in re.findall(r"(?<![\w$])\$([A-Za-z0-9][A-Za-z0-9_/-]*)", request):
         if any(name in {skill.name, skill.key} for skill in skills):
             skill = resolve(skills, name)
+            selected[skill.path] = skill
+    for name in inline_names(request):
+        if match := next((skill for skill in skills if skill.name.casefold() == name), None):
+            skill = resolve(skills, match.name)
             selected[skill.path] = skill
     if not selected:
         return prompt, []

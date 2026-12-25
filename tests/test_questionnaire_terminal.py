@@ -138,7 +138,7 @@ async def test_picker_mouse_and_cancellation_restore_screen(tmp_path, action):
                 with pytest.raises(asyncio.CancelledError):
                     await asyncio.wait_for(pending, 1)
             assert screen._modal is None
-            assert len(screen._layout.floats) == 1  # Only the completion menu remains.
+            assert len(screen._layout.floats) == 2  # Completion menu and the hidden session panel.
             assert screen.app.layout.has_focus(screen.input)
             assert screen.input.text == "saved draft"
             pipe.send_text("!")

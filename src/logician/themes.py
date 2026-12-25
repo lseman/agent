@@ -118,6 +118,8 @@ def style(name):
         "composer": foreground,
         "composer-mode": f"bold {accent}",
         "choice-selected": f"bold {accent}",
+        "session-title": f"bold {foreground}",
+        "session-selected": f"bold bg:{accent} {background}",
         "choice-number": f"nobold {muted}",
         "choice-description": f"nobold {muted}",
         "choice-action": accent,

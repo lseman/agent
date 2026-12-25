@@ -27,11 +27,10 @@ from .config import (
     settings_path,
 )
 from .export import write_html
-from .picker import pick_session
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
-QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
+QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
 
 
 def code_blocks(text):
@@ -232,10 +231,6 @@ class UserCommands:
                 self.save(reasoning_effort=value)
                 agent.provider.reasoning_effort = value
                 console.print(Text("Reasoning effort: " + value + " (provider support required)", style="dim"))
-        elif command in {"/sessions", "/resume"} and not (command == "/resume" and argument):
-            selected = await pick_session(agent.session, agent.config.theme, argument)
-            if selected and selected != agent.session.id:
-                await self._switch(Session(agent.config.state_dir, agent.config.workspace, selected))
         elif command == "/resume":
             matches = [item for item in Session.list(agent.config.state_dir, agent.config.workspace)
                        if item["id"].startswith(argument) or item["name"].casefold() == argument.casefold()]

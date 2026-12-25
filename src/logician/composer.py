@@ -46,11 +46,14 @@ from rich.text import Text
 from .draft import edit_draft
 from .file_diff import diff_preview, edit_label
 from .imageview import supports_graphics
-from .picker import PICKER_ESCAPE_TIMEOUT
+from .session_panel import SessionPanel, fit_label
+from .skills import inline_names, prose
 from .themes import rich_styles
 from .themes import style as theme_style
 
 TRANSCRIPT_LIMIT = 1_000_000
+# Allow split terminal escape sequences without delaying a standalone Esc by 500 ms.
+PICKER_ESCAPE_TIMEOUT = 0.035
 
 
 def compact_count(value):
@@ -58,19 +61,6 @@ def compact_count(value):
         if value >= divisor:
             return f"{value / divisor:.1f}".removesuffix(".0") + suffix
     return str(value)
-
-
-def fit_label(text, width):
-    """Clip display labels by terminal cells without changing the underlying draft."""
-    text = "".join(c for c in text if c.isprintable())
-    if get_cwidth(text) <= width:
-        return text
-    used = 0
-    for index, char in enumerate(text):
-        used += get_cwidth(char)
-        if used >= width:
-            return text[:index] + "…" if width else ""
-    return text
 
 
 def status_bar(state, model, context, input_tokens, output_tokens, elapsed, width=None, *,
@@ -138,8 +128,9 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
 
 
 class CommandCompleter(Completer):
-    def __init__(self, commands, workspace=None):
+    def __init__(self, commands, workspace=None, inline_skills=None):
         self.commands = commands
+        self.inline_skills = inline_skills
         self.workspace = workspace or Path.cwd()
 
     def get_completions(self, document, complete_event):
@@ -155,6 +146,15 @@ class CommandCompleter(Completer):
                                             for word in words)]
             for command, description in matches:
                 yield Completion(command, start_position=-len(text), display_meta=description)
+        elif self.inline_skills and (match := re.search(r"\s(/[A-Za-z0-9_-]*)$", prose(text))):
+            # Inside a message only skills complete, and one already named is not offered again.
+            word = match[1].casefold()
+            named = inline_names(text[:-len(word)])
+            offered = [(name, about) for name, about in self.inline_skills(text) if name.casefold() not in named]
+            starts = [item for item in offered if ("/" + item[0].casefold()).startswith(word)]
+            inside = [item for item in offered if item not in starts and word[1:] in item[0].casefold()]
+            for name, about in starts + inside:
+                yield Completion("/" + name, start_position=-len(word), display_meta=about)
         match = re.search(r'(?:^|\s)@("[^"\n]*|[^\s"]*)$', text)
         if match:
             token = match[1]
@@ -261,8 +261,10 @@ class TerminalScreen:
                  terminal_input=None, terminal_output=None, workspace=None,
                  take_back=None, paste_image=None, drop_images=None, clear_images=None, theme="auto",
                  delivery=None, attachments=None, remove_image=None, pending_messages=None, background_jobs=None,
-                 working=None):
+                 working=None, resume_session=None, current_session=None, inline_skills=None):
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.sessions = SessionPanel(state_dir, workspace, current=current_session, resume=resume_session,
+                                     closed=self._sessions_closed)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
         self._pastes = {}
@@ -314,7 +316,7 @@ class TerminalScreen:
             input_processors=[ConditionalProcessor(AfterInput(placeholder),
                                                    Condition(lambda: not self.input.text))],
             history=FileHistory(str(history)), search_field=self.search,
-            completer=CommandCompleter(commands, workspace), complete_while_typing=True,
+            completer=CommandCompleter(commands, workspace, inline_skills), complete_while_typing=True,
             accept_handler=lambda buffer: self._accept(buffer, submit),
         )
         self.input.buffer.enable_history_search = to_filter(True)
@@ -363,7 +365,7 @@ class TerminalScreen:
             elif delivery and delivery() == "Steer":
                 items.append("Alt+Q queue instead")
             elif not text:
-                items.extend(["@ files", "/ commands", "Ctrl+V image"])
+                items.extend(["@ files", "/ commands", "Ctrl+V image", "← sessions"])
             lines = self.input.document.line_count
             if lines > 1:
                 items.append(f"Line {self.input.document.cursor_position_row + 1}/{lines}")
@@ -535,6 +537,11 @@ class TerminalScreen:
             self.scroll_offset = 0
             self._reading_top = None
 
+        @bindings.add("left", filter=has_focus(self.input)
+                      & Condition(lambda: not self.input.text and resume_session is not None))
+        def sessions_menu(event):
+            self.open_sessions()
+
         empty_picker = Window(height=0)
         pending_view = ConditionalContainer(
             Window(FormattedTextControl(pending_messages or list), wrap_lines=True,
@@ -560,7 +567,10 @@ class TerminalScreen:
                 ),
                 header, self.input, shortcuts, self.search, self.footer,
             ]),
-            floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6))],
+            floats=[
+                Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6)),
+                self.sessions.float,
+            ],
         )
         self._image_lines = {}
         self._placements = {}
@@ -582,6 +592,19 @@ class TerminalScreen:
             style=theme_style(theme),
         )
         self.console.width = max(1, self.app.output.get_size().columns)
+
+    def open_sessions(self, query=""):
+        """Browse this workspace's sessions beside the transcript; Enter resumes the selection."""
+        if not self.sessions.is_open and self._modal is None:
+            self.sessions.open(query)
+            self._panel_timeout, self.app.ttimeoutlen = self.app.ttimeoutlen, PICKER_ESCAPE_TIMEOUT
+            self.app.layout.focus(self.sessions.field)
+            self.invalidate()
+
+    def _sessions_closed(self):
+        self.app.ttimeoutlen = self._panel_timeout
+        self.app.layout.focus(self.input)
+        self.invalidate()
 
     async def choose(self, *, title, text, values, default=None):
         """A modal picker shares the screen's renderer, input, and lifetime."""
@@ -635,6 +658,7 @@ class TerminalScreen:
     async def modal(self, panel, focus, answer, *, fullscreen=False):
         if self._modal is not None:
             raise RuntimeError("Another picker is already open")
+        self.sessions.close()  # A question from the running task takes precedence.
         previous_focus = self.app.layout.current_control
         self._modal = panel
         self._fullscreen = fullscreen

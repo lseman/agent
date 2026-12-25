@@ -458,14 +458,19 @@ Python sessions; existing TypeScript sessions are not imported. The data directo
 keeps its original `logician-python` name so existing Python sessions, images, and
 MCP configuration remain available.
 
-## Cleaning up shell logs
+## Cleaning up shell logs and undo snapshots
 
 `logician gc --dry-run` lists full shell logs older than 30 days across **all
 workspaces** in the state directory. Preview is the default. Use `--days 60` to
 change the age or `--state-dir PATH` to select another store. Repeat with
 `--apply` instead of `--dry-run` to permanently remove eligible logs. Open session
 journals are skipped. Older commands in closed sessions and their forks fall back
-to saved previews. Cleanup leaves journals, trash, images and undo snapshots intact.
+to saved previews. Cleanup leaves journals, trash and images intact.
+
+The same command removes undo checkpoints older than that age, plus stored file
+copies that no remaining checkpoint uses. `/undo` and `/diff` no longer reach tasks
+whose checkpoints were removed. Snapshots are skipped while any task is active, and
+nothing is removed from them if a checkpoint cannot be read.
 
 ## Your own shell commands
 
@@ -558,11 +563,15 @@ or the configuration needs no restart.
 /compact
 ```
 
-In `/sessions` or `/resume`, type to filter, use ↑/↓ to preview the last exchange
-and Enter to resume. Ctrl+R edits the selected name. Ctrl+D moves a closed session
-to Trash. Tab switches between sessions and Trash, where Enter restores the selection.
-Esc cancels a rename or closes the picker. Trash adds a marker beside the journal
-and preserves all files. Switch away from the current session before trashing it.
+`/sessions`, `/resume` without a name, or ← on an empty input opens the session
+sidebar beside the transcript, including during a task. Type to search names and
+complete journals, use ↑/↓ to select and Enter to resume. A resume waits for the
+active task. Terminals with at least 30 rows also preview the last exchange. Ctrl+R
+edits the selected name. Ctrl+D moves a closed session to Trash. Tab switches between
+sessions and Trash, where Enter restores the selection. Esc cancels a rename, then
+clears the search, then closes the sidebar; Ctrl+C closes it directly. Trash adds a
+marker beside the journal and preserves all files. Switch away from the current
+session before trashing it. Your draft is kept throughout.
 
 Session names and forks are durable. Forks preserve the original journal, including
 history removed from active context. Resume redraws up to 500 recent journal
@@ -820,7 +829,7 @@ The default limit is 32 MiB per session, including resumed runs; `trace_max_byte
 accepts 64 KiB–1 GiB. Records over 4 MiB are replaced by an explicit omission record.
 At the session limit or on a write error, tracing stops with a warning while the
 agent continues. A resumed writer discards a torn final append. Traces are retained
-until explicitly removed; `logician gc` only cleans shell logs.
+until explicitly removed; `logician gc` does not remove them.
 
 ```bash
 logician trace inspect /path/to/state/traces/SESSION_ID.jsonl
@@ -891,7 +900,12 @@ with bash on demand. Longer descriptions remain available in `/skills`.
 $python-implementation Fix the parser and verify it
 ```
 
-Explicit `/skill NAME [task]` and `$NAME` invocations load the full instructions
+Name skills anywhere in a message with `/NAME`, for example
+`Fix the parser with /python-implementation, then check it with /code-review`.
+Typing `/` after a space offers matching skills; Tab picks one and Enter closes the
+menu without sending. Paths and Markdown code are left alone.
+
+Explicit `/skill NAME [task]`, `$NAME` and mid-message `/NAME` invocations load the full instructions
 into that user message and preserve them in the session journal. The skill's
 directory is included so references and scripts resolve correctly. Skills with
 `disable-model-invocation: true` are omitted from the automatic model catalog but

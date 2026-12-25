@@ -8,7 +8,7 @@ from logician.cli import parser
 from logician.config import Config
 from logician.session import Session
 from logician.shell import Shell
-from logician.skills import catalog, discover, front_matter, prepare_prompt, resolve
+from logician.skills import catalog, discover, front_matter, inline_names, prepare_prompt, resolve
 
 
 def make_skill(root, directory, name="example", description="An example skill", extra="", body="BODY_ONLY"):
@@ -129,3 +129,26 @@ async def test_agent_loads_and_journals_invoked_skill_and_can_reload(tmp_path):
     finally:
         await shell.close()
         session.close()
+
+
+def test_skills_named_with_a_slash_inside_a_message(tmp_path):
+    make_skill(tmp_path, "example")
+    make_skill(tmp_path, "second", "second")
+    skills = discover(tmp_path)
+    prompt, selected = prepare_prompt("Use /Example, then /second. And /example again", skills)
+    assert [skill.name for skill in selected] == ["example", "second"]
+    assert prompt.count("BODY_ONLY") == 2
+    assert prompt.endswith("Use /Example, then /second. And /example again")
+
+
+@pytest.mark.parametrize("text", [
+    "see /example/file", "see /example.md", "see src/example", "run `/example`", "run ``a ` /example``",
+    "```sh\n/example\n```", "text\n~~~\n /example", "unfinished ` /example", "/unknown here",
+])
+def test_paths_code_and_unknown_names_are_not_skills(tmp_path, text):
+    make_skill(tmp_path, "example")
+    assert prepare_prompt(text, discover(tmp_path)) == (text, [])
+
+
+def test_text_after_code_is_still_read():
+    assert inline_names("`a` /one\n```\n/no\n```\n/two") == ["one", "two"]

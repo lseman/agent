@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,11 +22,22 @@ CACHES = {".git", ".gitnexus", ".codegraph", ".venv", "venv", "node_modules",
           "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 
 
+@contextmanager
+def store_lock(root, *, exclusive=False):
+    """Share the snapshot store between tasks, or claim it to delete unused files."""
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (root / "store.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB if exclusive else fcntl.LOCK_SH)
+        yield
+
+
 class Review:
     def __init__(self, workspace, state_dir, session_id, *, exclude=()):
         self.workspace = workspace.resolve()
         self.session_id = session_id
         self._leases = {}
+        self._stores = {}
+        self.root = state_dir / "checkpoints"
         key = hashlib.sha256(os.fsencode(self.workspace)).hexdigest()[:24]
         self.directory = state_dir / "checkpoints" / "workspaces" / key
         self.legacy_directory = state_dir / "checkpoints" / session_id
@@ -216,11 +227,15 @@ class Review:
         if not self.available:
             return None
         task = uuid4().hex
-        with self._workspace_lock():
-            overlap = self._active(mark=True)
-            lease = (self.directory / (task + ".active")).open("x+b")
-            fcntl.flock(lease, fcntl.LOCK_EX)
-            self._leases[task] = lease
+        # Held until the task finishes: snapshot files exist before a saved checkpoint names them.
+        with ExitStack() as stack:
+            stack.enter_context(store_lock(self.root))
+            with self._workspace_lock():
+                overlap = self._active(mark=True)
+                lease = (self.directory / (task + ".active")).open("x+b")
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                self._leases[task] = lease
+            self._stores[task] = stack.pop_all()
         try:
             checkpoint = {"id": task, "started": time.time_ns(), "title": title[:100],
                           "before": self.capture(), "after": None, "undone": False,
@@ -230,13 +245,14 @@ class Review:
             return checkpoint
         except BaseException:
             self._leases.pop(task).close()
+            self._stores.pop(task).close()
             raise
 
     def finish(self, checkpoint):
         if checkpoint is None:
             return
         task = checkpoint["id"]
-        with self._leases.pop(task) as lease:
+        with self._stores.pop(task), self._leases.pop(task) as lease:
             checkpoint["after"] = self.capture()
             with self._workspace_lock():
                 checkpoint["overlap"] |= bool(lease.read(1))
@@ -344,7 +360,7 @@ class Review:
         return "\n".join(parts) or "No file changes in the last task."
 
     def undo(self, task_id=None):
-        with self._workspace_lock():
+        with store_lock(self.root), self._workspace_lock():
             if self._active():
                 raise ValueError("Undo refused while another task is active in this workspace")
             return self._restore(task_id)

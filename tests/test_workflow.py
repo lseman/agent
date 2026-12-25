@@ -1,15 +1,10 @@
-import asyncio
 import os
 import subprocess
 import sys
 
 import pytest
-from prompt_toolkit.application import create_app_session
-from prompt_toolkit.input import create_pipe_input
-from prompt_toolkit.output import DummyOutput
 
 from logician.cleanup import main as cleanup
-from logician.picker import session_picker
 from logician.session import Session
 
 
@@ -34,32 +29,6 @@ def test_continue_uses_conversation_activity(tmp_path):
     assert Session.latest(tmp_path, tmp_path) == recent.id
     with pytest.raises(ValueError, match="No previous"):
         Session.latest(tmp_path, tmp_path / "unseen")
-
-
-async def test_picker_search_rename_trash_restore_and_resume(tmp_path):
-    old = saved(tmp_path, "parser bug")
-    current = Session(tmp_path, tmp_path)
-    try:
-        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
-            async def pick(keys):
-                app = session_picker(current, "auto")
-                pipe.send_text(keys)
-                return await asyncio.wait_for(app.run_async(), 3)
-
-            assert await pick("\x1b[B\r") == old.id
-            assert await pick("parser\x12\x01\x0bRepaired\r\r") == old.id
-            assert Session.list(tmp_path, tmp_path, "parser")[0]["name"] == "Repaired"
-            assert await pick("parser\x04\x03") is None
-            assert not Session.list(tmp_path, tmp_path, "parser")
-            with pytest.raises(ValueError, match="Trash"):
-                Session(tmp_path, tmp_path, old.id)
-            with pytest.raises(ValueError, match="No previous"):
-                Session.latest(tmp_path, tmp_path)
-            assert await pick("\t\r\tparser\r") == old.id
-            assert await pick(current.id + "\x04\r") == current.id
-            assert not current.path.with_suffix(".trash").exists()
-    finally:
-        current.close()
 
 
 def test_cleanup_preserves_recent_open_and_unrelated_files(tmp_path, capsys):
