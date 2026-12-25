@@ -116,6 +116,7 @@ class KittyImage:
                 buffer = io.BytesIO()
                 image.save(buffer, "PNG", compress_level=2)
                 data = buffer.getvalue()
+            self.pixel_width, self.pixel_height = image.size
         self.data = data
         self.identifier = secrets.randbelow(0xffffff) + 1
 
@@ -124,29 +125,26 @@ class KittyImage:
         scale = min(max(1, min(60, width - 2)) / self.width, 40 / self.height)
         return max(1, round(self.width * scale)), max(1, round(self.height * scale / 2))
 
-    def remove(self, output):
-        output.write_raw(f"\033_Ga=d,d=I,i={self.identifier},q=2;\033\\")
+    def remove(self, output, *, unload=False):
+        # Lowercase i removes placements only. Uppercase I frees the pixels too.
+        mode = "I" if unload else "i"
+        output.write_raw(f"\033_Ga=d,d={mode},i={self.identifier},q=2;\033\\")
 
-    def draw(self, output, x, y, columns, rows, first, count):
-        data = self.data
-        if first or count < rows:
-            # Clip to the viewport so a partially scrolled image cannot cover the composer.
-            from PIL import Image
-
-            with Image.open(io.BytesIO(data)) as image:
-                top = first * image.height // rows
-                bottom = (first + count) * image.height // rows
-                buffer = io.BytesIO()
-                image.crop((0, top, image.width, max(top + 1, bottom))).save(
-                    buffer, "PNG", compress_level=1,
-                )
-                data = buffer.getvalue()
-
-        payload = base64.b64encode(data).decode("ascii")
+    def draw(self, output, x, y, columns, rows, first, count, *, cached=False):
+        # Let the terminal clip the full raster. Replacing the same placement
+        # ID moves it without a blank frame between delete and redraw.
+        top = first * self.pixel_height // rows
+        bottom = (first + count) * self.pixel_height // rows
+        placement = (f"i={self.identifier},p=1,c={columns},r={count},C=1,"
+                     f"y={top},w={self.pixel_width},h={max(1, bottom - top)},q=2")
         output.write_raw(f"\0337\033[{y + 1};{x + 1}H")
-        prefix = f"a=T,t=d,f=100,i={self.identifier},c={columns},r={count},C=1,"
-        for start in range(0, len(payload), 4096):
-            more = int(start + 4096 < len(payload))
-            output.write_raw(f"\033_G{prefix}q=2,m={more};{payload[start:start+4096]}\033\\")
-            prefix = ""
+        if cached:
+            output.write_raw(f"\033_Ga=p,{placement};\033\\")
+        else:
+            payload = base64.b64encode(self.data).decode("ascii")
+            prefix = f"a=T,t=d,f=100,{placement},"
+            for start in range(0, len(payload), 4096):
+                more = int(start + 4096 < len(payload))
+                output.write_raw(f"\033_G{prefix}m={more};{payload[start:start+4096]}\033\\")
+                prefix = "q=2,"
         output.write_raw("\0338")

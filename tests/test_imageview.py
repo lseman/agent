@@ -95,13 +95,20 @@ async def test_native_image_in_full_screen_transcript(tmp_path, monkeypatch):
             await until(lambda: "c=40,r=10," in stream.getvalue())
             screen.write("line\n" * 30)
             await until(lambda: not screen._placements)
-            assert "a=d,d=I," in stream.getvalue()
+            assert "a=d,d=i," in stream.getvalue()
+            assert "a=d,d=I," not in stream.getvalue()
             pipe.send_text("\x1b[5~")
             await until(lambda: bool(screen._placements))
             count = stream.getvalue().count("a=T,")
             screen.invalidate()
             await asyncio.sleep(0.15)
-            assert count == 3 and stream.getvalue().count("a=T,") == count
+            raw = stream.getvalue()
+            assert count == 1 and raw.count("a=T,") == count
+            assert raw.count("a=p,") == 2  # Resize and scroll back into view.
+            assert raw.count("\033[?2026h") == raw.count("\033[?2026l") > 0
+            screen.clear()
+            await until(lambda: "a=d,d=I," in stream.getvalue())
+            assert not screen._image_cache
         finally:
             if screen.app.is_running:
                 screen.app.exit()
@@ -221,6 +228,55 @@ def test_native_preview_clips_to_visible_rows():
     assert commands[-1] == "\0338"
     payload = "".join(command.split(";")[1][:-2] for command in commands[1:-1])
     with Image.open(io.BytesIO(base64.b64decode(payload))) as decoded:
-        assert decoded.width == 960
-        assert decoded.height == 539 - 10 * 539 // 17
-        assert decoded.getpixel((0, 0)) == (0, 255, 0)
+        assert decoded.size == (960, 539)  # Whole raster is available for later moves.
+    assert "y=317,w=960,h=222," in commands[1]
+    output.reset_mock()
+    image.draw(output, 0, 0, 60, 17, 0, 10, cached=True)
+    move = "".join(call.args[0] for call in output.write_raw.call_args_list)
+    assert f"a=p,i={image.identifier},p=1," in move
+    assert "y=0,w=960,h=317," in move
+    assert len(move) < 128 and "a=d" not in move
+
+
+def test_scroll_many_images_reuses_recent_previews_and_evicts_oldest(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from prompt_toolkit.input import create_pipe_input
+    from test_terminal import ResizableOutput
+
+    from logician.composer import TerminalScreen
+    from logician.imageview import KittyImage
+    from logician.ui import COMMANDS
+
+    output = ResizableOutput()
+    output.write_raw = Mock()
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, lambda text: None, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=output)
+        images = [KittyImage(png()) for _ in range(13)]
+        screen._image_lines = {
+            i * 15 + row: (image, row, 60, 15)
+            for i, image in enumerate(images) for row in range(15)
+        }
+
+        def scroll(top):
+            output.write_raw.reset_mock()
+            screen.output.render_info = SimpleNamespace(
+                visible_line_to_input_line={y: top + y for y in range(24)},
+                window_height=24, _x_offset=0, _y_offset=0,
+            )
+            screen._draw_images(screen.app)
+            return "".join(call.args[0] for call in output.write_raw.call_args_list)
+
+        assert scroll(0).count("a=T,") == 2
+        move = scroll(3)
+        assert move.count("a=p,") == 2 and "a=d" not in move and "a=T" not in move
+        assert len(move) < 256
+        for index in range(1, 12):
+            added = scroll(index * 15)
+            assert added.count("a=T,") == 1
+        assert f"a=d,d=I,i={images[0].identifier}," in added
+        assert len(screen._image_cache) == 12
+        assert "a=T" not in scroll(15)
+        assert scroll(0).count("a=T,") == 1

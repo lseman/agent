@@ -12,15 +12,12 @@
   </defs>
   <rect width="1200" height="630" fill="#080b11"/>
   <rect width="1200" height="630" fill="url(#glow)"/>
-  <g transform="translate(96 195) scale(0.75)">
-    <path d="M30 238 V28 M30 238 H268" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round"/>
-    <path d="M22 40 L30 28 L38 40 M256 230 L268 238 L256 246" fill="none" stroke="#8C959F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-    <g stroke="#8C959F" stroke-width="4" stroke-linecap="round">
-      <path d="M24 178 H36"/><path d="M24 118 H36"/><path d="M24 58 H36"/>
-      <path d="M92 232 V244"/><path d="M154 232 V244"/><path d="M216 232 V244"/>
-    </g>
-    <path fill="#F0F6FC" d="M68 44 C68 34 76 26 86 26 H108 V188 C108 202 116 210 130 210 H232 C242 210 250 218 250 228 V234 H120 C88 234 68 214 68 184 Z"/>
-    <path d="M70 258 C77 220 90 190 108 168 C132 139 163 118 198 105 C224 96 248 91 276 88" fill="none" stroke="url(#curve)" stroke-width="11" stroke-linecap="round"/>
+  <g transform="translate(96 195) scale(13.5)">
+  <path fill="#fcfaf4" d="M0 1h3v1h2v1h6V2h2V1h3v11h-2v2h-2v1H4v-1H2v-2H0z"/>
+  <path fill="#22211f" d="M1 2h1v1h2v1h8V3h2V2h1v9h-2v2h-2v1H5v-1H3v-2H1z"/>
+  <path fill="#fcfaf4" d="M2 5h4v1h1v5H3v-1H2zm8 0h4v5h-1v1H9V6h1z"/>
+  <path fill="#ff893e" d="M3 6h3v4H3zm7 0h3v4h-3zm-4 5h4v1H9v1H7v-1H6z"/>
+  <path fill="#22211f" d="M4 7h2v2H4zm6 0h2v2h-2z"/>
   </g>
   <text x="400" y="300" font-family="Inter, system-ui, sans-serif" font-size="104" font-weight="700" letter-spacing="-4" fill="url(#word)">Logician</text>
   <text x="404" y="366" font-family="ui-monospace, monospace" font-size="30" fill="#93a3b6">A small terminal coding agent</text>

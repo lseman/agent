@@ -553,6 +553,8 @@ class TerminalScreen:
         )
         self._image_lines = {}
         self._placements = {}
+        self._image_cache = {}
+        self._sync_images = False
         self._image_screen_size = None
         self.native_images = supports_graphics(terminal_output or get_app_session().output)
         truecolor = self.native_images or os.getenv("COLORTERM", "").lower() in ("truecolor", "24bit")
@@ -562,6 +564,7 @@ class TerminalScreen:
             refresh_interval=0.125, min_redraw_interval=1 / 60,
             input=terminal_input, output=terminal_output,
             color_depth=ColorDepth.DEPTH_24_BIT if truecolor else None,
+            before_render=self._before_images if self.native_images else None,
             after_render=self._draw_images if self.native_images else None,
             style=theme_style(theme),
         )
@@ -786,11 +789,38 @@ class TerminalScreen:
             self._characters -= self._blocks.pop(0)["size"]
         self._history_changed()
 
+    def _before_images(self, app):
+        if not app.renderer._in_alternate_screen:
+            # Returning from an external editor starts a fresh alternate screen.
+            self._image_cache.clear()
+            self._placements.clear()
+        self._sync_images = bool(self._placements) and not app.is_done
+        if self._sync_images:
+            # Present prompt_toolkit's text grid and our placements in one frame.
+            app.output.write_raw("\033[?2026h")
+
     def _draw_images(self, app):
+        if not self._image_lines and not self._image_cache and not self._sync_images:
+            return
+        try:
+            self._update_images(app)
+        finally:
+            if self._sync_images:
+                app.output.write_raw("\033[?2026l")
+            app.output.flush()
+
+    def _update_images(self, app):
+        if app.is_done or not self._image_lines:
+            for image in self._image_cache:
+                image.remove(app.output, unload=True)
+            self._image_cache.clear()
+            self._placements.clear()
+            return
+
         # Render after prompt_toolkit clears and redraws its text grid.
         info = self.output.render_info
         visible = {}
-        if info and not app.is_done and not self.input.buffer.complete_state:
+        if info and not self.input.buffer.complete_state:
             for y, line in info.visible_line_to_input_line.items():
                 if line in self._image_lines and 0 <= y < info.window_height:
                     image, first, columns, rows = self._image_lines[line]
@@ -805,14 +835,21 @@ class TerminalScreen:
         self._image_screen_size = size
         if not resized and visible == self._placements:
             return
-        for image, old in self._placements.items():
-            if resized or visible.get(image) != old:
-                image.remove(app.output)
+        for image in self._placements.keys() - visible.keys():
+            image.remove(app.output)
         for image, placement in visible.items():
             if resized or self._placements.get(image) != placement:
-                image.draw(app.output, *placement)
+                image.draw(app.output, *placement, cached=image in self._image_cache)
+            # Keep the most recently visible images at the end for reverse scrolling.
+            self._image_cache.pop(image, None)
+            self._image_cache[image] = None
+        # Twelve 960 x 640 RGBA previews take at most 29 MiB of terminal storage.
+        limit = max(12, len(visible))
+        while len(self._image_cache) > limit:
+            image = next(iter(self._image_cache))
+            del self._image_cache[image]
+            image.remove(app.output, unload=True)
         self._placements = visible
-        app.output.flush()
 
     def print_image(self, caption, image, path):
         async def open_image():
