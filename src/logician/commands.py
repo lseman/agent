@@ -31,7 +31,7 @@ from .picker import pick_session
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
-QUEUED = {"/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
+QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/sessions", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/model", "/effort", "/theme", "/export"}
 
 
 def code_blocks(text):
@@ -103,6 +103,13 @@ class UserCommands:
         self.agent.config = replace(config, **changes)
         self.agent._bind_session_config()
 
+    def set_thinking(self, value):
+        self.save(show_thinking=value)
+        self.display.show_thinking = value
+        self.screen.set_hidden("thinking", not value)
+        if self.display._mode == "reply":
+            self.display._refresh(self.display._reply_view())
+
     async def choose(self, title, values, current, *, text="Choose a value; it will be saved in config.json."):
         return await self.screen.choose(title=title, text=text,
                                         values=[(value, value) for value in values], default=current)
@@ -140,7 +147,11 @@ class UserCommands:
         command, _, argument = text.partition(" ")
         argument = argument.strip()
         agent, console = self.agent, self.display.console
-        if command == '/retry':
+        if command == "/settings":
+            from .settings_menu import SettingsMenu
+
+            await SettingsMenu(self).open(argument)
+        elif command == '/retry':
             if argument:
                 raise ValueError('Usage: /retry')
             await agent.retry()

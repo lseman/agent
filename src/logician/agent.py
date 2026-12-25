@@ -116,6 +116,9 @@ class Agent:
                            "Finish with concise findings, evidence and limitations under 4000 characters.")
             return
         self.refresh()
+        self.configure_review()
+
+    def configure_review(self):
         self.review = None
         if getattr(self.config, "checkpoints", False):
             self.review = Review(self.config.workspace, self.config.state_dir, self.session.id,

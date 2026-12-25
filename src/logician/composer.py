@@ -290,6 +290,7 @@ class TerminalScreen:
         self._fragment_parts_cache = {}
         self._keep_view = False
         self._modal = None
+        self._fullscreen = False
         self._rows = 1
         self._version = 0
         self.console = Console(file=self, force_terminal=True, color_system="truecolor",
@@ -569,7 +570,9 @@ class TerminalScreen:
         self.native_images = supports_graphics(terminal_output or get_app_session().output)
         truecolor = self.native_images or os.getenv("COLORTERM", "").lower() in ("truecolor", "24bit")
         self.app = Application(
-            layout=Layout(self._layout, focused_element=self.input), full_screen=True, mouse_support=True,
+            layout=Layout(DynamicContainer(lambda: self._modal if self._fullscreen else self._layout),
+                          focused_element=self.input),
+            full_screen=True, mouse_support=True,
             key_bindings=ConditionalKeyBindings(bindings, Condition(lambda: self._modal is None)),
             refresh_interval=0.125, min_redraw_interval=1 / 60,
             input=terminal_input, output=terminal_output,
@@ -582,10 +585,7 @@ class TerminalScreen:
 
     async def choose(self, *, title, text, values, default=None):
         """A modal picker shares the screen's renderer, input, and lifetime."""
-        if self._modal is not None:
-            raise RuntimeError("Another picker is already open")
         answer = asyncio.get_running_loop().create_future()
-        previous_focus = self.app.layout.current_control
         choices = RadioList(
             values=values, default=default, select_on_focus=True, show_scrollbar=False,
             show_numbers=True, show_cursor=False, open_character="", select_character="›",
@@ -630,15 +630,23 @@ class TerminalScreen:
              Window(shortcuts, wrap_lines=True, dont_extend_height=True)],
             key_bindings=bindings, modal=True, style="class:composer",
         )
+        return await self.modal(panel, choices, answer)
+
+    async def modal(self, panel, focus, answer, *, fullscreen=False):
+        if self._modal is not None:
+            raise RuntimeError("Another picker is already open")
+        previous_focus = self.app.layout.current_control
         self._modal = panel
-        self.app.layout.focus(choices)
+        self._fullscreen = fullscreen
         previous_timeout = self.app.ttimeoutlen
-        self.app.ttimeoutlen = PICKER_ESCAPE_TIMEOUT
-        self.invalidate()
         try:
+            self.app.layout.focus(focus)
+            self.app.ttimeoutlen = PICKER_ESCAPE_TIMEOUT
+            self.invalidate()
             return await answer
         finally:
             self.app.ttimeoutlen = previous_timeout
+            self._fullscreen = False
             self._modal = None
             self.app.layout.focus(previous_focus)
             self.invalidate()
@@ -834,7 +842,7 @@ class TerminalScreen:
         # Render after prompt_toolkit clears and redraws its text grid.
         info = self.output.render_info
         visible = {}
-        if info and not self.input.buffer.complete_state:
+        if info and not self._fullscreen and not self.input.buffer.complete_state:
             for y, line in info.visible_line_to_input_line.items():
                 if line in self._image_lines and 0 <= y < info.window_height:
                     image, first, columns, rows = self._image_lines[line]

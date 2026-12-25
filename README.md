@@ -230,6 +230,8 @@ settings stop startup rather than silently resetting them. Writes merge under a
 lock and replace the file atomically with mode 0600.
 
 ```text
+/settings                  # browse and edit settings
+/settings timeout          # open with a search across all tabs
 /model                     # choose from the endpoint's model list
 /model MODEL_ID            # switch and save a model by name
 /legroom                   # choose on/off; current state is selected
@@ -242,6 +244,12 @@ lock and replace the file atomically with mode 0600.
 /theme light               # save an appearance; dark, auto and named themes also work
 /thinking                  # toggle and save thinking visibility
 ```
+
+In `/settings`, use ←/→ to switch tabs, ↑/↓ to select a setting, and Tab or
+Shift+Tab to jump between sections. Type to search across tabs. Enter opens
+the editor or picker. Enter again applies the change. Esc backs out of an edit,
+clears the search, or closes the menu. Ctrl+C closes it directly. Changes
+use the same config and session rules as the individual commands.
 
 `/model` and `/effort` take effect for the next model request. Available effort
 levels depend on the server; unsupported levels may be rejected. `--model`,

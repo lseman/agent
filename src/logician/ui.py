@@ -6,7 +6,7 @@ import os
 import shlex
 import time
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from prompt_toolkit.application import set_app
@@ -25,7 +25,7 @@ from . import brand, usercommands
 from .background import ACTIVE
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, compact_count, fit_label, status_bar
-from .config import Settings, context_mode, default_config_path, settings_path
+from .config import context_mode, default_config_path
 from .draft import clipboard_image
 from .events import JsonlDisplay
 from .images import MAX_BATCH_IMAGES, ImageStore
@@ -36,6 +36,7 @@ from .themes import code_theme as resolve_code_theme
 from .themes import palette, rich_styles
 
 COMMANDS = {
+    "/settings": "Browse and change settings",
     "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
     "/connection": "Choose a saved model connection for this session",
     "/context-mode": "Choose context handling: auto, model, or manual",
@@ -1081,18 +1082,10 @@ async def interactive(agent, display):
         elif text == "/skill":
             display.console.print("Usage: /skill NAME [task]", style=display.styles["muted"])
         elif text == "/thinking":
-            value = not display.show_thinking
             try:
-                path = getattr(agent.config, "config_path", None) or settings_path(state_dir=agent.config.state_dir)
-                Settings(path).update({"show_thinking": value})
-                agent.config = replace(agent.config, show_thinking=value)
+                commands.set_thinking(not display.show_thinking)
             except (ValueError, OSError) as error:
                 display.console.print(Text(str(error), style="red"))
-                return
-            display.show_thinking = value
-            screen.set_hidden("thinking", not display.show_thinking)
-            if display._mode == "reply":
-                display._refresh(display._reply_view())
         elif text.startswith("/search "):
             display.show_thinking = display.show_tools = True
             screen.set_expanded_tools(True)
