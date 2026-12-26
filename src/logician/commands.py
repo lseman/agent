@@ -170,7 +170,7 @@ class UserCommands:
         if not command:
             raise ValueError("Usage: !command (share with next message), or !!command (private)")
         async with self.agent.checkpoint("User shell: " + command):
-            await self.agent._wait_checkpoint()
+            await self.agent.checkpoints.wait()
             self.display.emit("tool_start", call_id="user-shell", name="bash",
                               arguments=json.dumps({"command": command}))
             try:
