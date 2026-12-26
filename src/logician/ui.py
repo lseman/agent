@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,13 +20,14 @@ from rich.table import Table
 from rich.text import Text
 
 from . import brand, usercommands
+from .attachments import Attachments
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import context_mode, default_config_path
 from .control import StreamCleaner, clean, clean_styled
 from .draft import clipboard_image
 from .events import JsonlDisplay
-from .images import MAX_BATCH_IMAGES, ImageStore
+from .images import ImageStore
 from .imageview import KittyImage, block_text
 from .job_monitor import JobMonitor
 from .markdown import Markdown
@@ -858,9 +858,7 @@ async def interactive(agent, display):
     queue = MessageQueue()
     wake = asyncio.Event()
     unrecapped = 0  # Model turns since the last recap.
-    pending_images = []
-    display.pending_images = len(pending_images)
-    image_store = ImageStore(agent.config.state_dir)
+    attachments = Attachments(agent.config.state_dir, display)
     active = None
     jobs = JobMonitor(lambda: getattr(agent.shell, "background_jobs", None), display)
 
@@ -1037,8 +1035,8 @@ async def interactive(agent, display):
               and text.partition(" ")[0] not in QUEUED and not text.startswith("/queue ")):
             display.console.print("Unknown command. Use /help.", style="red")
         else:
-            queue.submit(text, pending_images)
-            display.pending_images = len(pending_images)
+            queue.submit(text, attachments.items)
+            attachments.changed()
             display.pending = len(queue)
             wake.set()
         screen.invalidate()
@@ -1058,8 +1056,7 @@ async def interactive(agent, display):
             if text == "/recap" or agent.session.id != previous:
                 unrecapped = 0
             if agent.session.id != previous:
-                pending_images.clear()
-                display.pending_images = 0
+                attachments.clear()
         elif text.partition(" ")[0] == "/compact":
             display.state = "compacting"
             display._spinner("Compacting context…")
@@ -1159,61 +1156,24 @@ async def interactive(agent, display):
 
     def take_back():
         try:
-            draft = queue.take_back(pending_images)
+            draft = queue.take_back(attachments.items)
         except ValueError as error:
             display.console.print(str(error), style=display.styles["warn"])
             return True
         if draft is None:
             return False
-        display.pending_images = len(pending_images)
+        attachments.changed()
         display.pending = len(queue)
         screen.input.text = draft
         screen.input.buffer.cursor_position = len(screen.input.text)
         screen.invalidate()
         return True
 
-    def attach(loaded):
-        if len(pending_images) + len(loaded) > MAX_BATCH_IMAGES:
-            raise ValueError("Attach at most four images to a message")
-        pending_images.extend(loaded)
-        display.pending_images = len(pending_images)
-        display.console.print(Text("Images for this message: " + ", ".join(i["name"] for i in pending_images),
-                                   style=display.styles["tool"]))
-        screen.invalidate()
-
     async def paste_image():
-        try:
-            attach([await clipboard_image(image_store)])
-        except (ValueError, OSError) as error:
-            display.console.print(Text(str(error), style="red"))
+        await attachments.paste(clipboard_image)
 
     def drop_images(text):
-        if "\n" in text or len(text) > 8192:
-            return False
-        try:
-            paths = shlex.split(text)
-            if not paths or not all(Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}
-                                    and (agent.config.workspace / Path(path).expanduser()).is_file()
-                                    for path in paths):
-                return False
-            if len(pending_images) + len(paths) > MAX_BATCH_IMAGES:
-                raise ValueError("Attach at most four images to a message")
-            attach([image_store.add_file(path, agent.config.workspace) for path in paths])
-        except (ValueError, OSError) as error:
-            display.console.print(Text(str(error), style="red"))
-            return False
-        return True
-
-    def remove_image():
-        if pending_images:
-            pending_images.pop()
-            display.pending_images = len(pending_images)
-            screen.invalidate()
-
-    def clear_images():
-        pending_images.clear()
-        display.pending_images = 0
-        screen.invalidate()
+        return attachments.drop(text, agent.config.workspace)
 
     async def questionnaire(questions):
         answers = {}
@@ -1265,10 +1225,10 @@ async def interactive(agent, display):
     screen = TerminalScreen(agent.config.state_dir, display.footer, command_menu,
                             submit, interrupt, exit_screen, workspace=agent.config.workspace,
                             take_back=take_back, paste_image=paste_image, drop_images=drop_images,
-                            delivery=delivery, attachments=pending_images, remove_image=remove_image,
+                            delivery=delivery, attachments=attachments.items, remove_image=attachments.remove,
                             pending_messages=pending_messages, working=display.working_status,
                             background_jobs=background_rows,
-                            clear_images=clear_images, theme=getattr(agent.config, "theme", "auto"),
+                            clear_images=attachments.clear, theme=getattr(agent.config, "theme", "auto"),
                             resume_session=resume_session, current_session=lambda: agent.session,
                             inline_skills=inline_skills)
     previous_before_step = getattr(agent, "before_step", None)
