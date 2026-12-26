@@ -15,6 +15,7 @@ class JobMonitor:
         self.display = display
         self._jobs = []
         self._owner = None
+        self._visible = ()
         self._actions = set()
         self._refresh_lock = asyncio.Lock()
 
@@ -59,8 +60,12 @@ class JobMonitor:
                             style=self.display.styles["warn" if failed else "muted"],
                         )
                     )
-            self._jobs, self._owner = loaded, store.directory
-            self.display.screen.invalidate()
+            visible = tuple((job["job_id"], job["state"], job.get("command", ""))
+                            for job in loaded if job["state"] in ACTIVE)[:3]
+            changed = visible != self._visible or (visible and self._owner != store.directory)
+            self._jobs, self._owner, self._visible = loaded, store.directory, visible
+            if changed:
+                self.display.screen.invalidate()
 
     async def _action(self, action, job_id, store):
         try:
@@ -118,14 +123,14 @@ class JobMonitor:
         store = self._store()
         if store is None or self._owner != store.directory:
             return parts
-        for job in [job for job in self._jobs if job["state"] in ACTIVE][:3]:
+        for job_id, state, command in self._visible:
             label = fit_label(
-                job["command"], max(0, self.display.screen.app.output.get_size().columns - 58)
+                command, max(0, self.display.screen.app.output.get_size().columns - 58)
             )
-            parts.append(("class:status-muted", f"Job {job['job_id']} · {job['state']} · {label} "))
+            parts.append(("class:status-muted", f"Job {job_id} · {state} · {label} "))
             for action, title in (("logs", "View logs"), ("stop", "Stop")):
 
-                def click(event, action=action, job_id=job["job_id"], owner=store):
+                def click(event, action=action, job_id=job_id, owner=store):
                     if (
                         event.event_type != MouseEventType.MOUSE_UP
                         or event.button != MouseButton.LEFT
