@@ -344,3 +344,16 @@ async def test_refresh_reloads_project_and_rolls_back_on_error(agent, monkeypatc
     await commands.execute("/refresh")
     assert "Updated instructions" not in agent.system
     assert agent.session.messages[-1]["content"] == "preserve this"
+
+
+async def test_compaction_rejects_text_accompanied_by_a_tool_call(agent):
+    agent.session.append([{"role": "user", "content": "Keep this request"}])
+    original = list(agent.session.messages)
+    agent.provider.complete = AsyncMock(return_value={
+        "role": "assistant", "content": "I'll inspect the files.", "tool_calls": [{"id": "call"}],
+    })
+
+    with pytest.raises(RuntimeError, match="tool call"):
+        await agent.compact()
+
+    assert agent.session.messages == original
