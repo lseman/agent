@@ -639,4 +639,4 @@ async def test_exit_offers_the_resume_command(tmp_path, monkeypatch):
             await shell.close()
             session.close()
     printed = stream.getvalue()
-    assert f"To resume this session, run: logician --resume {session.id}" in printed
+    assert f"To resume this session, run:\nlogician --resume {session.id}" in printed
