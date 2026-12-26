@@ -5,12 +5,12 @@ import copy
 import json
 import textwrap
 import time
-from contextlib import asynccontextmanager
 
 import httpx2
 
 from . import agent_cli, hooks, progress
 from .ask import ASK_TOOL, AskUser
+from .checkpoint import Checkpoints
 from .config import (
     Config,
     Settings,
@@ -73,7 +73,7 @@ class Agent:
         self.trace = None
         self.ask = AskUser()
         self.review = None
-        self._checkpoint_task = None
+        self.checkpoints = Checkpoints()
         self._running = False
         self.before_step = lambda: False
         self.hooks = getattr(config, "hooks", None) or {}
@@ -155,7 +155,7 @@ class Agent:
 
     async def change_config(self, config, *, session=None):
         """Prepare the provider before switching, then commit the session and settings together."""
-        if self._running or self._checkpoint_task is not None:
+        if self._running or self.checkpoints.active:
             raise ValueError("Wait for the active task before changing sessions or connections")
 
         previous = self.session, self.config, self.provider
@@ -384,52 +384,8 @@ class Agent:
         self.session.set_retry_available(False)
         self.session.append([message])
 
-    @asynccontextmanager
-    async def checkpoint(self, title):
-        review = self.review
-        if review is None:
-            yield
-            return
-        if self._checkpoint_task is not None:
-            raise RuntimeError("A file checkpoint is already active")
-
-        async def start():
-            began = time.monotonic()
-            checkpoint = await asyncio.to_thread(review.start, title)
-            if self.trace:
-                self.trace.record("checkpoint", phase="start", elapsed_seconds=time.monotonic() - began)
-            return checkpoint
-
-        self._checkpoint_task = asyncio.create_task(start())
-        try:
-            yield
-        finally:
-            async def finish():
-                # A cancelled coroutine cannot stop a filesystem worker. Drain it before
-                # finishing the snapshot or allowing another task/session to start.
-                checkpoint = await self._checkpoint_task
-                began = time.monotonic()
-                await asyncio.to_thread(review.finish, checkpoint)
-                if self.trace:
-                    self.trace.record("checkpoint", phase="finish", elapsed_seconds=time.monotonic() - began)
-
-            cleanup = asyncio.create_task(finish())
-            cancelled = False
-            try:
-                while not cleanup.done():
-                    try:
-                        await asyncio.shield(cleanup)
-                    except asyncio.CancelledError:
-                        cancelled = True
-                cleanup.result()
-                if cancelled:
-                    raise asyncio.CancelledError
-            finally:
-                self._checkpoint_task = None
-
-    async def _wait_checkpoint(self):
-        if self._checkpoint_task is not None:
-            await asyncio.shield(self._checkpoint_task)
+    def checkpoint(self, title):
+        return self.checkpoints.capture(title, self.review, self.trace)
 
     async def run(self, prompt, *, images=()):
         if self._running:
@@ -569,7 +525,7 @@ class Agent:
         calls = message.get("tool_calls", [])
         try:
             if calls:
-                await self._wait_checkpoint()
+                await self.checkpoints.wait()
             results = await execute_tools(calls, emit=self.emit, reader=self.reader,
                                           bash=self._execute_bash, ask=self.ask.ask)
         except asyncio.CancelledError:
@@ -582,7 +538,7 @@ class Agent:
         return [message, *results]
 
     async def _execute_bash(self, arguments):
-        await self._wait_checkpoint()
+        await self.checkpoints.wait()
         directory = self.session.state_dir / "sessions" / self.session.id / "diffs"
         return await reviewed_bash(arguments, execute=self.shell.execute, review=self.review, directory=directory)
 

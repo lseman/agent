@@ -56,7 +56,7 @@ async def test_snapshot_does_not_block_inference_or_loop_but_first_tool_waits(tm
         review.release.set()
         await asyncio.wait_for(task, 3)
         assert executed.is_set() and review.finished.is_set()
-        assert agent._checkpoint_task is None
+        assert not agent.checkpoints.active
     finally:
         review.release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -87,7 +87,7 @@ async def test_repeated_cancellation_drains_snapshot_without_running_tools(tmp_p
             await asyncio.wait_for(task, 2)
         assert review.finished.is_set()
         assert not (tmp_path / 'should-not-exist').exists()
-        assert agent._checkpoint_task is None
+        assert not agent.checkpoints.active
     finally:
         review.release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -104,7 +104,7 @@ async def test_failed_snapshot_prevents_first_command(tmp_path):
         with pytest.raises(OSError, match='snapshot failed'):
             await agent.run('work')
         assert not (tmp_path / 'should-not-exist').exists()
-        assert agent._checkpoint_task is None
+        assert not agent.checkpoints.active
     finally:
         await agent.shell.close()
         agent.session.close()
