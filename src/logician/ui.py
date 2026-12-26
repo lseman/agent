@@ -21,7 +21,6 @@ from rich.table import Table
 from rich.text import Text
 
 from . import brand, usercommands
-from .background import ACTIVE
 from .commands import QUEUED, UserCommands
 from .composer import TerminalScreen, compact_count, fit_label, status_bar
 from .config import context_mode, default_config_path
@@ -30,6 +29,7 @@ from .draft import clipboard_image
 from .events import JsonlDisplay
 from .images import MAX_BATCH_IMAGES, ImageStore
 from .imageview import KittyImage, block_text
+from .job_monitor import JobMonitor
 from .markdown import Markdown
 from .message_queue import MessageQueue
 from .shell import command_description
@@ -862,56 +862,7 @@ async def interactive(agent, display):
     display.pending_images = len(pending_images)
     image_store = ImageStore(agent.config.state_dir)
     active = None
-    job_cache = []
-    job_owner = None
-    job_actions = set()
-
-    async def refresh_jobs():
-        nonlocal job_cache, job_owner
-        if not hasattr(agent.shell, "background_jobs"):
-            return
-        store = agent.shell.background_jobs
-        loaded = await store.list()
-        if store.directory == agent.shell.background_jobs.directory:
-            previous = {job["job_id"]: job for job in job_cache} if job_owner == store.directory else {}
-            for job in loaded:
-                if (previous.get(job["job_id"], {}).get("state") in ACTIVE
-                        and job["state"] in {"exited", "failed", "timed_out"}):
-                    failed = job.get("error") or job.get("exit_code") not in (None, 0)
-                    screen.console.print(Text(f"Background job {job['job_id']} · {job['state']}"
-                                              f" · exit {job.get('exit_code')} · /jobs logs {job['job_id']}",
-                                              style=display.styles["warn"] if failed else display.styles["muted"]))
-            job_cache, job_owner = loaded, store.directory
-            screen.invalidate()
-
-    async def job_action(action, job_id=None, store=None):
-        store = store or agent.shell.background_jobs
-        try:
-            if action == "list":
-                jobs = await store.list()
-                screen.console.print(Text("Background jobs (current session)", style=display.styles["heading"]))
-                for job in jobs:
-                    screen.console.print(Text(f"{job['job_id']} · {job['state']} · {job['command']}\n"
-                                              f"  Log: {job['output_path']}"))
-                if not jobs:
-                    screen.console.print("No background jobs in this session.", style=display.styles["muted"])
-                screen.console.print("/jobs logs JOB_ID · /jobs stop JOB_ID", style=display.styles["muted"])
-            else:
-                info = await getattr(store, action)(job_id)
-                screen.console.print(Text(f"Job {info['job_id']} · {info['state']}", style=display.styles["tool"]))
-                if action == "logs":
-                    screen.console.print(Text(info["output"] or "No output yet."))
-        except (ValueError, OSError) as error:
-            screen.console.print(Text(str(error), style=display.styles["warn"]))
-        try:
-            await refresh_jobs()
-        except (OSError, ValueError) as error:
-            screen.console.print(Text(str(error), style=display.styles["warn"]))
-
-    def launch_job_action(action, job_id=None, store=None):
-        task = asyncio.create_task(job_action(action, job_id, store))
-        job_actions.add(task)
-        task.add_done_callback(job_actions.discard)
+    jobs = JobMonitor(lambda: getattr(agent.shell, "background_jobs", None), display)
 
     def show_agents(args):
         team = getattr(agent, "team", None)
@@ -958,28 +909,8 @@ async def interactive(agent, display):
                 width = max(0, screen.app.output.get_size().columns - 1)
                 parts.append(("class:composer-mode", fit_label(label, width), inspect))
                 parts.append(("", "\n"))
-        if not hasattr(agent.shell, "background_jobs") or job_owner != agent.shell.background_jobs.directory:
-            return parts
-        store = agent.shell.background_jobs
-        for job in [job for job in job_cache if job["state"] in ACTIVE][:3]:
-            label = fit_label(job["command"], max(0, screen.app.output.get_size().columns - 58))
-            parts.append(("class:status-muted", f"Job {job['job_id']} · {job['state']} · {label} "))
-            for action, title in (("logs", "View logs"), ("stop", "Stop")):
-                def click(event, action=action, job_id=job["job_id"], owner=store):
-                    if event.event_type != MouseEventType.MOUSE_UP or event.button != MouseButton.LEFT:
-                        return NotImplemented
-                    launch_job_action(action, job_id, owner)
-                parts.append(("class:composer-mode", f" [{title}]", click))
-            parts.append(("", "\n"))
+        parts.extend(jobs.rows())
         return parts
-
-    async def monitor_jobs():
-        while True:
-            try:
-                await refresh_jobs()
-            except (OSError, ValueError):
-                pass  # Explicit /jobs reports filesystem errors without flooding the transcript.
-            await asyncio.sleep(1)
 
     def interrupt():
         if active and not active.done():
@@ -1045,9 +976,9 @@ async def interactive(agent, display):
         elif text.partition(" ")[0] == "/jobs":
             arguments = text.split()[1:]
             if not arguments:
-                launch_job_action("list")
+                jobs.launch("list")
             elif len(arguments) == 2 and arguments[0] in {"status", "logs", "stop"}:
-                launch_job_action(arguments[0], arguments[1])
+                jobs.launch(arguments[0], arguments[1])
             else:
                 screen.console.print("Usage: /jobs [status|logs|stop JOB_ID]", style=display.styles["warn"])
         elif text == "/mcp":
@@ -1351,7 +1282,7 @@ async def interactive(agent, display):
     commands = UserCommands(agent, display, screen)
     with set_app(screen.app):
         worker = asyncio.create_task(work())
-        job_monitor = asyncio.create_task(monitor_jobs())
+        job_monitor = asyncio.create_task(jobs.run())
     try:
         await screen.app.run_async()
     finally:
@@ -1359,9 +1290,7 @@ async def interactive(agent, display):
             active.cancel()
         worker.cancel()
         job_monitor.cancel()
-        for task in job_actions:
-            task.cancel()
-        await asyncio.gather(worker, job_monitor, *job_actions, *([active] if active else []), return_exceptions=True)
+        await asyncio.gather(worker, job_monitor, jobs.close(), *([active] if active else []), return_exceptions=True)
         display.close()
         screen.interrupt_command()
         agent.before_step = previous_before_step or (lambda: False)
@@ -1370,7 +1299,7 @@ async def interactive(agent, display):
         display.console = original_console
         # Restore normal scrollback after leaving the alternate screen.
         original_console.print(Text.from_ansi(clean_styled(screen.visible_transcript)), end="")
-        remaining_jobs = [job["job_id"] for job in job_cache if job["state"] in ACTIVE]
+        remaining_jobs = jobs.remaining()
         if remaining_jobs:
             original_console.print(Text("Background jobs remain session-owned: " + ", ".join(remaining_jobs)
                                         + ". Resume this session and use /jobs to inspect or stop them.", style=display.styles["tool"]))
