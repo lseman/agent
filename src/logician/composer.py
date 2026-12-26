@@ -7,7 +7,6 @@ import os
 import re
 import sys
 import time
-from collections import deque
 from itertools import chain, groupby, islice
 from pathlib import Path
 
@@ -51,8 +50,8 @@ from .session_panel import SessionPanel, fit_label
 from .skills import inline_names, prose
 from .themes import rich_styles
 from .themes import style as theme_style
+from .transcript import TRANSCRIPT_LIMIT, Transcript
 
-TRANSCRIPT_LIMIT = 1_000_000
 # Allow split terminal escape sequences without delaying a standalone Esc by 500 ms.
 PICKER_ESCAPE_TIMEOUT = 0.035
 
@@ -269,8 +268,8 @@ class TerminalScreen:
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
         self._pastes = DraftPastes()
-        self._blocks = deque()
-        self._characters = 0
+        self._history = Transcript()
+        self._blocks = self._history.blocks
         self.hidden_kinds = set()
         self.expanded_tools = False
         self.search_query = ""
@@ -675,13 +674,12 @@ class TerminalScreen:
     def set_theme(self, name):
         self.theme = name
         self.app.style = theme_style(name)
-        for block in self._blocks:
-            if "renderable" in block:
-                full = block["full_renderable"]
-                block["text"] = self._encode(block["renderable"])
-                block["full"] = self._encode(full) if full is not None else None
-                self._size_block(block)
-        self._trim_history()
+        self._history.recolor(self._encode)
+        self._history_changed()
+
+    @property
+    def _characters(self):
+        return self._history.characters
 
     def _accept(self, buffer, submit):
         text = self._pastes.expand(buffer.text).strip()
@@ -805,23 +803,9 @@ class TerminalScreen:
                 yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
                                         style=self.styles["muted"])), toggle
 
-    def _size_block(self, block):
-        previous = block.get("size", 0)
-        for key in ("text", "full"):
-            if block.get(key):
-                block[key] = block[key][-TRANSCRIPT_LIMIT:]
-        block["size"] = max(len(block["text"]), len(block.get("full") or ""))
-        self._characters += block["size"] - previous
-
-    def _trim_history(self):
-        while self._characters > TRANSCRIPT_LIMIT and len(self._blocks) > 1:
-            self._characters -= self._blocks.popleft()["size"]
-        self._history_changed()
-
     def _append(self, block):
-        self._size_block(block)
-        self._blocks.append(block)
-        self._trim_history()
+        self._history.append(block)
+        self._history_changed()
 
     def _before_images(self, app):
         if not app.renderer._in_alternate_screen:
@@ -929,49 +913,25 @@ class TerminalScreen:
         return stream.getvalue()
 
     def begin_command(self, panel, call_id=None, *, description=None):
-        if not self._blocks or "commands" not in self._blocks[-1]:
-            self._append({"kind": "tool", "text": "", "commands": []})
-        block = self._blocks[-1]
         content = getattr(panel, "renderable", panel)
         label = getattr(content, "code", None)
         if label is None:
             label = Text.from_ansi(self._encode(content)).plain
         title = getattr(panel, "title", None)
         label = description or (f"{title}: " if title else "") + " ".join(label.split())
-        block["commands"].append({"id": call_id, "panel": self._encode(panel)[-4096:],
-                                  "label": label[:4096], "detail": "", "preview": "", "result": None})
-        self._render_commands(block)
+        self._history.begin(call_id, self._encode(panel), label)
+        self._history_changed()
 
     def finish_command(self, result, preview, full, call_id=None):
-        found = next(((block, item) for block in reversed(self._blocks)
-                      for item in reversed(block.get("commands", []))
-                      if item["result"] is None and (call_id is None or item["id"] == call_id)), None)
-        if found is None:
+        if self._history.finish(call_id, result, self._encode(preview), self._encode(full)):
+            self._history_changed()
+        else:
             self.print_block("tool", preview, full)
-            return
-        block, item = found
-        item.update(result=result, detail=self._encode(full)[-TRANSCRIPT_LIMIT:],
-                    preview=self._encode(preview)[-3000:])
-        self._render_commands(block)
 
     def interrupt_command(self):
-        item = next((item for block in reversed(self._blocks)
-                     for item in reversed(block.get("commands", [])) if item["result"] is None), None)
-        if item is not None:
-            notice = Text("Command interrupted.", style=self.styles["warn"])
-            self.finish_command({"error": "Interrupted"}, notice, notice, item["id"])
-
-    def _render_commands(self, block):
-        commands = block["commands"]
-        remaining = TRANSCRIPT_LIMIT
-        for item in reversed(commands):
-            item["detail"] = item["detail"][-remaining:] if remaining else ""
-            remaining -= len(item["detail"])
-        compact = self._block_text(block)
-        full = "".join(item["panel"] + item["detail"] for item in commands)
-        block.update(text=compact, full=full)
-        self._size_block(block)
-        self._trim_history()
+        notice = self._encode(Text("Command interrupted.", style=self.styles["warn"]))
+        if self._history.finish(None, {"error": "Interrupted"}, notice, notice):
+            self._history_changed()
 
     def agent_summary(self, label, details):
         self._append({"kind": "tool", "agent": label, "text": label + "\n",
@@ -1000,8 +960,8 @@ class TerminalScreen:
         self._history_changed()
 
     def clear(self):
-        self._blocks.clear()
-        self._characters = self.scroll_offset = 0
+        self._history.clear()
+        self.scroll_offset = 0
         self._reading_top = None
         self.search_query = ""
         self._history_changed()
