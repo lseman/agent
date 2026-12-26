@@ -241,3 +241,84 @@ def test_complete_short_diff_does_not_offer_expansion(tmp_path, diff):
         assert 'Show details' not in Text.from_ansi(screen.visible_transcript).plain
         edit_parts = list(screen._edit_parts(screen._blocks[-1]['commands'][0]))
         assert all(handler is None for _, handler in edit_parts)
+
+
+def test_diff_render_cache_tracks_width_theme_and_expansion(tmp_path, monkeypatch):
+    from logician import file_diff
+
+    path = tmp_path / "saved.diff"
+    path.write_text("@@ -0,0 +1,12 @@\n" + "".join(f"+new line {i}\n" for i in range(12)))
+    change = {"kind": "added", "path": "file", "diff_path": str(path)}
+    calls = []
+    original = file_diff._render
+
+    def render(diff, width, *, limit, theme):
+        calls.append((width, limit, theme))
+        return original(diff, width, limit=limit, theme=theme)
+
+    monkeypatch.setattr(file_diff, "_render", render)
+    output = ResizableOutput()
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, print, lambda: False, lambda: None,
+                                terminal_input=pipe, terminal_output=output, theme="dark")
+        screen.begin_command(Text("edit"), "a")
+        screen.finish_command({"file_changes": [change]}, Text("done"), Text("done"), "a")
+        assert "Show details" in screen.transcript
+        assert "new line 11" not in screen.transcript
+        assert calls == [(80, 8, "dark")]
+        item = screen._blocks[-1]["commands"][0]
+        item["file_expanded"]["file"] = True
+        assert "new line 11" in screen.transcript
+        assert calls[-1] == (80, None, "dark")
+        item["file_expanded"]["file"] = False
+        assert "Show details" in screen.transcript
+        assert len(calls) == 2
+        output.size = type(output.size)(rows=20, columns=40)
+        assert "Show details" in screen.transcript
+        assert calls[-1] == (40, 8, "dark")
+        screen.set_theme("light")
+        assert "Show details" in screen.transcript
+        assert calls[-1] == (40, 8, "light")
+
+
+@pytest.mark.parametrize("width", [4, 12, 80])
+@pytest.mark.parametrize("diff", [
+    "@@ -1 +1 @@\n-short\n+longer text\n",
+    "@@ -1 +1 @@\n context\n+extra\n",
+    "@@ -1 +1 @@\n+界界界界界\n",
+    "@@ -1 +1 @@\n+first\n@@ -5 +5 @@\n+second\n",
+])
+def test_disclosure_matches_rendered_difference(diff, width):
+    from logician.file_diff import _render
+
+    compact, details = _render(diff, width, limit=8, theme="dark")
+    full, expanded_details = _render(diff, width, limit=None, theme="dark")
+    assert details == expanded_details == (compact.plain != full.plain)
+
+
+def test_diff_cache_evicts_oldest_render_and_clears_saved_source(tmp_path):
+    from logician.file_diff import DiffPreviews
+
+    path = tmp_path / "example.diff"
+    path.write_text("@@ -0,0 +1 @@\n+short\n")
+    change = {"kind": "added", "path": "file", "diff_path": str(path)}
+    cache = DiffPreviews(limit=3)
+    calls = []
+
+    def encode(text):
+        calls.append(text.plain)
+        return "x"
+
+    def render(width):
+        cache.render(change, width, "dark", False, encode)
+
+    render(80)
+    render(80)
+    assert len(calls) == 2
+    render(40)
+    render(80)
+    assert len(calls) == 6
+    cache.clear()
+    path.unlink()
+    render(80)
+    assert "unavailable" in calls[-1]

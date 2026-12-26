@@ -15,7 +15,6 @@ class Command(TypedDict):
     result: dict | None
     expanded: NotRequired[bool]
     file_expanded: NotRequired[dict[str, bool]]
-    diff_cache: NotRequired[dict[str, str]]
 
 
 class Block(TypedDict):

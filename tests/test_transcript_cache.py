@@ -196,3 +196,22 @@ def test_shell_output_formats_latest_tail_only_when_expanded(tmp_path, monkeypat
         assert calls == ["first second third"]
         assert "first second third" in screen._rendered
         display.close()
+
+
+def test_equal_labels_keep_independent_click_handlers(tmp_path):
+    from types import SimpleNamespace
+
+    from prompt_toolkit.mouse_events import MouseButton, MouseEventType
+
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, [], print, lambda: False, lambda: None,
+                                terminal_input=pipe, terminal_output=ResizableOutput())
+        screen.agent_summary("worker", "first details")
+        screen.agent_summary("worker", "second details")
+        screen._index_history()
+        screen._index_history()
+        labels = [part for part in screen._history_fragments if "worker" in part[1]]
+        assert len(labels) == 2
+        labels[1][2](SimpleNamespace(event_type=MouseEventType.MOUSE_UP, button=MouseButton.LEFT))
+        assert "second details" in screen.transcript
+        assert "first details" not in screen.transcript

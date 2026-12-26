@@ -44,7 +44,7 @@ from rich.text import Text
 
 from .draft import edit_draft
 from .draft_text import PASTE_MARKER, QUEUE_PREFIX, DraftPastes, toggle_queue
-from .file_diff import diff_preview, edit_label
+from .file_diff import DiffPreviews
 from .imageview import supports_graphics
 from .session_panel import SessionPanel, fit_label
 from .skills import inline_names, prose
@@ -268,6 +268,7 @@ class TerminalScreen:
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
         self._pastes = DraftPastes()
+        self._diffs = DiffPreviews()
         self._history = Transcript()
         self._blocks = self._history.blocks
         self.hidden_kinds = set()
@@ -780,28 +781,14 @@ class TerminalScreen:
         for change in (item["result"] or {}).get("file_changes", []):
             expanded = item.setdefault("file_expanded", {}).get(change["path"], False)
             width = max(1, self.app.output.get_size().columns)
-            label = edit_label(change, width, self.styles)
-            toggle = self._disclosure(item["file_expanded"], change["path"], expanded)
-            cache = item.setdefault("diff_cache", {})
-            if change["path"] not in cache:
-                try:
-                    with Path(change["diff_path"]).open("rb") as stream:
-                        raw = stream.read(65537)
-                    text = raw[:65536].decode(errors="replace")
-                    if len(raw) > 65536:
-                        text += "\n… Preview truncated; full diff: " + change["diff_path"]
-                    cache[change["path"]] = text
-                except OSError:
-                    cache[change["path"]] = "Saved diff is unavailable; use /diff."
-            full = diff_preview(cache[change["path"]], width, limit=None, theme=self.theme)
-            compact = diff_preview(cache[change["path"]], width, theme=self.theme)
-            has_details = full.plain != compact.plain
-            yield self._encode(label), toggle if has_details else None
-            preview = full if expanded else compact
-            yield self._encode(preview), None
-            if has_details:
-                yield self._encode(Text("    − Hide details" if expanded else "    + Show details",
-                                        style=self.styles["muted"])), toggle
+            label, preview, action = self._diffs.render(
+                change, width, self.theme, expanded, self._encode,
+            )
+            toggle = self._disclosure(item["file_expanded"], change["path"], expanded) if action else None
+            yield label, toggle
+            yield preview, None
+            if action:
+                yield action, toggle
 
     def _append(self, block):
         self._history.append(block)
@@ -960,6 +947,7 @@ class TerminalScreen:
         self._history_changed()
 
     def clear(self):
+        self._diffs.clear()
         self._history.clear()
         self.scroll_offset = 0
         self._reading_top = None
@@ -1025,7 +1013,7 @@ class TerminalScreen:
     def _fragments(self):
         return chain(self._history_fragments, self._live_fragments)
 
-    def _format_part(self, text, handler=None):
+    def _format_part(self, text):
         # ANSI emits one tuple per character. Keep style runs together for
         # line indexing, mouse handling and multi-character search matches.
         fragments = []
@@ -1035,7 +1023,7 @@ class TerminalScreen:
                               flags=re.IGNORECASE) if self.search_query else [value]
             for index, piece in enumerate(pieces):
                 fragment = (style + (" reverse" if index % 2 else ""), piece)
-                fragments.append((*fragment, handler) if handler is not None else fragment)
+                fragments.append(fragment)
         return fragments
 
     def _index_history(self):
@@ -1047,13 +1035,17 @@ class TerminalScreen:
             if block["kind"] in self.hidden_kinds:
                 continue
             for text, handler in self._block_parts(block):
-                key = (text, handler, self.search_query)
+                key = (text, self.search_query)
                 part = self._fragment_parts_cache.get(key)
                 if part is None:
-                    part = self._format_part(text, handler)
+                    part = self._format_part(text)
                 cache[key] = part
                 texts.append(text)
-                fragments.extend(part)
+                if handler is None:
+                    fragments.extend(part)
+                else:
+                    # Equal labels can belong to different commands. Bind handlers after cache lookup.
+                    fragments.extend((*fragment, handler) for fragment in part)
                 line += text.count("\n")
             if "image" in block:
                 image = block["image"]

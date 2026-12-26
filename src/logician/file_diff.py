@@ -1,12 +1,15 @@
 """Compact file edit labels and numbered previews of saved unified diffs."""
 
 import re
+from collections import OrderedDict
+from functools import lru_cache
+from pathlib import Path
 
 from prompt_toolkit.utils import get_cwidth
-from rich.cells import chop_cells
+from rich.cells import cell_len, chop_cells
 from rich.text import Text
 
-from .themes import is_light, palette
+from .themes import is_light, palette, resolve, rich_styles
 
 
 def edit_label(change, width, styles=None):
@@ -60,14 +63,23 @@ def _diff_rows(diff):
     return rows
 
 
-def diff_preview(diff, width, *, limit=8, theme="dark"):
+COMPACT_LINES = 8
+
+
+def diff_preview(diff, width, *, limit=COMPACT_LINES, theme="dark"):
     """Prioritize changes in compact previews; expand context and wrap full lines."""
+    return _render(diff, width, limit=limit, theme=theme)[0]
+
+
+def _render(diff, width, *, limit, theme):
     rows = _diff_rows(diff)
     width = max(1, width)
     gutter = max((len(row[0]) for row in rows), default=1)
     changes = [row for row in rows if row[1] in {"+", "-"}]
     candidates = changes or rows
-    visible = rows if limit is None else candidates[:limit]
+    compact = candidates[:COMPACT_LINES if limit is None else limit]
+    visible = rows if limit is None else compact
+    has_details = len(compact) < len(rows)
     light = is_light(theme)
     colors = {"+": "#14532d on #dcfce7" if light else "#b7e4c7 on #203c2b",
               "-": "#881337 on #ffe4e6" if light else "#f2b8bd on #49272b"}
@@ -77,6 +89,8 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
         prefix = f"  {number:>{gutter}} {marker}"
         content = content.expandtabs(4)
         available = width - get_cwidth(prefix)
+        if not has_details and available >= 2 and cell_len(content) > available:
+            has_details = True
         if limit is None and available >= 2:
             segments = chop_cells(content, available) or [""]
         else:
@@ -100,4 +114,54 @@ def diff_preview(diff, width, *, limit=8, theme="dark"):
             notices.append(f"{context} context lines hidden")
         if notices:
             result.append("\n    … " + " · ".join(notices), style=muted)
-    return result
+    return result, has_details
+
+
+def _read_diff(path):
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(65537)
+    except OSError:
+        return "Saved diff is unavailable; use /diff."
+    text = raw[:65536].decode(errors="replace")
+    if len(raw) > 65536:
+        text += "\n… Preview truncated; full diff: " + str(path)
+    return text
+
+
+class DiffPreviews:
+    """Cache immutable saved diffs per screen. Mouse callbacks stay with the current command."""
+
+    def __init__(self, limit=1_000_000):
+        self._source = lru_cache(maxsize=32)(_read_diff)
+        self._limit = limit
+        self._size = 0
+        self._rendered = OrderedDict()
+
+    def clear(self):
+        self._source.cache_clear()
+        self._rendered.clear()
+        self._size = 0
+
+    def render(self, change, width, theme, expanded, encode):
+        theme = resolve(theme)
+        # Review writes content-addressed files. Identical diffs may have different labels.
+        key = (change["diff_path"], change["path"], change["kind"], change.get("added"),
+               change.get("removed"), change.get("binary"), width, theme, expanded)
+        if key in self._rendered:
+            self._rendered.move_to_end(key)
+            return self._rendered[key]
+        preview, details = _render(self._source(change["diff_path"]), width,
+                                   limit=None if expanded else COMPACT_LINES, theme=theme)
+        styles = rich_styles(theme)
+        action = "    − Hide details" if expanded else "    + Show details"
+        parts = (encode(edit_label(change, width, styles)), encode(preview),
+                 encode(Text(action, style=styles["muted"])) if details else "")
+        size = sum(map(len, parts))
+        if size <= self._limit:
+            while self._size + size > self._limit:
+                _, removed = self._rendered.popitem(last=False)
+                self._size -= sum(map(len, removed))
+            self._rendered[key] = parts
+            self._size += size
+        return parts
