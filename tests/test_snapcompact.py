@@ -195,7 +195,7 @@ async def test_context_edit_during_bitmap_rendering_wins(agent, monkeypatch):
         agent.session.context_path.write_text('[{"role":"user","content":"Edited task wins"}]')
         return archive
 
-    monkeypatch.setattr("logician.agent.build_archive", edit)
+    monkeypatch.setattr("logician.compaction.build_archive", edit)
     await agent.run("Continue")
     assert len(agent.provider.requests) == 1
     assert agent.provider.requests[0][0][-1]["content"] == "Edited task wins"
@@ -215,7 +215,7 @@ async def test_cancellation_during_bitmap_rendering_keeps_original_context(agent
         finished.set()
         return {"role": "user", "content": "not committed", "images": []}
 
-    monkeypatch.setattr("logician.agent.build_archive", blocked)
+    monkeypatch.setattr("logician.compaction.build_archive", blocked)
     task = asyncio.create_task(agent.compact("snapcompact"))
     try:
         assert await asyncio.to_thread(entered.wait, 2)

@@ -11,6 +11,7 @@ import httpx2
 from . import agent_cli, hooks, progress
 from .ask import ASK_TOOL, AskUser
 from .checkpoint import Checkpoints
+from .compaction import automatic_plan, prepare_bitmap, retained_messages, validate_summary
 from .config import (
     Config,
     Settings,
@@ -19,14 +20,14 @@ from .config import (
     new_session_config,
     restore_session_config,
 )
-from .context import check_budget, estimate, estimate_request, partition, prompt_budget
-from .images import MAX_CONTEXT_IMAGES, ImageStore
+from .context import check_budget, estimate_request, partition, prompt_budget
+from .images import ImageStore
 from .mcp import load_servers
 from .provider import Provider, RequestError
 from .review import Review
 from .shell import tool_schema
 from .skills import catalog, discover, prepare_prompt
-from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
+from .snapcompact import FRAME_NAME, HEADER, expand_archives
 from .subagents import CHILD_TOOLS, ROLES, Team
 from .summarization import summarize_history
 from .tool_executor import execute_tools, reviewed_bash
@@ -264,30 +265,22 @@ class Agent:
     async def _auto_compact(self, *, overflow=False):
         """Called at the budget threshold or on overflow. Return None if ineligible."""
         limit = getattr(self.provider, "context_limit", None)
-        mode = context_mode(self.config)
         if overflow and not limit:
             limit = max(2048, self._context_size())
-        if (not limit or mode == 'manual' or (mode == 'model' and not overflow)
-                or self.session.pending_rollback is not None or len(self.session.groups) < 2):
+        plan = automatic_plan(self.session, self.config, self.provider, limit, overflow=overflow,
+                              rejected_model=getattr(self, "_rejected_snapcompact", None))
+        if plan is None:
             return None
-        older, keep = partition(self.session.groups, limit, minimal=overflow)
-        if not older:
-            return None
-
-        strategy = getattr(self.config, "compaction_strategy", "summary")
-        model_key = (getattr(self.config, "base_url", None), getattr(self.provider, "model", None))
+        older, keep, strategy = plan.older, plan.keep, plan.strategy
         if overflow:
-            strategy = "summary"
             self.emit("context_overflow")
-        if strategy == "snapcompact" and getattr(self, "_rejected_snapcompact", None) == model_key:
-            strategy = "summary"
+        if plan.fallback:
             self.emit("compaction_fallback", message="The active model rejected bitmap context", strategy="summary")
         before = estimate_request(self.messages(), self._tools())
         self.emit("compacting", strategy=strategy)
         previous = getattr(self.provider, "metrics", {}).copy()
         try:
-            kept = [m for group in self.session.groups if group["id"] in keep
-                    for m in group["messages"]]
+            kept = retained_messages(self.session.groups, keep)
             check_budget([self._system_message(), *kept], self._tools(), limit)
             if strategy == "snapcompact":
                 try:
@@ -302,20 +295,12 @@ class Agent:
                     self.emit("context_compacted", messages=len(older), **receipt,
                               estimated_before=before, estimated_after=estimate_request(self.messages(), self._tools()))
                     return True
-            # During long tasks the retained goal can precede the older tool calls.
-            history = older
-            if older[0]["role"] == "assistant" and self.session.messages[0]["role"] == "user":
-                history = [self.session.messages[0], *older]
-            summary = await self._summarize(history, report_usage=True)
+            summary = await self._summarize(plan.summary_input(self.session.messages), report_usage=True)
             if self.session.context_dirty():
                 self.emit("compaction_skipped", message="Context edited during summarization")
                 self._adopt_context()
                 return False
-            replacement = {"role": "user", "content": "Previous conversation summary:\n" + summary}
-            if estimate([replacement]) >= estimate(older):
-                self.emit("compaction_skipped", message="Summary did not reduce context")
-                return False
-            check_budget([self._system_message(), replacement, *kept], self._tools(), limit)
+            validate_summary(summary, self._system_message(), self._tools(), limit, older=older, kept=kept)
         except (RuntimeError, ValueError, OSError, httpx2.HTTPError) as error:
             self.emit("compaction_skipped", message=str(error))
             if self.session.context_dirty():
@@ -332,25 +317,10 @@ class Agent:
         return True
 
     async def _snap_compact(self, older, keep):
-        if getattr(self.provider, "supports_vision", None) is False:
-            raise ValueError("SnapCompact requires a vision-capable model")
-        if self.session.pending_rollback is not None:
-            raise ValueError("Validate the pending context edit before bitmap compaction")
-        replacement = await asyncio.to_thread(
-            build_archive, older, self.session.state_dir,
-            shape=getattr(self.config, "snapcompact_shape", "auto"),
-            frame_size=getattr(self.config, "snapcompact_frame_size", 1568),
+        replacement = await prepare_bitmap(
+            older, keep, session=self.session, config=self.config, provider=self.provider,
+            system=self._system_message(), tools=self._tools(),
         )
-        kept = [m for group in self.session.groups if group["id"] in keep for m in group["messages"]]
-        if sum(len(m.get("images", ())) for m in [replacement, *kept]) > MAX_CONTEXT_IMAGES:
-            raise ValueError("SnapCompact would exceed the context image limit")
-        if estimate([replacement]) >= estimate(older):
-            raise ValueError("SnapCompact did not reduce estimated context; use /compact summary")
-        limit = getattr(self.provider, "context_limit", None)
-        if limit and estimate_request([self._system_message(), replacement, *kept], self._tools()) > prompt_budget(limit):
-            raise ValueError("SnapCompact cannot reclaim enough context; use /compact summary")
-        if self.session.context_dirty():
-            raise ValueError("Context edited during bitmap rendering; context was preserved")
         self.session.compact_message(replacement, keep)
         if self.trace:
             self.trace.record("context", action="snapcompact", active_context=self.messages())
@@ -557,9 +527,7 @@ class Agent:
         summary = await self._summarize(self.session.messages)
         if self.session.context_dirty():
             raise ValueError("Context edited during summarization; context was preserved")
-        replacement = {"role": "user", "content": "Previous conversation summary:\n" + summary}
-        check_budget([self._system_message(), replacement], self._tools(),
-                     getattr(self.provider, "context_limit", None))
+        validate_summary(summary, self._system_message(), self._tools(), getattr(self.provider, "context_limit", None))
         self.session.compact(summary)
         if self.trace:
             self.trace.record("context", action="summary", active_context=self.messages())
