@@ -258,16 +258,16 @@ def test_main_screen_colors_follow_the_theme():
 
 
 def test_working_status_pulses_and_hides_when_ready(monkeypatch):
-    from logician import ui
+    from logician import display as rendering
 
-    display = ui.Display(interactive=True)
+    display = rendering.Display(interactive=True)
     assert display.working_status() == []
     display.state = "thinking"
     display._task_started = 100
-    monkeypatch.setattr(ui.time, "monotonic", lambda: 125)
+    monkeypatch.setattr(rendering.time, "monotonic", lambda: 125)
     first = display.working_status()
     assert "".join(text for _, text in first) == " ● Working (25s · esc to interrupt)"
-    monkeypatch.setattr(ui.time, "monotonic", lambda: 125.25)
+    monkeypatch.setattr(rendering.time, "monotonic", lambda: 125.25)
     assert display.working_status()[0][0] != first[0][0]
     display.state = "ready"
     assert display.working_status() == []

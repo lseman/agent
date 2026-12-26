@@ -31,6 +31,44 @@ from .export import write_html
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
+COMMANDS = {
+    "/settings": "Browse and change settings",
+    "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
+    "/connection": "Choose a saved model connection for this session",
+    "/context-mode": "Choose context handling: auto, model, or manual",
+    "/legroom": "Choose direct context compression: /legroom [on|off]",
+    "/retry": "Retry the failed model request; preserve completed tool results and files",
+    "/model": "Choose and save a model: /model [NAME]",
+    "/effort": "Choose and save reasoning effort: /effort [LEVEL]",
+    "/theme": "Choose and save a theme: /theme [auto|dark|light|ayu-mirage|github-dark|monokai|...]",
+    "/help": "Commands and keyboard shortcuts",
+    "/sessions": "Browse, rename or trash sessions: /sessions [query]",
+    "/resume": "Resume a conversation: /resume ID",
+    "/new": "Start a conversation: /new [name]",
+    "/rename": "Name this session: /rename NAME",
+    "/fork": "Branch the conversation: /fork [name]",
+    "/diff": "Review the last task's file changes",
+    "/undo": "Restore the last task's files if unchanged since completion",
+    "/thinking": "Show or hide thinking throughout the transcript",
+    "/search": "Find text in the transcript",
+    "/copy": "Copy the last response, or /copy code [number]",
+    "/export": "Save this conversation as one HTML file: /export [PATH]",
+    "/open": "Open a file in EDITOR: /open PATH[:LINE]",
+    "/context": "Open the editable context file in EDITOR",
+    "/queue": "Queue a separate follow-up: /queue MESSAGE",
+    "/compact": "Compact context: /compact [summary|snapcompact] (vision required for bitmap)",
+    "/recap": "Summarize where this conversation stands",
+    "/tools": "Toggle full command output",
+    "/refresh": "Reload AGENTS.md, skills and MCP servers between tasks",
+    "/stats": "Latest task timing and reported token usage",
+    "/status": "Connection, session, and usage",
+    "/mcp": "MCP servers and available tools",
+    "/jobs": "Background jobs: /jobs [status|logs|stop JOB_ID]",
+    "/skills": "Browse skills; /skills reload refreshes the catalog",
+    "/skill": "Use a skill: /skill NAME [task]",
+    "/exit": "Save and exit",
+}
+
 QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/recap", "/model", "/effort", "/theme", "/export"}
 
 

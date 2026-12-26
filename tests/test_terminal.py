@@ -552,10 +552,10 @@ async def test_working_line_escape_interrupts_and_preserves_draft(tmp_path):
 
 
 async def test_command_timer_ticks_without_output_and_clears_on_finish(tmp_path, monkeypatch):
-    from logician import ui
+    from logician import display as rendering
 
     now = 100
-    monkeypatch.setattr(ui, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(rendering, "time", SimpleNamespace(monotonic=lambda: now))
     output = ResizableOutput()
     display = Display(interactive=True)
     with create_pipe_input() as pipe:

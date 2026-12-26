@@ -129,24 +129,24 @@ def test_streamed_markdown_parsed_once_per_changed_frame(tmp_path, monkeypatch):
 
 
 def test_answer_reuses_reasoning_until_content_or_layout_changes(tmp_path, monkeypatch):
-    from logician import ui
+    from logician import display as rendering
 
     output = ResizableOutput()
     with create_pipe_input() as pipe:
         screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
                                 lambda: None, terminal_input=pipe, terminal_output=output)
-        display = ui.Display(interactive=True)
+        display = rendering.Display(interactive=True)
         display.screen, display.console = screen, screen.console
         display.emit("turn", turn=1)
         display.emit("reasoning", text="Check **this** first. " * 8)
-        original = ui._reasoning_view
+        original = rendering._reasoning_view
         calls = []
 
         def tracked(text, *args):
             calls.append(text)
             return original(text, *args)
 
-        monkeypatch.setattr(ui, "_reasoning_view", tracked)
+        monkeypatch.setattr(rendering, "_reasoning_view", tracked)
         for chunk in ("The ", "**answer**", " follows."):
             display.emit("text", text=chunk)
             screen._content()
@@ -171,22 +171,22 @@ def test_answer_reuses_reasoning_until_content_or_layout_changes(tmp_path, monke
 
 
 def test_shell_output_formats_latest_tail_only_when_expanded(tmp_path, monkeypatch):
-    from logician import ui
+    from logician import display as rendering
 
     with create_pipe_input() as pipe:
         screen = TerminalScreen(tmp_path, list, [], lambda text: None, lambda: False,
                                 lambda: None, terminal_input=pipe, terminal_output=ResizableOutput())
-        display = ui.Display(interactive=True)
+        display = rendering.Display(interactive=True)
         display.screen, display.console = screen, screen.console
         display.emit("tool_start", name="bash", arguments='{"command": "echo ok"}')
-        original = ui._PendingOutput.__rich__
+        original = rendering._PendingOutput.__rich__
         calls = []
 
         def tracked(self):
             calls.append(self.display._output)
             return original(self)
 
-        monkeypatch.setattr(ui._PendingOutput, "__rich__", tracked)
+        monkeypatch.setattr(rendering._PendingOutput, "__rich__", tracked)
         for chunk in ("first", " second", " third"):
             display.emit("shell_output", text=chunk)
             screen._content()
