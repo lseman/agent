@@ -250,3 +250,24 @@ def test_only_skills_complete_inside_a_message(tmp_path):
     for text in ("use `/pd", "```\n/pd", "path/pd", "/tmp/pd", "see /tmp/pd", "!ls /pd"):
         assert not names(text), text
     assert "/model" in names("/mod")
+
+
+async def test_cancel_discards_collapsed_paste(tmp_path):
+    submitted = []
+    with create_pipe_input() as pipe:
+        screen = TerminalScreen(tmp_path, list, COMMANDS, submitted.append, lambda: False,
+                                lambda: None, terminal_input=pipe, terminal_output=DummyOutput())
+        app = asyncio.create_task(screen.app.run_async())
+        try:
+            await until(lambda: screen.app.is_running)
+            pipe.send_text("\x1b[200~" + "x" * 1001 + "\x1b[201~")
+            await until(lambda: "[Paste 1:" in screen.input.text)
+            marker = screen.input.text
+            pipe.send_text("\x03")
+            await until(lambda: not screen.input.text)
+            pipe.send_text(marker + "\r")
+            await until(lambda: submitted)
+            assert submitted == [marker]
+        finally:
+            screen.app.exit()
+            await app

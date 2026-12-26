@@ -44,6 +44,7 @@ from rich.spinner import Spinner
 from rich.text import Text
 
 from .draft import edit_draft
+from .draft_text import PASTE_MARKER, QUEUE_PREFIX, DraftPastes, toggle_queue
 from .file_diff import diff_preview, edit_label
 from .imageview import supports_graphics
 from .session_panel import SessionPanel, fit_label
@@ -186,7 +187,7 @@ class CommandCompleter(Completer):
 class DraftLexer(Lexer):
     """Style references in place so selection, history and submission still use plain text."""
 
-    tokens = re.compile(r'(?<!\S)@(?:"[^"]*"|[^\s"]+)|\[Paste \d+: \d+ lines, \d+ chars\]')
+    tokens = re.compile(r'(?<!\S)@(?:"[^"]*"|[^\s"]+)|' + PASTE_MARKER.pattern)
 
     def lex_document(self, document):
         def fragments(index):
@@ -267,8 +268,7 @@ class TerminalScreen:
                                      closed=self._sessions_closed)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
-        self._pastes = {}
-        self._paste_counter = 0
+        self._pastes = DraftPastes()
         self._blocks = deque()
         self._characters = 0
         self.hidden_kinds = set()
@@ -328,7 +328,7 @@ class TerminalScreen:
                 mode = "Private shell"
             elif text.startswith("!"):
                 mode = "Shell"
-            elif text.startswith("/queue "):
+            elif text.startswith(QUEUE_PREFIX):
                 mode = "Queue"
             elif text.startswith("/") and not text.startswith("/skill "):
                 mode = "Command"
@@ -356,7 +356,7 @@ class TerminalScreen:
                 items.append("Ctrl+End follow")
             if attachments:
                 items.append("Alt+X remove last image")
-            if text.startswith("/queue "):
+            if text.startswith(QUEUE_PREFIX):
                 items.append("Alt+Q remove /queue")
             elif text.startswith("/"):
                 items.append(commands.get(text.split()[0], "Tab complete"))
@@ -418,14 +418,11 @@ class TerminalScreen:
             self.input.buffer.insert_text("\n")
 
         @bindings.add("escape", "q", filter=has_focus(self.input))
-        def toggle_queue(event):
+        def queue_shortcut(event):
             buffer = self.input.buffer
-            prefix = "/queue "
-            if buffer.text.startswith(prefix):
-                position = max(0, buffer.cursor_position - len(prefix))
-                buffer.document = Document(buffer.text[len(prefix):], position)
-            elif not buffer.text.lstrip().startswith(("/", "!")):
-                buffer.document = Document(prefix + buffer.text, buffer.cursor_position + len(prefix))
+            change = toggle_queue(buffer.text, buffer.cursor_position)
+            if change is not None:
+                buffer.document = Document(*change)
 
         @bindings.add("escape", "x", filter=has_focus(self.input) & Condition(lambda: bool(attachments)))
         def remove_last_image(event):
@@ -443,7 +440,7 @@ class TerminalScreen:
             original = self.input.text
             self.input.buffer.read_only = to_filter(True)
             try:
-                edited = await edit_draft(self.expand_pastes(original))
+                edited = await edit_draft(self._pastes.expand(original))
                 self.input.buffer.read_only = to_filter(False)
                 self.input.text = edited
                 self.input.buffer.cursor_position = len(edited)
@@ -468,12 +465,7 @@ class TerminalScreen:
             text = event.data.replace("\r\n", "\n").replace("\r", "\n")
             if drop_images and drop_images(text):
                 return
-            if len(text) > 1000 or text.count("\n") >= 10:
-                self._paste_counter += 1
-                marker = f"[Paste {self._paste_counter}: {len(text.splitlines())} lines, {len(text)} chars]"
-                self._pastes[marker] = text
-                text = marker
-            self.input.buffer.insert_text(text)
+            self.input.buffer.insert_text(self._pastes.collapse(text))
 
         @bindings.add("escape", filter=Condition(lambda: bool(working and working())))
         def interrupt_work(event):
@@ -483,6 +475,7 @@ class TerminalScreen:
         def cancel(event):
             if not interrupt():
                 self.input.buffer.reset()
+                self._pastes.clear()
 
         @bindings.add("c-d", filter=has_focus(self.input))
         def quit_or_delete(event):
@@ -690,19 +683,14 @@ class TerminalScreen:
                 self._size_block(block)
         self._trim_history()
 
-    def expand_pastes(self, text):
-        for marker, content in self._pastes.items():
-            text = text.replace(marker, content)
-        return text
-
     def _accept(self, buffer, submit):
-        text = self.expand_pastes(buffer.text).strip()
+        text = self._pastes.expand(buffer.text).strip()
         if text:
             self.scroll_offset = 0
             self._reading_top = None
             buffer.text = text
             submit(text)
-            self._pastes.clear()
+        self._pastes.clear()
         return False
 
     def _page_size(self):
