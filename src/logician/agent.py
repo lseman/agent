@@ -23,6 +23,7 @@ from .config import (
 from .context import check_budget, estimate_request, partition, prompt_budget
 from .images import ImageStore
 from .mcp import load_servers
+from .messages import AssistantMessage, ToolMessage
 from .provider import Provider, RequestError
 from .review import Review
 from .shell import tool_schema
@@ -490,7 +491,7 @@ class Agent:
             "The server rejected the active context; its prior version has been restored. " + str(error)}])
         return True
 
-    async def _execute_tools(self, message):
+    async def _execute_tools(self, message: AssistantMessage) -> list[AssistantMessage | ToolMessage]:
         """Keep the assistant message and all tool results in one journal transaction."""
         calls = message.get("tool_calls", [])
         try:

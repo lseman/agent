@@ -4,23 +4,8 @@ import asyncio
 import json
 import subprocess
 from contextlib import suppress
-from typing import Literal, TypedDict
 
-
-class FunctionCall(TypedDict):
-    name: str
-    arguments: str
-
-
-class ToolCall(TypedDict):
-    id: str
-    function: FunctionCall
-
-
-class ToolMessage(TypedDict):
-    role: Literal["tool"]
-    tool_call_id: str
-    content: str
+from .messages import ToolCall, ToolMessage
 
 
 async def execute_tools(calls: list[ToolCall], *, emit, reader, bash, ask) -> list[ToolMessage]:

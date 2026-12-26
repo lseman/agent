@@ -7,6 +7,7 @@ import re
 import time
 from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -15,6 +16,18 @@ import httpx2
 from .context import check_budget, prompt_budget
 from .images import ImageStore
 from .legroom import load as load_legroom
+from .messages import AssistantMessage, ToolCall
+
+
+@dataclass(slots=True)
+class _StreamingCall:
+    id: str = ""
+    name: str = ""
+    arguments: list[str] = field(default_factory=list)
+
+    def finish(self) -> ToolCall:
+        return {"id": self.id, "type": "function",
+                "function": {"name": self.name, "arguments": "".join(self.arguments)}}
 
 
 class RequestError(RuntimeError):
@@ -260,7 +273,7 @@ class Provider:
             self.trace.finish(self._trace_request, status=status,
                               elapsed_seconds=time.monotonic() - self._trace_started, **data)
 
-    async def complete(self, messages, tools, emit):
+    async def complete(self, messages, tools, emit) -> AssistantMessage:
         self._trace_request = None
         if not self.trace:
             return await self._complete(messages, tools, emit)
@@ -286,7 +299,7 @@ class Provider:
         self._finish_trace(status="ok", message=message, metrics=self.metrics)
         return message
 
-    async def _complete(self, messages, tools, emit):
+    async def _complete(self, messages, tools, emit) -> AssistantMessage:
         self.metrics = {"context_limit": self.context_limit, "cached_tokens": None}
         if self._legroom is not None:
             compressor, config = self._legroom
@@ -314,7 +327,8 @@ class Provider:
             payload["reasoning_effort"] = self.reasoning_effort
         if tools:
             payload["tools"] = tools
-        content, reasoning, calls = [], [], {}
+        content, reasoning = [], []
+        calls: dict[int, _StreamingCall] = {}
         finish, done = None, False
         async with self._response(payload, emit) as response:
             async for data in self._stream_events(response):
@@ -363,14 +377,11 @@ class Provider:
             reason = finish if done else "connection ended before [DONE]"
             raise RuntimeError(f"Incomplete model response ({reason}). The response was not retried; "
                                "check the server and send another message to continue.")
-        message = {"role": "assistant", "content": "".join(content) or None}
+        message: AssistantMessage = {"role": "assistant", "content": "".join(content) or None}
         if reasoning:
             message["reasoning_content"] = "".join(reasoning)
         if calls:
-            message["tool_calls"] = [calls[index] for index in sorted(calls)]
-            for call in message["tool_calls"]:
-                function = call["function"]
-                function["arguments"] = "".join(function["arguments"])
+            message["tool_calls"] = [calls[index].finish() for index in sorted(calls)]
             ids = [call["id"] for call in message["tool_calls"]]
             if any(not value for value in ids) or len(set(ids)) != len(ids):
                 raise RuntimeError("Provider returned missing or duplicate tool call IDs")
@@ -383,24 +394,22 @@ class Provider:
         return message
 
     @staticmethod
-    def _merge(calls, fragment):
+    def _merge(calls: dict[int, _StreamingCall], fragment):
         index = fragment["index"]
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise ValueError("tool index must be a nonnegative integer")
         if index not in calls:
-            calls[index] = {
-                "id": "", "type": "function", "function": {"name": "", "arguments": []},
-            }
+            calls[index] = _StreamingCall()
         call = calls[index]
         if fragment.get("id"):
-            call["id"] += fragment["id"]
+            call.id += fragment["id"]
         function = fragment.get("function") or {}
         if name := function.get("name"):
-            call["function"]["name"] += name
+            call.name += name
         if arguments := function.get("arguments"):
             if not isinstance(arguments, str):
                 raise ValueError("tool arguments must be text")
-            call["function"]["arguments"].append(arguments)
+            call.arguments.append(arguments)
 
     async def close(self):
         await self.client.aclose()
