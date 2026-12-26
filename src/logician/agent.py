@@ -3,10 +3,9 @@
 import asyncio
 import copy
 import json
-import subprocess
 import textwrap
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 import httpx2
 
@@ -30,6 +29,7 @@ from .skills import catalog, discover, prepare_prompt
 from .snapcompact import FRAME_NAME, HEADER, build_archive, expand_archives
 from .subagents import CHILD_TOOLS, ROLES, Team
 from .summarization import summarize_history
+from .tool_executor import execute_tools, reviewed_bash
 from .trace import Trace, endpoint_url
 
 HEADLESS_TOOLS = [tool_schema()]
@@ -567,34 +567,11 @@ class Agent:
     async def _execute_tools(self, message):
         """Keep the assistant message and all tool results in one journal transaction."""
         calls = message.get("tool_calls", [])
-        transaction = [message]
-        asked = False
         try:
             if calls:
                 await self._wait_checkpoint()
-            for call in calls:
-                try:
-                    if asked:
-                        raise ValueError("Skipped after ask_user. Reconsider this call using the question result.")
-                    self.emit("tool_start", call_id=call["id"], **call["function"])
-                    name = call["function"]["name"]
-                    asked = name == "ask_user"
-                    arguments = json.loads(call["function"]["arguments"])
-                    if self.reader is not None:
-                        result = await asyncio.to_thread(self.reader.inspect, name, arguments)
-                    elif name == "bash":
-                        result = await self._execute_bash(arguments)
-                    elif name == "ask_user":
-                        result = await self.ask.ask(arguments)
-                    else:
-                        raise ValueError(f"Unknown tool: {name}")
-                except (ValueError, OSError) as error:
-                    result = {"error": str(error)}
-                self.emit("tool_result", call_id=call["id"], result=result)
-                transaction.append({
-                    "role": "tool", "tool_call_id": call["id"],
-                    "content": json.dumps(result, ensure_ascii=False),
-                })
+            results = await execute_tools(calls, emit=self.emit, reader=self.reader,
+                                          bash=self._execute_bash, ask=self.ask.ask)
         except asyncio.CancelledError:
             # Never commit an assistant message without all its matching tool results.
             self.session.append([{
@@ -602,40 +579,12 @@ class Agent:
                 "inspect the workspace before continuing.",
             }])
             raise
-        return transaction
+        return [message, *results]
 
     async def _execute_bash(self, arguments):
         await self._wait_checkpoint()
-        review = self.review
-        if (review is None or not review.available or not isinstance(arguments, dict)
-                or "command" not in arguments or arguments.get("background")):
-            return await self.shell.execute(arguments)
-        before = None
-        paths = review.command_paths(arguments["command"])
-
-        def capture_command():
-            snapshot = review.capture()
-            external = review.capture_paths(paths)
-            snapshot["files"].update(external["files"])
-            snapshot["skipped"].extend(external["skipped"])
-            return snapshot
-
-        # Best-effort summaries must never prevent or repeat command execution.
-        capture_errors = (OSError, ValueError, subprocess.SubprocessError)
-        with suppress(*capture_errors):
-            before = await asyncio.to_thread(capture_command)
-        result = await self.shell.execute(arguments)
-        if before is None:
-            return {**result, "file_changes_unavailable": True}
-        try:
-            after = await asyncio.to_thread(capture_command)
-            directory = self.session.state_dir / "sessions" / self.session.id / "diffs"
-            changes = await asyncio.to_thread(review.file_changes, before, after, directory)
-        except capture_errors:
-            return {**result, "file_changes_unavailable": True}
-        if changes:
-            return {**result, "file_changes": changes}
-        return result
+        directory = self.session.state_dir / "sessions" / self.session.id / "diffs"
+        return await reviewed_bash(arguments, execute=self.shell.execute, review=self.review, directory=directory)
 
     async def compact(self, strategy=None):
         strategy = strategy or getattr(self.config, "compaction_strategy", "summary")
